@@ -158,9 +158,64 @@ After a completed review, save a rule you have verified with `python review.py l
 
 The next request includes up to ten recent active lessons in its domain. Code and project reviews share the engineering domain. Finance is separate. Use `--shared` only for lessons safe to include in other projects' requests. Inspect lessons with `python review.py lessons` and retire one from its original project with `python review.py retire NUMBER`.
 
+## Use verified checks in a review
+
+Activation is explicit per project and device. Import and download alone leave
+guidance off. For an offline example, run the following in this checkout.
+Use the SHA-256 printed by the first command.
+
+```sh
+python review.py memory import examples/cases.json
+python review.py memory enable SHA256_FROM_PREVIEW --file examples/cases.json
+python review.py memory status
+python review.py code review.py --task "Check closing price units"
+python review.py code review.py --task "Check closing price units" --blind
+python review.py memory disable
+```
+
+For shared reviews, use the same project slug as the reviewer. Activation
+downloads one archive, verifies its digest and embedded evidence, and saves a
+local index in the history database. A local MCP project uses
+`--mcp-project ID` with the offline file commands instead.
+
+```sh
+python review.py --cloud sample memory collections
+python review.py --cloud sample memory enable COLLECTION_SHA256
+python review.py --cloud sample memory status
+```
+
+Only activate checks you are willing to share with the reviewer. Confirmed
+and corrected cases are eligible. Matching uses the question, named functions,
+file paths and indexed case terms. The preview lists selected IDs and check
+text. Inspect it before submission. At most three distinct archive checks
+fit within 1,200 bytes of JSON, in addition to separately saved lessons.
+Only the check text enters the review request. Keep it free of private data
+and expected answers. No archive retrieval occurs during a preview.
+
+In intelligent mode, Jev still sees the task description only. After classification,
+a matching scope or architecture case raises the minimum to deep. Other matches
+raise the minimum to bounded. The original classification and effective reason
+remain visible. Explicit model choices and fixed modes are unchanged. A change
+to selected cases or their collection prevents reuse of the old result and
+requires a new preview. Activate a replacement digest to change collections.
+Disable a shared index with `python review.py --cloud sample memory disable`.
+Removing remote access does not delete a previously downloaded local index.
+
+Use `--blind` or MCP `blind=true` for a fresh first round without archive
+checks, saved lessons or completed-result reuse. Unlike `--fresh`, it also
+excludes historical routing signals. Blind reviews cannot create lessons or
+start a follow-up verification. Keep answer files and revealing instructions
+out of the supplied input.
+
+Use `python review.py outcomes ID` to see the recorded decisions, verified
+resolutions and linked lessons. With `--cloud sample`, decisions come from
+the shared ledger. Routing, blind status and selected cases require the local
+preview. Reviewers must still confirm findings before writing reusable guidance
+with `lesson`. No model output is automatically promoted.
+
 ## Optional intelligent routing
 
-Jev estimates the reasoning a task needs from its description. You can require a specific level of review. Set `--review-type qualification` for financial qualification or accounting logic and `--review-type architecture` for architectural or cross-system proof. Both select Astra even when Jev returns a simpler classification. For other financial work use `--review-type financial` (automatic for the finance command). Confidence below 0.50 then selects Astra. This is a provisional threshold. Routine code and project tasks without a review type follow the classifier. Fixed modes and direct model choices stay unchanged.
+Jev estimates the reasoning a task needs from its description. You can require a specific level of review. Set `--review-type qualification` for financial qualification or accounting logic and `--review-type architecture` for architectural or cross-system proof. Both select Astra even when Jev returns a simpler classification. For other financial work use `--review-type financial` (automatic for the finance command). Confidence below 0.50 then selects Astra. This is a provisional threshold. Routine tasks follow the classifier subject to any enabled historical minimum. Fixed modes and direct model choices stay unchanged.
 
 MCP uses `review_type` with the same three values. Inspect `routing.scope`, `confidence`, `effective_scope`, `reason` and the selected reviewer before approving a run. A new review type or routing policy invalidates completed-result reuse. Older pending requests and verification rounds keep their original model.
 
@@ -187,6 +242,70 @@ assert select_model("intelligent", scope="deep", policy=policy) == "sol"
 Fixed modes (`economy`, `standard`, `deep`) work without a scope. For intelligent routing, supply `lookup`, `local`, `bounded`, or `deep`. Both classified and explicit deep reviews default to Astra.
 
 If you want Jev to assign the scope, call `classify(task, api_key=key)` from the same module after approval and pass the decision and optional review type to `review_route`. This sends the task and classification question to TypeSafe and can incur a charge. The calling application manages credentials, approvals, budget reservations, model requests and history. Importing the router alone does not connect an app to the shared budget.
+
+## Search local review cases
+
+Use a private collection for findings and their supporting records. The CLI stores
+these separately in `memory.sqlite3` under `REVIEW_HOME` (default `~/.local-review`).
+The resolved project directory determines which records you see. The five local commands below
+work offline and never add cases to model prompts, active lessons or cloud history.
+
+Run the example from a project directory, using the path to this checkout's
+`review.py`. The first command prints a preview without writing anything.
+Read the input before confirming its exact SHA-256.
+
+```sh
+python review.py memory import examples/cases.json
+python review.py memory import examples/cases.json --confirm SHA256_FROM_PREVIEW
+python review.py memory search price unit
+python review.py memory inspect price
+python review.py memory verify
+python review.py memory export
+```
+
+Use the [example collection](examples/cases.json) as a template. Give each case a
+stable lowercase identifier. Record the original revision and correction, using
+an explicit reason when a correction is unavailable. Status is one of
+`confirmed`, `corrected`, `rejected`, `unresolved` or `superseded`. Search matches
+all terms in the case fields, including status, and skips evidence text.
+Evidence labels are unique within a case. Each digest covers the exact UTF-8
+bytes of the decoded text, including line endings.
+
+Importing the same records twice is safe. A changed record needs a new ID.
+One conflicting record rejects the whole batch. Verification checks stored
+record and evidence integrity. It cannot establish the truth of a finding
+or rerun the reviewed code. Export prints the full collection as JSON,
+including private excerpts. Save it as UTF-8 outside the repository and use
+the same import procedure to restore it. Keep solutions away from blind tests.
+
+## Archive a collection privately
+
+An operator can enable a [private archive](worker/README.md) for selected devices.
+Preview an explicit version 1 file offline. Inspect the file, including all
+evidence text, before sharing it. The preview lists case summaries, the R2
+object key, byte count, content digest and a separate confirmation bound to
+the project and content. No referenced local paths are followed.
+
+```sh
+python review.py --cloud sample memory upload examples/cases.json
+```
+
+Only run the next commands against a configured Worker with permission to
+share the collection. Substitute the two distinct values from the preview.
+
+```sh
+python review.py --cloud sample memory upload examples/cases.json --confirm CONFIRM_FROM_PREVIEW
+python review.py --cloud sample memory collections
+python review.py --cloud sample memory download SHA256_FROM_PREVIEW restored.json
+python review.py memory import restored.json
+```
+
+The archive contains a compact, key-sorted UTF-8 representation of the full
+collection. Existing archives and local cases are never overwritten. Download
+verifies the digest and all embedded evidence before creating a new file.
+Import is a separate local decision. A collection may include up to 100 cases,
+8 MiB of JSON and 64 KiB of summary metadata. Split larger collections.
+Sharing an archive does not enable automatic retrieval in model prompts.
 
 ## Share history through Cloudflare
 

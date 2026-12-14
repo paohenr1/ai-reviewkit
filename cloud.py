@@ -1,4 +1,4 @@
-"""Opt-in Cloudflare ledger client. Provider keys and source files stay on the device."""
+"""Opt-in Cloudflare ledger client. Provider keys stay local. Explicit archives include evidence text."""
 import hashlib
 import json
 from pathlib import Path
@@ -31,7 +31,9 @@ def request(project, action, data=None):
     if not re.fullmatch(r"https://[a-z0-9.-]+|http://127\.0\.0\.1:[0-9]+", origin):
         raise ValueError("Invalid Worker origin")
     url = f"{origin}/projects/{project}/{action}"
-    req = urllib.request.Request(url, data=None if data is None else engine.encode(data).encode(),
+    if data is not None and not isinstance(data, bytes):
+        data = engine.encode(data).encode()
+    req = urllib.request.Request(url, data=data,
         headers={"User-Agent": "AI-ReviewKit/1.0", "Authorization": "Bearer " + cfg["token"], "Content-Type": "application/json"})
     try:
         with urllib.request.build_opener(engine.NoRedirect()).open(req, timeout=20) as response:

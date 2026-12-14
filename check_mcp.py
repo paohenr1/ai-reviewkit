@@ -33,6 +33,17 @@ async def check_route(root, state):
         server = review_mcp.build_server(root, "shared", shared=True)
         args = dict(role="code", files=["example.py"], task="Trace interactions", mode="intelligent",
                     approve_jev=True, review_type="financial")
+        import hashlib
+        source = Path(__file__).with_name("examples") / "cases.json"
+        data = source.read_bytes()
+        with patch.object(review.cloud, "request", return_value={"content":data.decode()}):
+            with patch("sys.argv", ["review.py", "--cloud", "shared", "memory", "enable",
+                                    hashlib.sha256(data).hexdigest()]):
+                db = review.db_open()
+                try:
+                    review.operate(db, root, review.cli())
+                finally:
+                    db.close()
         await server.call_tool("preview", args)
         classify.assert_called_once_with("Trace interactions", api_key="fake")
         db = review.db_open()
@@ -42,6 +53,11 @@ async def check_route(root, state):
                 assert review.operate(db, root, review.cli())["model"] == "gpt-6.3-astra"
         finally:
             db.close()
+        task = dict(role="code", files=["example.py"], task="Verify closing price units")
+        guided = await server.call_tool("preview", task)
+        assert guided[1]["memory"]["ids"] == ["price"]
+        blind = await server.call_tool("preview", dict(task, blind=True))
+        assert blind[1]["memory"] is None and blind[1]["lessons"] == 0
 
 
 async def check(base):

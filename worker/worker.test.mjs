@@ -9,7 +9,7 @@ import { Miniflare } from "miniflare";
 
 test("two devices share holds across projects and honor revocation", async t => {
   const runtime = new Miniflare({ modules: true, compatibilityDate: "2026-01-01",
-    d1Databases: ["DB"], script: stripTypeScriptTypes(readFileSync("worker.ts","utf8")) });
+    d1Databases: ["DB"], r2Buckets: ["ARCHIVE"], script: stripTypeScriptTypes(readFileSync("worker.ts","utf8")) });
   t.after(() => runtime.dispose());
   const db = await runtime.getD1Database("DB");
   const schema = readFileSync("schema.sql","utf8").replace(/^--.*$/gm,"").split(";").filter(x=>x.trim());
@@ -59,9 +59,36 @@ test("two devices share holds across projects and honor revocation", async t => 
   const luna=await call(b,"two/reserve/"+ "d".repeat(16),{round:1,digest:hash("luna"),
     model:"luna",role:"code",version:0,bytes:1000,ceiling:9000000});
   assert.equal((await luna.json()).reserve,757280);
+  const collection=JSON.parse(readFileSync("../examples/cases.json","utf8"));
+  const pin=hash(JSON.stringify(collection));
+  const endpointMemory="one/memory/"+pin;
+  assert.equal((await call(a,endpointMemory,collection)).status,403);
+  await sql("INSERT INTO memory_grants VALUES (?, 'one'), (?, 'one'), (?, 'two')",hash(a),hash(b),hash(b));
+  assert.equal((await call(a,"one/memory/"+hash("wrong"),collection)).status,400);
+  const damaged=structuredClone(collection);
+  damaged.cases[0].evidence[0].text="altered";
+  assert.equal((await call(a,"one/memory/"+hash(JSON.stringify(damaged)),damaged)).status,400);
+  const bucket=await runtime.getR2Bucket("ARCHIVE");
+  assert.equal((await bucket.list()).objects.length,0);
+  const path="projects/one/memory/"+pin+".json";
+  await bucket.put(path,JSON.stringify(collection));
+  assert.equal((await call(b,endpointMemory)).status,404);
+  assert.equal((await call(a,endpointMemory,collection)).status,200);
+  assert.equal((await call(b,endpointMemory,collection)).status,200);
+  assert.equal((await (await call(b,"one/memory")).json()).length,1);
+  assert.equal((await call(b,"two/memory/"+pin)).status,404);
+  await bucket.put(path,"damaged");
+  assert.equal((await call(b,endpointMemory)).status,503);
+  assert.equal((await call(a,endpointMemory,collection)).status,503);
+  await bucket.delete(path);
+  assert.equal((await call(b,endpointMemory)).status,503);
+  assert.equal((await call(a,endpointMemory,collection)).status,200);
+  assert.equal((await (await call(b,endpointMemory)).json()).content,JSON.stringify(collection));
   const url=await runtime.ready;
   url.hostname="127.0.0.1";
   const {stdout}=await promisify(execFile)("python",["-B","integration.py"],{
     env:{...process.env,TEST_ORIGIN:url.origin,TEST_A:a,TEST_B:b}});
   assert.match(stdout,/Shared workflow passed/);
+  assert.match(stdout,/Verified local archive/);
+  console.log(stdout);
 });

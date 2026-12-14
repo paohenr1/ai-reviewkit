@@ -46,6 +46,121 @@ class ReviewTest(unittest.TestCase):
                 "usage": {"input_tokens": 1000, "output_tokens": 100},
                 "output": [{"type": "message","content": [{"type":"output_text","text":encode(answer)}]}]}
 
+    def enable_cases(self, category="scope", status="corrected", count=1):
+        from hashlib import sha256
+        path = Path(__file__).with_name("examples") / "cases.json"
+        example = json.loads(path.read_bytes())["cases"][0]
+        cases = [dict(example, id=f"price-{n}", category=category, status=status,
+                      check=f"Compare price units {n}", expected="HIDDEN ANSWER")
+                 for n in range(count)]
+        source = self.root / "collection.json"
+        source.write_text(json.dumps(dict(version=1, cases=cases)))
+        pin = sha256(source.read_bytes()).hexdigest()
+        return self.command("memory", "enable", pin, "--file", str(source))
+
+    def test_history_guidance_and_blind_isolation(self):
+        self.enable_cases(count=5)
+        args = ["code", "example.py", "--task", "Check closing price units"]
+        p = self.command(*args)
+        self.assertEqual(len(p["memory"]["ids"]), 3)
+        payload = encode(self.command("payload", p["id"]))
+        self.assertIn("Compare price units 0", payload)
+        self.assertNotIn("HIDDEN ANSWER", payload)
+        self.assertNotIn("The feed returns", payload)
+        self.execute(p)
+        self.assertTrue(self.command(*args)["reused"])
+        self.command("lesson", p["id"], "private lesson", "--basis", "test", "--evidence", "verified")
+        blind = self.command(*args, "--blind")
+        self.assertTrue(blind["blind"])
+        content = encode(self.command("payload", blind["id"]))
+        self.assertNotIn("private lesson", content)
+        self.assertNotIn("Compare price", content)
+        self.execute(blind)
+        with self.assertRaisesRegex(ValueError, "Blind"):
+            self.command("lesson", blind["id"], "No", "--basis", "test", "--evidence", "No")
+        with self.assertRaisesRegex(ValueError, "Blind"):
+            self.command("verify", blind["id"])
+        self.assertEqual(self.command(*args, "--blind")["status"], "pending")
+        self.command("retire", "1")
+        self.assertEqual(self.command(*args)["id"], p["id"])
+        self.assertEqual(self.preview()["lessons"], 0)
+
+    def test_risk_routing_and_changed_archive(self):
+        self.enable_cases()
+        task = "Review closing price units"
+        args = ["code", "example.py", "--task", task, "--mode", "intelligent", "--approve-jev"]
+        with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
+                review.router, "classify", return_value={"scope":"lookup","confidence":.95}) as route:
+            p = self.command(*args)
+            self.assertEqual(p["model"], "astra")
+            self.assertEqual(p["routing"]["reason"], "historical_scope")
+            self.execute(p)
+            self.assertTrue(self.command(*args)["reused"])
+            route.assert_called_once_with(task, api_key="fake")
+            pending = self.command(*args, "--fresh")
+            self.enable_cases("numeric")
+            with self.assertRaisesRegex(ValueError, "memory"):
+                self.execute(pending, transport=lambda _:self.fail("stale"))
+            self.assertEqual(self.command(*args)["model"], "sol")
+            self.assertEqual(self.command(*args, "--review-type", "architecture")["model"], "astra")
+            self.assertEqual(self.command(*args, "--blind")["model"], "luna")
+            self.enable_cases(status="superseded")
+            self.assertEqual(self.command(*args)["model"], "luna")
+
+    def test_outcome_record(self):
+        self.enable_cases()
+        p = self.command("code", "example.py", "--task", "Check closing price")
+        self.execute(p)
+        self.command("respond", p["id"], "1", "accepted", "confirmed in test")
+        self.file.write_text("total = 6")
+        self.execute(self.command("verify", p["id"]))
+        outcome = self.command("outcomes", p["id"])
+        self.assertEqual(outcome["memory"]["ids"], ["price-0"])
+        self.assertEqual(outcome["decisions"]["1"]["status"], "resolved")
+        self.assertEqual(outcome["history"][0]["reason"], "confirmed in test")
+        self.assertNotIn("total = 5", encode(outcome))
+        self.command("lesson", p["id"], "Recheck totals", "--basis", "test", "--evidence", "sum rerun")
+        self.assertEqual(self.command("outcomes", p["id"])["lessons"][0]["basis"], "test")
+        self.assertIn("Recheck totals", encode(self.command("payload", self.preview()["id"])))
+        self.command("memory", "disable")
+        self.assertEqual(self.command("memory", "status")["enabled"], False)
+
+    def test_named_function_matches_only_local_keywords(self):
+        from hashlib import sha256
+        path = Path(__file__).with_name("examples") / "cases.json"
+        sample = json.loads(path.read_bytes())["cases"][0]
+        sample.update(title="Amount decoding", id="decode", expected="Preserve equipment purchases",
+                      finding="Printed digits differ", check="Compare the encoded value")
+        source = self.root / "records.json"
+        sample2 = dict(sample, title="Reported totals", id="totals", finding="A reader error",
+                       expected="Keep reported losses", check="Irrelevant advice")
+        source.write_text(json.dumps(dict(version=1, cases=[sample, sample2])))
+        pin = sha256(source.read_bytes()).hexdigest()
+        self.command("memory", "enable", pin, "--file", str(source))
+        self.file.rename(self.root / "reader.py")
+        args = ["code", "reader.py", "--task", "Check equipment_note against the printed reported value"]
+        self.assertEqual(self.command(*args)["checks"], ["Compare the encoded value"])
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            self.command("memory", "enable", "0"*64, "--file", str(source))
+        self.assertEqual(self.command("memory", "status")["sha256"], pin)
+        db = review.db_open()
+        try:
+            db.execute("UPDATE guidance SET body='[]'")
+        finally:
+            db.close()
+        with self.assertRaisesRegex(ValueError, "Damaged"):
+            self.command(*args)
+        self.assertEqual(self.command(*args, "--blind")["checks"], [])
+
+    def test_shared_outcomes_without_local_preview(self):
+        remote = dict(id="abcd", rounds=[dict(model="sol", result=dict(findings=[{}]))],
+                      decision_history=[dict(finding=1, status="disputed", reason="counterexample")])
+        with patch.object(review.cloud, "show", return_value=remote):
+            report = self.command("--cloud", "one", "outcomes", "abcd")
+        self.assertEqual(report["decisions"]["1"]["status"], "disputed")
+        self.assertIsNone(report["memory"])
+        self.assertEqual(report["lessons"], [])
+
     def test_modes_and_manual_model(self):
         for args, target in [([], "gpt-6.2-sol"), (["--model","luna"], "gpt-6-luna"), (["--mode","economy"], "gpt-6.1-terra"),
                              (["--mode","deep"], "gpt-6.3-astra"), (["--model","astra"], "gpt-6.3-astra")]:

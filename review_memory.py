@@ -1,0 +1,288 @@
+"""Local case storage, explicit archive transfers and project-scoped guidance."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+from contextlib import closing
+
+
+FIELDS = "id title category component revision correction finding check expected status".split()
+
+
+def commands(sub):
+    group = sub.add_parser("memory", help="Manage local cases and explicit private archives")
+    actions = group.add_subparsers(dest="action", required=True)
+    enable = actions.add_parser("enable", help="Activate a verified collection on this device")
+    enable.add_argument("sha256")
+    enable.add_argument("--file", type=Path, help="Collection for a local project")
+    actions.add_parser("status")
+    actions.add_parser("disable")
+    upload = actions.add_parser("upload", help="Preview an archive, or confirm its project and content")
+    upload.add_argument("file", type=Path)
+    upload.add_argument("--confirm")
+    actions.add_parser("collections", help="List indexed collections for a shared project")
+    download = actions.add_parser("download", help="Verify and save a collection to a new file")
+    download.add_argument("sha256")
+    download.add_argument("file", type=Path)
+    ingest = actions.add_parser("import", help="Preview a case file, or confirm its exact SHA-256")
+    ingest.add_argument("file", type=Path)
+    ingest.add_argument("--confirm")
+    actions.add_parser("search").add_argument("terms", nargs="*", default=[])
+    actions.add_parser("inspect").add_argument("case_id")
+    actions.add_parser("verify")
+    actions.add_parser("export", help="Print a portable JSON collection")
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON key")
+    return result
+
+
+def validate(case):
+    if not isinstance(case, dict) or case.keys() != set(FIELDS) | {"evidence"}:
+        raise ValueError("Invalid case fields")
+    for key in FIELDS:
+        if not isinstance(case[key], str) or not case[key].strip():
+            raise ValueError("Missing text for " + key)
+    if not re.fullmatch("[a-z0-9][a-z0-9-]{0,79}", case["id"]):
+        raise ValueError("Use lowercase letters, numbers and hyphens for case IDs")
+    if case["status"] not in ("confirmed", "corrected", "rejected", "unresolved", "superseded"):
+        raise ValueError("Unknown case status")
+    items = case["evidence"]
+    if not isinstance(items, list) or not items:
+        raise ValueError("Evidence required for " + case["id"])
+    labels = set()
+    for item in items:
+        if (not isinstance(item, dict) or item.keys() != {"label", "text", "sha256"}
+                or not all(isinstance(v, str) and v.strip() for v in item.values())
+                or item["label"] in labels or digest(item["text"].encode()) != item["sha256"]):
+            raise ValueError("Invalid or conflicting evidence for " + case["id"])
+        labels.add(item["label"])
+    return json.dumps(case, sort_keys=True, separators=(",", ":")).encode()
+
+
+def preview(path, confirmation):
+    return parse(path.read_bytes(), confirmation)
+
+
+def parse(data, confirmation):
+    pin = digest(data)
+    if confirmation is not None and confirmation != pin:
+        raise ValueError("Confirmation mismatch. Preview the current file again.")
+    pack = json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique_keys)
+    if (not isinstance(pack, dict) or pack.keys() != {"version", "cases"}
+            or type(pack["version"]) is not int or pack["version"] != 1
+            or not isinstance(pack["cases"], list) or not pack["cases"]):
+        raise ValueError("Expected a nonempty version 1 collection")
+    batch = {}
+    for case in pack["cases"]:
+        body = validate(case)
+        key = case["id"]
+        if key in batch:
+            raise ValueError("Duplicate case " + key)
+        batch[key] = (digest(body), body)
+    return pin, batch
+
+
+def summary(case):
+    return {k: case[k] for k in ("id", "title", "category", "component", "status")}
+
+
+def archive(args):
+    import cloud
+
+    project = args.cloud
+    if args.mcp_project is not None or not project or not re.fullmatch("[a-z0-9-]{1,64}", project):
+        raise ValueError("Specify --cloud with a lowercase project slug")
+    if args.action == "collections":
+        page = "memory"
+        records = []
+        while rows := cloud.request(project, page):
+            records.extend(rows)
+            if len(rows) < 20:
+                break
+            page = "memory?before=" + str(rows[-1]["cursor"])
+        return records
+    if args.action == "download":
+        if not re.fullmatch("[a-f0-9]{64}", args.sha256):
+            raise ValueError("Expected a collection SHA-256")
+        data = cloud.request(project, "memory/" + args.sha256)["content"].encode()
+        pin, batch = parse(data, args.sha256)
+        with args.file.open("xb") as output:
+            output.write(data)
+        return dict(sha256=pin, cases=len(batch), path=str(args.file))
+
+    _, batch = preview(args.file, None)
+    cases = [json.loads(body) for _, body in batch.values()]
+    index = [summary(case) for case in cases]
+    data = json.dumps(dict(version=1, cases=cases), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    if (len(data) > 8388608 or len(cases) > 100 or
+            len(json.dumps(index, separators=(",", ":"), ensure_ascii=False).encode()) > 65536):
+        raise ValueError("Split the collection into smaller files")
+    pin = digest(data)
+    confirmation = digest(project.encode() + b"\n" + data)
+    if args.confirm is None:
+        return dict(project=project, object=f"projects/{project}/memory/{pin}.json",
+                    sha256=pin, bytes=len(data), cases=index, confirm=confirmation, requests=0)
+    if args.confirm != confirmation:
+        raise ValueError("Project or content changed. Preview this upload again.")
+    receipt = cloud.request(project, "memory/" + pin, data)
+    if receipt != dict(sha256=pin, bytes=len(data)):
+        raise ValueError("Archive receipt mismatch")
+    return receipt
+
+
+def run(args):
+    if args.action in ("upload", "collections", "download"):
+        return archive(args)
+    if args.cloud is not None or args.mcp_project is not None:
+        raise ValueError("Memory uses a local --project directory only")
+    project = str(args.project.resolve(strict=True))
+    if not Path(project).is_dir():
+        raise ValueError("Project must be a directory")
+    batch = {}
+    if args.action == "import":
+        pin, batch = preview(args.file, args.confirm)
+    home = Path(os.environ.get("REVIEW_HOME", Path.home() / ".local-review"))
+    path = home / "memory.sqlite3"
+    write = bool(batch and args.confirm)
+    if write:
+        home.mkdir(parents=True, exist_ok=True)
+    records = {}
+    if write or path.exists():
+        target = path if write else path.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(target, uri=True)) as db, db:
+            if write:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""CREATE TABLE IF NOT EXISTS cases(
+                    project TEXT, id TEXT, sha256 TEXT NOT NULL, body BLOB NOT NULL,
+                    PRIMARY KEY(project,id))""")
+            for key, saved, body in db.execute(
+                    "SELECT id,sha256,body FROM cases WHERE project=? ORDER BY id", (project,)):
+                if not isinstance(body, bytes) or digest(body) != saved:
+                    raise ValueError("Stored case damaged: " + key)
+                case = json.loads(body, object_pairs_hook=unique_keys)
+                if validate(case) != body or case["id"] != key:
+                    raise ValueError("Invalid stored case: " + key)
+                if key in batch and batch[key][1] != body:
+                    raise ValueError("Different content for " + key + ". Use a new case ID.")
+                records[key] = case
+            if write:
+                db.executemany("INSERT INTO cases VALUES(?,?,?,?)",
+                               ((project, k, *v) for k, v in batch.items() if k not in records))
+    if batch:
+        new = len(batch.keys() - records.keys())
+        if write:
+            return dict(sha256=pin, added=new, unchanged=len(batch)-new)
+        return dict(project=project, sha256=pin, new=new,
+                    cases=[summary(json.loads(body)) for _, body in batch.values()])
+    if args.action == "verify":
+        return dict(verified=len(records), evidence=sum(len(c["evidence"]) for c in records.values()))
+    if args.action == "inspect":
+        if args.case_id not in records:
+            raise ValueError("Unknown case in this project")
+        return records[args.case_id]
+    if args.action == "export":
+        return dict(version=1, cases=list(records.values()))
+    terms = ' '.join(args.terms).split()
+    results = []
+    for case in records.values():
+        text = " ".join(case[k] for k in FIELDS).casefold()
+        if all(t.casefold() in text for t in terms):
+            results.append(dict(summary(case), check=case["check"]))
+    return results
+
+
+def activation(db, project, args):
+    if args.action == "disable":
+        with db:
+            db.execute("DELETE FROM guidance WHERE project=?", (project,))
+    if args.action == "enable":
+        if not re.fullmatch("[a-f0-9]{64}", args.sha256):
+            raise ValueError("Expected a collection SHA-256")
+        if args.cloud:
+            if args.file:
+                raise ValueError("Use the project's verified archive without --file")
+            import cloud
+            data = cloud.request(args.cloud, "memory/" + args.sha256)["content"].encode()
+        elif args.file:
+            data = args.file.read_bytes()
+        else:
+            raise ValueError("Supply --file for a local collection")
+        pin, batch = parse(data, args.sha256)
+        cases = []
+        for _, raw in batch.values():
+            case = json.loads(raw)
+            if case["status"] in ("confirmed", "corrected"):
+                item = {k: case[k] for k in ("id", "title", "category", "component", "check")}
+                item["keywords"] = sorted(terms(case["finding"] + " " + case["expected"]))
+                cases.append(item)
+        body = json.dumps(cases, sort_keys=True)
+        with db:
+            db.execute("""INSERT INTO guidance VALUES(?,?,?,?)
+                          ON CONFLICT(project) DO UPDATE SET pin=excluded.pin,
+                          body=excluded.body, checksum=excluded.checksum""",
+                       (project, pin, body, digest((pin + body).encode())))
+    pin, cases = guidance(db, project)
+    return dict(project=project, enabled=bool(pin), sha256=pin, eligible=len(cases))
+
+
+def guidance(db, project):
+    row = db.execute("SELECT pin,body,checksum FROM guidance WHERE project=?", (project,)).fetchone()
+    if not row:
+        return None, []
+    pin, body, checksum = row
+    if digest((pin + body).encode()) != checksum:
+        raise ValueError("Damaged review memory. Enable the verified collection again.")
+    return pin, json.loads(body)
+
+
+def terms(text):
+    words = re.findall(r"[a-z]{3,}", re.sub(r"([a-z])([A-Z])", r"\1 \2", text).lower())
+    return set(words).difference("and are check does file for from how into its review that the this with".split())
+
+
+def select(db, project, spec):
+    if spec.get("blind"):
+        return None, []
+    pin, cases = guidance(db, project)
+    if not cases:
+        return None, []
+    task = terms(spec["task"])
+    paths = terms(" ".join(spec["files"]))
+    identifiers = terms(" ".join(re.findall(r"\w+_\w+", spec["task"])))
+    ranked = []
+    for c in cases:
+        title = terms(c["title"] + " " + c["id"])
+        subject = title | terms(c["component"] + " " + c["check"])
+        keywords = set(c["keywords"])
+        named = identifiers & keywords
+        topical = task & title and len((task | paths) & subject) >= 2
+        specific = named and ((task & keywords) - named)
+        if not topical and not specific:
+            continue
+        score = 3 * len(task & title) + 2 * len(named) + len(task & subject) + len(paths & subject)
+        ranked.append((-score, c["id"], c))
+    checks = []
+    ids = []
+    categories = []
+    for _, key, case in sorted(ranked):
+        check = case["check"]
+        if check in checks or len(json.dumps(checks + [check]).encode()) > 1200:
+            continue
+        checks.append(check)
+        ids.append(key)
+        categories.append(case["category"])
+        if len(ids) == 3:
+            break
+    if not checks:
+        return None, []
+    return dict(sha256=pin, ids=ids, categories=categories), checks

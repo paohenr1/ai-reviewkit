@@ -10,6 +10,7 @@ from decimal import Decimal
 import uuid
 
 import cloud
+import review_memory
 import engine as e
 import reviewkit_router as router
 from reviewkit_router import UNIT
@@ -21,6 +22,7 @@ def cli():
     p.add_argument("--cloud", metavar="PROJECT", help="Use a stable shared project slug")
     p.add_argument("--mcp-project", help="Local MCP project ID for follow-up commands")
     sub = p.add_subparsers(dest="cmd", required=True)
+    review_memory.commands(sub)
     for role in e.ROLES:
         s = sub.add_parser(role, help="Prepare a local " + role + " review")
         s.add_argument("files", nargs="+", help="Explicit files relative to the project root")
@@ -33,6 +35,7 @@ def cli():
         s.add_argument("--approve-jev", action="store_true",
                        help="Authorize one paid TypeSafe classification of the task text only")
         s.add_argument("--cache", action="store_true", help="Cache the stable source prefix for repeated questions")
+        s.add_argument("--blind", action="store_true", help="Omit historical context and bypass review reuse")
         s.add_argument("--fresh", action="store_true", help="Bypass completed first-round results")
         if role == "finance":
             s.add_argument("--answer", required=True, help="Answer JSON, optionally wrapped in an answer field")
@@ -43,7 +46,7 @@ def cli():
     sub.add_parser("export").add_argument("path", type=Path)
     sub.add_parser("sync").add_argument("id")
     sub.add_parser("lessons")
-    for name in ("show", "payload", "run", "respond", "verify", "lesson"):
+    for name in ("show", "payload", "run", "respond", "verify", "lesson", "outcomes"):
         s = sub.add_parser(name)
         s.add_argument("id")
         if name == "run":
@@ -70,6 +73,8 @@ def db_open():
     db.executescript("""
         CREATE TABLE IF NOT EXISTS reviews(
           id TEXT PRIMARY KEY, project TEXT, body TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS guidance(
+          project TEXT PRIMARY KEY, pin TEXT NOT NULL, body TEXT NOT NULL, checksum TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS lessons(
           id INTEGER PRIMARY KEY, project TEXT, domain TEXT, shared INTEGER, origin TEXT,
           text TEXT, basis TEXT, evidence TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP, retired TEXT);
@@ -124,6 +129,8 @@ def matching_review(db, project, root, spec, lessons):
         saved = old["spec"]
         if any(saved.get(k) != spec.get(k) for k in ("role", "mode", "files", "answer", "task")):
             continue
+        if saved.get("blind") or saved.get("memory") != spec.get("memory"):
+            continue
         if bool(saved.get("cache")) != spec["cache"]:
             continue
         if spec["mode"] == "intelligent":
@@ -147,7 +154,7 @@ def active_lessons(db, project, role):
 def summary(r):
     pending = r["rounds"][-1] if r["rounds"] else r["routing_attempt"]
     spec = r["spec"]
-    return dict(usage=usage_summary(r), cache=spec.get("cache", False), id=r["id"], mode=spec.get("mode", "manual"), routing=spec.get("routing"),
+    return dict(memory=spec.get("memory"), blind=spec.get("blind", False), usage=usage_summary(r), cache=spec.get("cache", False), id=r["id"], mode=spec.get("mode", "manual"), routing=spec.get("routing"),
                 role=spec["role"], model=spec["model"],
                 round=len(r["rounds"]), status=pending["status"],
                 spent_usd=sum(x.get("cost", 0) for x in r["rounds"]) / UNIT,
@@ -157,6 +164,20 @@ def summary(r):
                 limit_usd=r.get("limit", 0)/UNIT)
 
 
+def outcome_report(db, project, record):
+    rounds = record["rounds"]
+    if not rounds or not rounds[0].get("result"):
+        raise ValueError("A completed review is required")
+    events = decision_history(record)
+    promoted = db.execute("SELECT id,basis,retired FROM lessons WHERE project=? AND origin=? ORDER BY id",
+                          (project, record["id"]))
+    spec = record.get("spec", {})
+    return dict(id=record["id"], model=rounds[0]["model"], memory=spec.get("memory"),
+                blind=spec.get("blind", False) if spec else None, routing=spec.get("routing"),
+                findings=len(rounds[0]["result"]["findings"]), decisions=latest(events), history=events,
+                lessons=[dict(id=n, basis=basis, retired=retired) for n, basis, retired in promoted])
+
+
 def operate(db, root, a, transport=None, *, project=None):
     project = project or str(root)
     shared = getattr(a, "cloud", None)
@@ -164,12 +185,20 @@ def operate(db, root, a, transport=None, *, project=None):
         if shared:
             raise ValueError("Use --cloud alone for shared MCP projects")
         project = "mcp:" + a.mcp_project
+    if a.cmd == "memory":
+        return review_memory.activation(db, "cloud:" + shared if shared else project, a)
     if shared:
         project = "cloud:" + shared
         if a.cmd in ("history", "budget"):
             return cloud.request(shared, a.cmd)
         if a.cmd == "export":
             return cloud.export(shared, a.path)
+        if a.cmd == "outcomes":
+            remote = cloud.show(shared, a.id)
+            local = db.execute("SELECT body FROM reviews WHERE project=? AND id=?", (project, a.id)).fetchone()
+            if local:
+                remote["spec"] = json.loads(local[0])["spec"]
+            return outcome_report(db, project, remote)
         if a.cmd in ("show", "respond"):
             rec = cloud.show(shared, a.id)
             trail = rec["decision_history"]
@@ -222,25 +251,30 @@ def operate(db, root, a, transport=None, *, project=None):
         spec = dict(role=a.cmd, mode=mode, model=model,
                     task=a.task, files=a.files, answer=getattr(a, "answer", None))
         spec["cache"] = getattr(a, "cache", False)
+        spec["blind"] = getattr(a, "blind", False)
+        spec["memory"], checks = review_memory.select(db, project, spec)
+        lessons = [] if spec["blind"] else active_lessons(db, project, a.cmd) + checks
+        fresh = spec["blind"] or getattr(a, "fresh", False)
         if mode == "intelligent":
             if a.cmd == "finance" and not review_type:
                 review_type = "financial"
             spec["policy"] = e.fingerprint([router.JEV_MODEL, router.SCOPE, vars(router.ScopePolicy()), review_type])
-        if not getattr(a, "fresh", False):
-            match = matching_review(db, project, root, spec, active_lessons(db, project, a.cmd))
+        if not fresh:
+            match = matching_review(db, project, root, spec, lessons)
             if match:
                 db.commit()
                 return match
         r = dict(id=uuid.uuid4().hex[:16], spec=spec, rounds=[], decision_history=[],
-                 fresh=getattr(a, "fresh", False))
+                 fresh=fresh)
         if mode == "intelligent":
-            e.prepare(root, spec, [])
+            e.prepare(root, spec, lessons)
             jev_key = e.typesafe_key()
             r["routing_attempt"] = dict(status="routing_in_flight", at=datetime.now(timezone.utc).isoformat())
             save()  # Commit the attempt before releasing the DB lock for the network call.
             try:
                 decision_data = router.classify(a.task, api_key=jev_key)
-                route = router.review_route(decision_data, review_type)
+                risks = spec["memory"]["categories"] if spec["memory"] else ()
+                route = router.review_route(decision_data, review_type, history=risks)
             except Exception as exc:
                 r["routing_attempt"].update(status="routing_uncertain", error=type(exc).__name__)
                 save()
@@ -267,6 +301,10 @@ def operate(db, root, a, transport=None, *, project=None):
         return dict(r, responses=latest(events))
     if not creating_review and not r["rounds"]:
         raise ValueError("Routing attempt has no review preview. Check TypeSafe usage before retrying.")
+    if a.cmd == "outcomes":
+        return outcome_report(db, project, r)
+    if spec.get("blind") and a.cmd in ("lesson", "verify"):
+        raise ValueError("Blind reviews cannot teach lessons or receive verification feedback")
     responses = latest(events, include_resolution=False)
     if a.cmd == "lesson":
         if r["rounds"][-1]["status"] != "complete" or not a.evidence.strip() or not a.text.strip():
@@ -308,13 +346,16 @@ def operate(db, root, a, transport=None, *, project=None):
     if a.cmd == "verify" or len(r["rounds"]) == 2:
         prior = {"findings_numbered_from_one": r["rounds"][0]["result"]["findings"],
                  "developer_responses": responses}
-    lessons = active_lessons(db, project, spec["role"])
+    memory, checks = review_memory.select(db, project, spec)
+    if spec.get("memory") != memory:
+        raise ValueError("Review memory changed. Prepare a new review.")
+    lessons = [] if spec.get("blind") else active_lessons(db, project, spec["role"]) + checks
     payload, sources, reserve = e.prepare(root, spec, lessons, prior)
     digest = e.fingerprint(payload)
     if creating:
         r["rounds"].append(dict(status="pending", digest=digest, reserve=reserve))
         save()
-        return dict(summary(r), files=spec["files"], answer=spec["answer"], lessons=len(lessons),
+        return dict(summary(r), checks=checks, files=spec["files"], answer=spec["answer"], lessons=len(lessons),
                     confirm=digest, api_requests=int(creating_review and "routing" in spec))
     current = r["rounds"][-1]
     if current["digest"] != digest or current["reserve"] != reserve:
@@ -377,6 +418,9 @@ def operate(db, root, a, transport=None, *, project=None):
 
 def main():
     a = cli()
+    if a.cmd == "memory" and a.action not in ("enable", "disable", "status"):
+        print(json.dumps(review_memory.run(a), indent=2))
+        return
     if a.cmd == "connect":
         print(json.dumps({"device_hash": cloud.provision(a.origin)}))
         return

@@ -56,3 +56,29 @@ with tempfile.TemporaryDirectory() as tmp:
     assert {json.loads(line)["project"] for line in text.splitlines()}=={"one"}
     assert not any(row["id"]==key for row in cli("history",project="two"))
     print("Shared workflow passed")
+    assert os.environ["TEST_ORIGIN"].startswith("http://127.0.0.1:")
+    import review_memory
+    import hashlib
+    def memory(*args):
+        with patch("sys.argv", ["review.py", "--cloud", "one", "memory", *map(str,args)]):
+            return review_memory.run(review.cli())
+    source = Path(os.environ.get("LOCAL_CASES", Path(__file__).resolve().parents[1]/"examples/cases.json"))
+    preview = memory("upload", source)
+    assert preview["requests"] == 0
+    receipt = memory("upload", source, "--confirm", preview["confirm"])
+    assert receipt == memory("upload", source, "--confirm", preview["confirm"])
+    device("B")
+    assert any(row["digest"] == receipt["sha256"] for row in memory("collections"))
+    restored = folder/"restored.json"
+    memory("download", receipt["sha256"], restored)
+    if "LOCAL_CASES" in os.environ:
+        assert restored.read_bytes() == source.read_bytes()
+    assert json.loads(restored.read_bytes()) == json.loads(source.read_bytes())
+    assert hashlib.sha256(restored.read_bytes()).hexdigest() == preview["sha256"]
+    def local_memory(*args):
+        with patch("sys.argv", ["review.py", "--project", str(folder), "memory", *map(str,args)]):
+            return review_memory.run(review.cli())
+    local_memory("import", restored, "--confirm", preview["sha256"])
+    assert local_memory("verify")["verified"] == len(preview["cases"])
+    assert local_memory("search", preview["cases"][0]["id"])
+    print("Verified local archive", receipt, len(preview["cases"]))

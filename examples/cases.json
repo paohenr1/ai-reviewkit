@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "price",
+      "title": "Closing price units",
+      "category": "numbers",
+      "component": "quotes",
+      "revision": "v1",
+      "correction": "v2",
+      "finding": "The display treated cents as dollars.",
+      "check": "Change the unit while keeping the digits fixed.",
+      "expected": "125 cents displays as 1.25 dollars.",
+      "status": "corrected",
+      "evidence": [
+        {
+          "label": "Example observation",
+          "text": "The feed returns 125 cents. The display shows 125 dollars.",
+          "sha256": "4b96af5f2cd99f7e6d50e7dd64823c5ac7937e583528aee0127d77794c1a3747"
+        }
+      ]
+    }
+  ]
+}

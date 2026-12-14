@@ -47,7 +47,7 @@ REVIEW_TYPES = ("financial", "qualification", "architecture")
 
 
 def review_route(decision: dict, review_type: str | None = None,
-                 policy: ScopePolicy = ScopePolicy()) -> dict:
+                 policy: ScopePolicy = ScopePolicy(), *, history=()) -> dict:
     """Preserve Jev's original scope alongside the effective routing decision."""
     scope = decision["scope"]
     if scope not in SCOPE["criteria"] or (review_type is not None and review_type not in REVIEW_TYPES):
@@ -57,6 +57,10 @@ def review_route(decision: dict, review_type: str | None = None,
         scope, reason = "deep", review_type
     elif review_type == "financial" and decision["confidence"] < policy.financial_threshold:
         scope, reason = "deep", "low_financial_confidence"
+    if scope != "deep" and ("scope" in history or "architecture" in history):
+        scope, reason = "deep", "historical_scope"
+    elif scope in ("lookup", "local") and history:
+        scope, reason = "bounded", "historical_check"
     return dict(decision, review_type=review_type, reason=reason, effective_scope=scope,
                 reviewer=select_model("intelligent", scope=scope, policy=policy))
 
