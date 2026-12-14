@@ -28,3 +28,16 @@ CREATE TABLE IF NOT EXISTS rounds (
 );
 CREATE INDEX IF NOT EXISTS period_index ON rounds(period);
 CREATE INDEX IF NOT EXISTS unresolved ON rounds(project,digest) WHERE actual IS NULL;
+CREATE TABLE IF NOT EXISTS memory_grants (
+  token_hash TEXT NOT NULL,
+  project TEXT NOT NULL,
+  PRIMARY KEY(token_hash, project)
+);
+CREATE TABLE IF NOT EXISTS collections (
+  project TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
+  cases_json TEXT NOT NULL,
+  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(project,digest)
+);
