@@ -26,6 +26,13 @@ CREATE TABLE IF NOT EXISTS rounds (
   created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY(project,review_id,round)
 );
+CREATE TABLE IF NOT EXISTS review_notes (
+  project TEXT NOT NULL,
+  id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(project,id)
+);
 CREATE INDEX IF NOT EXISTS period_index ON rounds(period);
 CREATE INDEX IF NOT EXISTS unresolved ON rounds(project,digest) WHERE actual IS NULL;
 CREATE TABLE IF NOT EXISTS memory_grants (

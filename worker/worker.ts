@@ -145,7 +145,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     const [,project,action,id] =
-      /^\/projects\/([a-z0-9-]{1,64})\/(history|show|reserve|settle|respond|budget|memory)(?:\/([a-f0-9]{16}|[a-f0-9]{64}))?$/.exec(path) ?? [];
+      /^\/projects\/([a-z0-9-]{1,64})\/(history|show|reserve|settle|respond|budget|memory|notes)(?:\/([a-f0-9]{16}|[a-f0-9]{64}))?$/.exec(path) ?? [];
     if (!project) return invalid(404);
     if (!await DB.prepare("SELECT 1 FROM grants WHERE project=? AND token_hash=?").bind(project,key).first())
       return invalid(403);
@@ -174,6 +174,14 @@ export default {
         .bind(project,Number(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER)).all();
       return reply(rows.results);
     }
+    if (action === "notes" && request.method === "GET") {
+      const before = Number(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER);
+      if (!amount(before)) return invalid();
+      const rows = await DB.prepare(`SELECT rowid AS cursor,id,created,body FROM review_notes
+        WHERE project=? AND rowid < ? ORDER BY rowid DESC LIMIT 25`)
+        .bind(project,before).all<{cursor:number;id:string;created:string;body:string}>();
+      return reply(rows.results.map(({body,...meta}) => ({...meta,note:JSON.parse(body)})));
+    }
     if (!id) return invalid(404);
     if (request.method === "GET" && action === "show") {
       const rows = await DB.prepare(`
@@ -190,6 +198,20 @@ export default {
     if (bytes instanceof Response) return bytes;
     const body: unknown = await new Response(bytes).json().catch(()=>null);
     if (!object(body)) return invalid();
+    if (action === "notes") {
+      const {domain,summary,evidence,lessons} = body;
+      const valid = (x: unknown) => typeof x === "string" && x.trim() && x.length <= 1200;
+      if ((domain !== "finance" && domain !== "engineering") || !valid(summary) || !valid(evidence)
+          || !Array.isArray(lessons) || lessons.length > 10 || !lessons.every(valid)
+          || Object.keys(body).length !== 4) return invalid();
+      const note = JSON.stringify({domain,summary,evidence,lessons});
+      const saved = await DB.prepare(`INSERT INTO review_notes(project,id,body) VALUES (?,?,?)
+        ON CONFLICT(project,id) DO NOTHING`).bind(project,id,note).run();
+      if (!saved.meta.changes && !await DB.prepare(
+          "SELECT 1 FROM review_notes WHERE project=? AND id=? AND body=?").bind(project,id,note).first())
+        return invalid(409);
+      return reply({id});
+    }
     const {round,digest,version} = body;
     if (action === "respond") {
       const {finding,status,reason}=body;
