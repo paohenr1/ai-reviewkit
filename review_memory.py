@@ -246,7 +246,11 @@ def guidance(db, project):
 
 
 def terms(text):
-    words = re.findall(r"[a-z]{3,}", re.sub(r"([a-z])([A-Z])", r"\1 \2", text).lower())
+    return topic_terms(re.sub(r"([a-z])([A-Z])", r"\1 \2", text))
+
+
+def topic_terms(text):
+    words = re.findall(r"[a-z]{3,}", text.lower())
     return set(words).difference("and are check does file for from how into its review that the this with".split())
 
 
@@ -256,20 +260,21 @@ def select(db, project, spec):
     pin, cases = guidance(db, project)
     if not cases:
         return None, []
+    topic = topic_terms(spec["task"])
     task = terms(spec["task"])
     paths = terms(" ".join(spec["files"]))
     identifiers = terms(" ".join(re.findall(r"\w+_\w+", spec["task"])))
     ranked = []
     for c in cases:
-        title = terms(c["title"] + " " + c["id"])
+        title = topic_terms(c["title"] + " " + c["id"])
         subject = title | terms(c["component"] + " " + c["check"])
         keywords = set(c["keywords"])
         named = identifiers & keywords
-        topical = task & title and len((task | paths) & subject) >= 2
+        topical = len(topic & title) >= 2
         specific = named and ((task & keywords) - named)
         if not topical and not specific:
             continue
-        score = 3 * len(task & title) + 2 * len(named) + len(task & subject) + len(paths & subject)
+        score = 3 * len(topic & title) + 2 * len(named) + len(task & subject) + len(paths & subject)
         ranked.append((-score, c["id"], c))
     checks = []
     ids = []
