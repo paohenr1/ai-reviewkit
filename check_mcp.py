@@ -1,0 +1,102 @@
+"""Exercise two checkouts and an unrelated project over real MCP stdio sessions."""
+import asyncio
+import json
+from unittest.mock import patch
+from contextlib import asynccontextmanager
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+@asynccontextmanager
+async def connect(root, project, state):
+    params = StdioServerParameters(command=sys.executable,
+        args=["-B", str(Path(__file__).with_name("review_mcp.py").resolve()),
+              "--root", str(root), "--project-id", project],
+        env={**{k: os.environ[k] for k in ("SYSTEMROOT", "PATH", "TEMP", "TMP") if k in os.environ},
+             "REVIEW_HOME": str(state)})
+    async with stdio_client(params) as streams, ClientSession(*streams) as client:
+        await client.initialize()
+        yield client
+
+
+async def check_route(root, state):
+    import review
+    import review_mcp
+    with patch.dict(os.environ, REVIEW_HOME=str(state)), patch.object(
+            review.e, "typesafe_key", return_value="fake"), patch.object(
+            review.router, "classify", return_value={"scope":"bounded", "confidence":0.44}) as classify:
+        server = review_mcp.build_server(root, "shared", shared=True)
+        args = dict(role="code", files=["example.py"], task="Trace interactions", mode="intelligent",
+                    approve_jev=True, review_type="financial")
+        await server.call_tool("preview", args)
+        classify.assert_called_once_with("Trace interactions", api_key="fake")
+        db = review.db_open()
+        try:
+            row = db.execute("SELECT id FROM reviews WHERE project='cloud:shared'").fetchone()
+            with patch("sys.argv", ["review.py", "--cloud", "shared", "payload", row[0]]):
+                assert review.operate(db, root, review.cli())["model"] == "gpt-6.3-astra"
+        finally:
+            db.close()
+
+
+async def check(base):
+    a, b, state = base / "one", base / "two", base / "state"
+    for folder in (a, b):
+        folder.mkdir()
+        (folder / "example.py").write_text("total = 5")
+    await check_route(a, state)
+    async with connect(a, "sample", state) as first:
+        assert {t.name for t in (await first.list_tools()).tools} == {"preview", "history", "payload"}
+        result = await first.call_tool("preview", {"role": "code", "task": "Check the sum",
+                                                   "files": ["example.py"]})
+        assert not result.isError, result
+        record = result.structuredContent
+        assert record["api_requests"] == 0 and record["status"] == "pending"
+        key = {"id": record["id"]}
+        luna = await first.call_tool("preview", {"role": "project", "task": "Review the sum",
+                                                 "files": ["example.py"], "model": "luna"})
+        assert luna.structuredContent["model"] == "luna" and luna.structuredContent["api_requests"] == 0
+        for mode, model in [("economy", "terra"), ("standard", "sol"), ("deep", "astra")]:
+            args = {"role": "project", "task": "Review the sum", "files": ["example.py"], "mode": mode}
+            preview = await first.call_tool("preview", args)
+            assert preview.structuredContent["model"] == model
+            assert preview.structuredContent["api_requests"] == 0
+        denied = await first.call_tool("preview", {**args, "mode": "intelligent"})
+        assert denied.isError
+        cached = await first.call_tool("preview", {**args, "cache": True})
+        body = await first.call_tool("payload", {"id":cached.structuredContent["id"]})
+        assert body.structuredContent["input"][1]["content"][0]["prompt_cache_breakpoint"]["mode"] == "explicit"
+    async with connect(b, "sample", state) as second:
+        history = await second.call_tool("history", {})
+        assert record["id"] in str(history.content)
+        payload = await second.call_tool("payload", key)
+        assert not payload.isError and "total = 5" in str(payload.content)
+        (b / "example.py").write_text("total = 6")
+        stale = await second.call_tool("payload", key)
+        assert stale.isError and "Inputs or rates changed" in str(stale.content)
+    async with connect(a, "other", state) as other:
+        history = await other.call_tool("history", {})
+        assert not history.isError and record["id"] not in str(history.content)
+        denied = await other.call_tool("payload", key)
+        assert denied.isError and "Unknown review" in str(denied.content)
+    example = Path(__file__).resolve().parent / "examples"
+    async with connect(example, "earnings-demo", state) as demo:
+        args = {"role": "finance", "task": "Does the reported revenue support the growth claim?",
+                "files": ["earnings.txt"], "answer": "answer.json"}
+        preview = await demo.call_tool("preview", args)
+        assert not preview.isError and preview.structuredContent["api_requests"] == 0
+        request = await demo.call_tool("payload", {"id": preview.structuredContent["id"]})
+        inputs = request.structuredContent["input"]
+        assert "110 million" in json.loads(inputs[1]["content"])["sources"]["source-1"]
+        assert "20%" in json.loads(inputs[2]["content"])["answer"]["answer_text"]
+    print("Passed: finance example, shared history, matching payload, changed input, project isolation, cache prefix, simulated Jev and CLI handoff")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(check(Path(tmp).resolve()))

@@ -1,0 +1,48 @@
+"""Offline checks for the standalone router."""
+import io
+import json
+import unittest
+from unittest.mock import patch
+
+from reviewkit_router import MODELS, UNIT, ScopePolicy, classify, select_model
+
+
+class RouterTests(unittest.TestCase):
+    def test_fixed_and_classified_depth(self):
+        self.assertEqual(select_model(), "sol")
+        self.assertEqual([select_model(m) for m in ("economy", "standard", "deep")],
+                         ["terra", "sol", "astra"])
+        self.assertEqual([select_model("intelligent", scope=s) for s in ("lookup", "local", "bounded", "deep")],
+                         ["luna", "terra", "sol", "astra"])
+        policy = ScopePolicy(deep="sol")
+        self.assertEqual(select_model("intelligent", scope="deep", policy=policy), "sol")
+        self.assertEqual(select_model("intelligent", scope="deep"), "astra")
+
+    def test_invalid_selection(self):
+        with self.assertRaises(ValueError):
+            ScopePolicy(local="unknown")
+        for mode, scope in (("deep", "local"), ("intelligent", None), ("intelligent", "unknown"), ("unknown", None)):
+            with self.subTest(mode=mode, scope=scope), self.assertRaises(ValueError):
+                select_model(mode, scope=scope)
+
+    def test_uncached_estimate(self):
+        self.assertEqual([MODELS[m].cost_units(1000, 100) / UNIT for m in ("luna", "terra", "sol", "astra")],
+                         [0.00015, 0.0015, 0.003, 0.012])
+        sol = MODELS["sol"]
+        self.assertEqual(sol.cost_units(272000, 0), 54_400_000)
+        self.assertEqual(sol.cost_units(272001, 0), 108_800_400)
+        self.assertEqual(sol.cost_units(1000, 100, long_context=True), 600_000)
+        with self.assertRaises(ValueError):
+            sol.cost_units(-1, 0)
+
+    @patch("urllib.request.build_opener")
+    def test_custom_classification(self, opener):
+        response = {"model": "jev-1.14.0", "usage": {"input_tokens": 42},
+                    "answers": {"scope": {"choice": "local", "confidence": 0.9}}}
+        send = opener.return_value.open
+        send.return_value = io.BytesIO(json.dumps(response).encode())
+        decision = classify("Find a date", api_key="fake", instructions="Classify lookup tasks")
+        body = json.loads(send.call_args.args[0].data)
+        self.assertEqual(body["state"], "Find a date")
+        self.assertEqual(body["questions"]["scope"]["instructions"], "Classify lookup tasks")
+        self.assertEqual(select_model("intelligent", scope=decision["scope"]), "terra")

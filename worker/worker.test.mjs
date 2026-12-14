@@ -1,0 +1,67 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import { Miniflare } from "miniflare";
+
+test("two devices share holds across projects and honor revocation", async t => {
+  const runtime = new Miniflare({ modules: true, compatibilityDate: "2026-01-01",
+    d1Databases: ["DB"], script: stripTypeScriptTypes(readFileSync("worker.ts","utf8")) });
+  t.after(() => runtime.dispose());
+  const db = await runtime.getD1Database("DB");
+  const schema = readFileSync("schema.sql","utf8").replace(/^--.*$/gm,"").split(";").filter(x=>x.trim());
+  await db.batch(schema.map(x=>db.prepare(x)));
+  const [a,b] = [randomBytes(32).toString("hex"),randomBytes(32).toString("hex")];
+  const hash = s => createHash("sha256").update(s).digest("hex");
+  const sql = (s,...args) => db.prepare(s).bind(...args).run();
+  await sql("INSERT INTO grants VALUES (?, 'one'), (?, 'one'), (?, 'two')",hash(a),hash(b),hash(b));
+  const month = new Date().toISOString().slice(0,7);
+  const cap = 13000000;
+  await sql("INSERT INTO budgets VALUES ('default',?)",cap);
+  await sql("INSERT INTO budgets VALUES ('2000-01',?)",1);
+  const x="a".repeat(16), y="b".repeat(16), z="c".repeat(16);
+  const call = (key,path,data)=>runtime.dispatchFetch("https://local.test/projects/"+path,
+      {method:data?"POST":"GET",headers:{Authorization:"Bearer "+key},body:data?JSON.stringify(data):undefined});
+  const reserve = async (key,project,id,n=1,digest=hash(id+n)) =>
+      (await call(key,project+"/reserve/"+id,{round:n,digest,model:"terra",role:"code",version:0,
+        bytes:1000,ceiling:9000000})).status;
+  const history = async (key,project)=>(await call(key,project+"/history")).json();
+  assert.equal(await reserve(a,"two",z),403);
+  assert.equal(await reserve(a,"one",x,2),409);
+  assert.equal((await (await call(a,"one/budget")).json()).limit_usd,0.13);
+  const pair=await Promise.all([reserve(a,"one",x),reserve(b,"one",y)]);
+  assert.deepEqual([...pair].sort(),[200,409]);
+  const [winner,device]=pair[0]===200?[x,a]:[y,b];
+  assert.equal(await reserve(b,"one",winner),409);
+  assert.equal(await reserve(b,"two",z),409);
+  assert.deepEqual(await history(a,"one"),await history(b,"one"));
+  assert.equal((await history(b,"one"))[0].reserve,7572800);
+  assert.equal((await (await call(b,"two/budget")).json()).held_usd,0.075728);
+  const finish={round:1,digest:hash(winner+1),actual:2000000,result:{findings:[],verified:[]}};
+  const endpoint="one/settle/"+winner;
+  assert.equal((await call(device,endpoint,{...finish,digest:hash("wrong")})).status,409);
+  assert.equal((await call(device,endpoint,finish)).status,200);
+  assert.equal((await call(device,endpoint,finish)).status,200);
+  assert.equal((await call(device,endpoint,{...finish,actual:1})).status,409);
+  assert.equal(await reserve(b,"one",winner,2),409);
+  assert.deepEqual(await (await call(b,"two/budget")).json(),
+    {period:month,limit_usd:0.13,held_usd:0,spent_usd:0.02,available_usd:0.11});
+  await sql("DELETE FROM grants WHERE token_hash=?",hash(a));
+  assert.equal((await call(a,"one/history")).status,403);
+  assert.equal(await reserve(a,"one",z),403);
+  assert.equal(await reserve(b,"two",z),200);
+  assert.equal((await history(b,"two"))[0].id,z);
+  await sql("UPDATE budgets SET cap=1000000000 WHERE period=?",month);
+  await sql("INSERT INTO grants VALUES (?, 'one')",hash(a));
+  const luna=await call(b,"two/reserve/"+ "d".repeat(16),{round:1,digest:hash("luna"),
+    model:"luna",role:"code",version:0,bytes:1000,ceiling:9000000});
+  assert.equal((await luna.json()).reserve,757280);
+  const url=await runtime.ready;
+  url.hostname="127.0.0.1";
+  const {stdout}=await promisify(execFile)("python",["-B","integration.py"],{
+    env:{...process.env,TEST_ORIGIN:url.origin,TEST_A:a,TEST_B:b}});
+  assert.match(stdout,/Shared workflow passed/);
+});

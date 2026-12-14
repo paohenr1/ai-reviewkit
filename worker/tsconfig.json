@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "strict": true, "target": "ES2022", "module": "ESNext",
+    "types": ["@cloudflare/workers-types"], "lib": ["ES2022"],
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["worker.ts"]
+}

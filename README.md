@@ -1,0 +1,224 @@
+# AI ReviewKit
+
+AI ReviewKit checks code, project plans and financial claims against files you select. Preview exactly what a model would receive, set a spending limit, then decide whether to submit. Each finding includes a source quote, its impact and a proposed correction.
+
+The CLI checks that each quote appears in the supplied text. You still need to verify the interpretation and run any suggested tests. ReviewKit leaves your source files unchanged.
+
+## Try a review offline
+
+Use Python 3.10 or newer from the root of this checkout. The CLI uses the standard library. You can preview requests and run tests without an API key. Run the scripts directly. The package named `reviewkit` on PyPI is a different project.
+
+Try the fictional earnings example. The answer claims revenue grew 20%. The source reports an increase from $100 million to $110 million. That's 10% growth.
+
+```sh
+python review.py finance --task "Does the reported revenue support the growth claim?" --answer examples/answer.json examples/earnings.txt
+```
+
+The JSON preview includes an `id`, a `confirm` fingerprint, and a cost estimate in `pending_reserve_usd`. Check that `status` is `pending` and `api_requests` is zero. A pending preview contains no verdict. A completed matching review can return its saved result with `reused=true`.
+
+Replace `ID` with the returned ID to inspect the source, question, and model instructions.
+
+```sh
+python review.py payload ID
+python review.py history
+```
+
+## Install on Windows
+
+The CLI example above needs only Python. For a Codex connection, install Git, Python 3.14, PowerShell 7 and the Codex CLI. Run these commands on each computer with repository access.
+
+```powershell
+git clone https://github.com/paohenr1/ai-reviewkit.git
+Set-Location ai-reviewkit
+./install.ps1
+```
+
+The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `ai-reviewkit`. Start a new Codex session and look for the `preview` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. For other projects you can use the CLI with `--project` or configure a separate MCP root.
+
+Use `./install.ps1 -SkipCodex` for tests without registration. To register a shared project, first follow the [shared ledger setup](worker/README.md), then run `./install.ps1 -ProjectId sample -Cloud` with your authorized project name. Existing connections keep their settings. Use a different project ID for a second connection.
+
+### Keep computers in sync
+
+Run these commands from the checkout. Compare the installed commit on each machine.
+
+```powershell
+./update.ps1 -Check
+./update.ps1
+```
+
+The first command fetches the current main branch and displays the installed and available commits. The second applies a fast-forward update, refreshes the local environment and repeats the checks. It stops on local changes or divergent history. If checks fail after the update, the new files remain on disk. Fix the reported issue and run `./install.ps1 -SkipCodex` before reconnecting.
+
+Configure credentials on each device. Git does not synchronize API keys, device credentials, local history or review inputs. Keep private documents outside the checkout and use a separate device credential for each installation.
+
+## Choose a review
+
+| Command | Question | Default model alias |
+| --- | --- | --- |
+| `code` | Which inputs could break this implementation? | `sol` |
+| `project` | What assumptions or dependencies could derail this plan? | `sol` |
+| `finance` | Which claims are unsupported by the supplied evidence? | `sol` |
+
+```sh
+python review.py code --task "Could a retry send the same request twice?" review.py
+python review.py project --task "Which setup steps could block a new contributor?" README.md
+```
+
+Use `--project PATH` before the command to review another directory. Supply file paths relative to that directory and repeat `--project PATH` for follow-up commands. Select individual files or a saved diff. For large inputs, narrow the question and select fewer files.
+
+For finance reviews, supply the answer separately from its sources. See [the sample answer](examples/answer.json). The JSON object may also be wrapped in an `answer` field. Optional fields include `limitations` and `claims`. Each claim has `text` and a list of `citations` with `chunk_id` and `quote`. Source labels are numbered. Identifying details inside the text remain visible.
+
+## Choose a mode
+
+| Mode | Selection | Network use during preview |
+| --- | --- | --- |
+| `economy` | Terra | None |
+| `standard` (default) | Sol | None |
+| `deep` | Astra | None |
+| `intelligent` (experimental) | Jev classifies the task. Direct lookups use Luna, single-function checks use Terra, bounded workflows use Sol and complex reviews use Astra. | One paid TypeSafe request with explicit approval |
+
+```sh
+python review.py project --mode deep --task "Check the rollout plan for missing steps" README.md
+```
+
+Use `--model luna` for a manual GPT-6 Luna review of focused tasks. Shared runs require a Worker version that accepts Luna.
+
+Choose a mode or use `--model` to select an alias directly. Verification reuses the approved model. To request Astra for a difficult task, select `deep`.
+
+## Preview through MCP
+
+The optional local MCP server supports three offline modes and opt-in intelligent routing. `preview` builds a request, `history` lists project summaries, and `payload` returns the full request to the connected client. Only use intelligent mode after approval for one paid TypeSafe classification of the task text. Set both `mode="intelligent"` and `approve_jev=true`. No MCP tool submits an OpenAI review. Only connect a trusted client. It can select supported files under the configured root and read their contents through `payload`.
+
+To try the bundled example, configure a stdio client to launch this command from the checkout with [uv](https://docs.astral.sh/uv/) installed. The first launch downloads the Python MCP SDK.
+
+```sh
+uv run --isolated --no-project --with mcp==1.30.0 python -B review_mcp.py --root examples --project-id earnings-demo
+```
+
+The process waits for an MCP client on standard input. If the client starts elsewhere, use absolute paths for the script and directory. Call `preview` with these arguments.
+
+```json
+{
+  "role": "finance",
+  "task": "Does the reported revenue support the growth claim?",
+  "files": ["earnings.txt"],
+  "answer": "answer.json"
+}
+```
+
+Call `payload` with the returned `id` to inspect the request. For real projects, choose a separate ID for each project. Two checkouts with the same ID and local database share MCP history. The project ID groups records and offers no authentication. The server communicates over standard input and output. Use the same root and history directory with `python review.py --project PATH --mcp-project ID payload REVIEW_ID`. For a server started with `--cloud`, use `--cloud ID` instead of `--mcp-project ID`. Inspect the payload, then use the same flags for CLI submission. Earlier MCP-only records remain accessible through local history.
+
+## Reuse and prompt costs
+
+An identical completed first-round review in the same local project returns `reused=true` with its original ID, findings, historical spending and zero new cost. The current payload including source contents, task, model, lessons and options must match. Intelligent mode checks the routing policy before reuse. Supply all relevant dependencies. Changed evidence requires another review. Use `--fresh` (MCP `fresh=true`) for a deliberately independent repeat. Shared usage and history do not copy the local result cache between machines.
+
+For multiple questions about the same sources, add `--cache` (MCP `cache=true`) to each preview. The stable instructions, lessons and sources precede a single explicit breakpoint. The question and prior findings follow it. Leave caching off for one-off reviews. A write costs extra and a hit depends on provider eligibility, prefix length, timing and routing. Previews keep the full conservative reservation. Local history shows input, output, read and write tokens and estimated net savings against uncached input in `usage.cache_savings_usd`. Negative savings mean writes cost more than reads saved. Estimates use the default 30-minute write rate and exclude TypeSafe. See [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
+
+## Send a paid request
+
+Only `run` contacts OpenAI. Inspect `payload ID` first. Remove credentials, personal data, and anything you lack permission to share. The file filters cannot catch every sensitive value.
+
+1. Check the model ID in the payload against your account's available models. To switch, create a new preview with `--model luna`, `--model terra`, `--model sol`, or `--model astra`. Check the configured rates in [reviewkit_router.py](reviewkit_router.py) against [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
+2. Create a private `.env.local` next to `review.py` containing one unquoted assignment, `OPENAI_API_KEY=your-key-here`. Replace the placeholder with your key. Blank lines and full lines starting with `#` are allowed. The CLI ignores shell credentials.
+3. Replace `ID`, `FINGERPRINT`, and `LIMIT` below with the preview ID, its `confirm` value, and the total USD amount you approve for this review, including verification.
+
+```sh
+python review.py run ID --confirm FINGERPRINT --approve-usd LIMIT
+```
+
+The CLI compares estimated spending plus the next reservation to your limit for this ID. Actual charges depend on provider pricing and usage. The limit applies separately to each review. If inputs change, inspect a fresh preview before spending.
+
+If a request remains `in_flight` or becomes `needs_reconciliation`, inspect `python review.py show ID` and check provider usage before sending another request. AI ReviewKit blocks identical unresolved requests in the same project. Reconciliation is manual. If usage is unknown after an error, `history` shows the original OpenAI reservation under `uncertain_usd`. This amount is an estimate of exposure. When usage is known, the estimated charge appears once in `spent_usd`.
+
+## Check a fix
+
+Read each finding against the original source. A matching quote can still be misinterpreted. Record a decision for every finding, numbered from 1. For example, after correcting the sample answer you could run the following if the first finding identified the growth error.
+
+```sh
+python review.py respond ID 1 accepted "Corrected growth from 20% to 10%."
+python review.py verify ID
+```
+
+The other decisions are `deferred` and `disputed`. Resolve disputes and accept at least one finding before verification. Edit the original files before running `verify`. It prepares one follow-up review using the updated files. Inspect the payload and use the new fingerprint with the original ID and limit to approve that round.
+
+You can rerun `verify ID` to refresh an unsent preview after editing files. Revising a decision with `respond` cancels the unsent preview. Prepare it again before submitting. A submitted verification cannot be replaced.
+
+## Decision history
+
+Run `python review.py show ID` to inspect the original findings in `rounds[0].result.findings`, current decisions in `responses`, and each revision in `decision_history`. Each entry records a finding number, status, reason and UTC time. Repeating the current decision and reason leaves the timeline unchanged. Changing just the reason creates a revision.
+
+Verification sends the latest decision for each finding. Superseded explanations stay local. A confirmed fix adds a `resolved` entry with the accepted rationale. The verification result remains in the second round. Inspecting the payload still requires unchanged files, lessons and rates.
+
+Older records show the last surviving explanation with an unknown time (`null`). A legacy resolution implies prior acceptance. Earlier overwritten explanations cannot be reconstructed.
+
+## History and lessons
+
+AI ReviewKit stores history in `~/.local-review/history.sqlite3`. Set `REVIEW_HOME` to choose another directory. Projects are grouped by resolved directory path. Keep the database private. It can include filenames, questions, decisions, and source excerpts.
+
+After a completed review, save a rule you have verified with `python review.py lesson ID "Rule" --basis test --evidence "Test and observed result"`. Choose `test`, `independent`, or `user` according to how you checked the rule. AI ReviewKit records your evidence without running the test.
+
+The next request includes up to ten recent active lessons in its domain. Code and project reviews share the engineering domain. Finance is separate. Use `--shared` only for lessons safe to include in other projects' requests. Inspect lessons with `python review.py lessons` and retire one from its original project with `python review.py retire NUMBER`.
+
+## Optional intelligent routing
+
+Jev estimates the reasoning a task needs from its description. You can require a specific level of review. Set `--review-type qualification` for financial qualification or accounting logic and `--review-type architecture` for architectural or cross-system proof. Both select Astra even when Jev returns a simpler classification. For other financial work use `--review-type financial` (automatic for the finance command). Confidence below 0.50 then selects Astra. This is a provisional threshold. Routine code and project tasks without a review type follow the classifier. Fixed modes and direct model choices stay unchanged.
+
+MCP uses `review_type` with the same three values. Inspect `routing.scope`, `confidence`, `effective_scope`, `reason` and the selected reviewer before approving a run. A new review type or routing policy invalidates completed-result reuse. Older pending requests and verification rounds keep their original model.
+
+Run `python review.py check-jev` to validate the format of `.env.typesafe.local` beside `review.py`. Use one unquoted `TYPESAFE_API_KEY` assignment. Blank lines and full lines starting with `#` are allowed. The check runs offline and cannot confirm account access. To enable routing for one preview, combine `--mode intelligent` with `--approve-jev` on the CLI.
+
+Read the task text before approving. The CLI sends it with a fixed classification question to TypeSafe. File contents, paths and lessons stay out of that request unless you include them in the task. Each new intelligent preview can incur a separate TypeSafe charge outside the OpenAI review ceiling. The preview records the scope, confidence, model and input token count in `routing`. The CLI records each routing attempt before the call. If the process stops, a round-zero entry can remain in `routing_in_flight`, `routing_uncertain` or `routed` (classification finished before the preview was saved). Inspect the record and check TypeSafe usage before retrying. A new approval can incur another charge. Choose an offline mode to continue without TypeSafe.
+
+## Reuse the router in Python
+
+Place [reviewkit_router.py](reviewkit_router.py) on your Python 3.10+ import path. This example runs offline with the standard library.
+
+```python
+from reviewkit_router import MODELS, UNIT, ScopePolicy, select_model
+
+alias = select_model("intelligent", scope="deep")  # astra by default
+estimate_usd = MODELS[alias].cost_units(1000, 100) / UNIT
+print(MODELS[alias].name, estimate_usd)
+
+# An application can limit complex tasks to Sol.
+policy = ScopePolicy(deep="sol")
+assert select_model("intelligent", scope="deep", policy=policy) == "sol"
+```
+
+Fixed modes (`economy`, `standard`, `deep`) work without a scope. For intelligent routing, supply `lookup`, `local`, `bounded`, or `deep`. Both classified and explicit deep reviews default to Astra.
+
+If you want Jev to assign the scope, call `classify(task, api_key=key)` from the same module after approval and pass the decision and optional review type to `review_route`. This sends the task and classification question to TypeSafe and can incur a charge. The calling application manages credentials, approvals, budget reservations, model requests and history. Importing the router alone does not connect an app to the shared budget.
+
+## Share history through Cloudflare
+
+The optional [Cloudflare Worker](worker/README.md) coordinates a shared OpenAI budget and review history between trusted computers. Commands without `--cloud` use local SQLite only. Adding `--cloud PROJECT` selects a separate project by slug. Existing local history stays on the device.
+
+After connecting the device, replace `sample` with its authorized project. Keep the same flag for every command on a shared review.
+
+```sh
+python review.py --cloud sample budget
+python review.py --cloud sample history
+python review.py --cloud sample code --task "Check the approval flow" review.py
+python review.py --cloud sample payload ID
+```
+
+Use the normal `run ID --confirm FINGERPRINT --approve-usd LIMIT` command with the same project flag and an approved limit. Before sending the local request to OpenAI, the CLI must obtain a D1 reservation. Each UTC month starts a new shared budget across projects. The budget counts estimated OpenAI costs and unresolved reservations for shared runs. Standalone and TypeSafe charges are separate.
+
+On either authorized device, inspect a submitted review, record a decision, or export the project to a new private file.
+
+```sh
+python review.py --cloud sample show ID
+python review.py --cloud sample respond ID 1 accepted "Updated the calculation"
+python review.py --cloud sample export ../sample-history.jsonl
+```
+
+Use the same device and project directory for preview, verification and submission. When another computer revises a decision, rerun `verify ID` before submitting the second round. If settlement failed after a successful review, use `sync ID` on the original device to send the saved result without another OpenAI request. A timeout can leave a full reservation outstanding. Check provider usage before manual reconciliation.
+
+Cloudflare receives model and review metadata, a request fingerprint, costs, findings including quoted excerpts and source labels, and the decision timeline. Raw input files, the task, model credentials, unsent previews and lessons stay on the computer. Model-generated findings can still contain sensitive content. Keep exports private. JSONL exports contain one versioned record per submitted review. They exclude grants and are not database backups.
+
+Start the local MCP server with `--cloud --project-id sample` to add read-only `cloud_history`, `cloud_show` and `cloud_budget` tools. New shared previews use the CLI cloud project namespace in the local database. The paid OpenAI submission remains a separate CLI action. The Worker exposes an HTTP API for the CLI and local MCP server.
+
+## Contributing
+
+See [Contributing](CONTRIBUTING.md) for offline tests and example contributions.
+
+[MIT License](LICENSE) · Henry Pao

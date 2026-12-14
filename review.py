@@ -1,0 +1,398 @@
+"""Local review CLI. OpenAI runs and optional Jev routing require explicit approval."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+from datetime import datetime, timezone
+from decimal import Decimal
+import uuid
+
+import cloud
+import engine as e
+import reviewkit_router as router
+from reviewkit_router import UNIT
+
+
+def cli():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--project", type=Path, default=Path.cwd(), help="Project root, defaults to current directory")
+    p.add_argument("--cloud", metavar="PROJECT", help="Use a stable shared project slug")
+    p.add_argument("--mcp-project", help="Local MCP project ID for follow-up commands")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for role in e.ROLES:
+        s = sub.add_parser(role, help="Prepare a local " + role + " review")
+        s.add_argument("files", nargs="+", help="Explicit files relative to the project root")
+        s.add_argument("--task", required=True)
+        selection = s.add_mutually_exclusive_group()
+        selection.add_argument("--model", choices=router.MODELS)
+        selection.add_argument("--mode", choices=[*router.MODES, "intelligent"], help="Default: standard")
+        s.add_argument("--review-type", choices=router.REVIEW_TYPES,
+                       help="Intelligent routing policy. Finance defaults to financial.")
+        s.add_argument("--approve-jev", action="store_true",
+                       help="Authorize one paid TypeSafe classification of the task text only")
+        s.add_argument("--cache", action="store_true", help="Cache the stable source prefix for repeated questions")
+        s.add_argument("--fresh", action="store_true", help="Bypass completed first-round results")
+        if role == "finance":
+            s.add_argument("--answer", required=True, help="Answer JSON, optionally wrapped in an answer field")
+    sub.add_parser("check-jev", help="Check the local TypeSafe key format offline")
+    sub.add_parser("history")
+    sub.add_parser("budget")
+    sub.add_parser("connect").add_argument("origin", help="Create a device credential for this Worker")
+    sub.add_parser("export").add_argument("path", type=Path)
+    sub.add_parser("sync").add_argument("id")
+    sub.add_parser("lessons")
+    for name in ("show", "payload", "run", "respond", "verify", "lesson"):
+        s = sub.add_parser(name)
+        s.add_argument("id")
+        if name == "run":
+            s.add_argument("--approve-usd", type=Decimal, required=True, help="Total authorized across both rounds")
+            s.add_argument("--confirm", required=True, help="Current preview fingerprint")
+        if name == "respond":
+            s.add_argument("number", type=int)
+            s.add_argument("status", choices=["accepted", "disputed", "deferred"])
+            s.add_argument("reason")
+        if name == "lesson":
+            s.add_argument("text")
+            s.add_argument("--basis", choices=["test", "independent", "user"], required=True)
+            s.add_argument("--evidence", required=True)
+            s.add_argument("--shared", action="store_true")
+    s = sub.add_parser("retire")
+    s.add_argument("number", type=int)
+    return p.parse_args()
+
+
+def db_open():
+    home = Path(os.environ.get("REVIEW_HOME", Path.home() / ".local-review"))
+    home.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(home / "history.sqlite3", isolation_level=None)
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS reviews(
+          id TEXT PRIMARY KEY, project TEXT, body TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS lessons(
+          id INTEGER PRIMARY KEY, project TEXT, domain TEXT, shared INTEGER, origin TEXT,
+          text TEXT, basis TEXT, evidence TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP, retired TEXT);
+    """)
+    return db
+
+
+def decision(finding, status, reason, at):
+    return dict(finding=finding, status=status, reason=reason, at=at)
+
+
+def decision_history(r):
+    if "decision_history" in r:
+        return r["decision_history"]
+    # Older records kept only the final status and the last human explanation.
+    events = []
+    for number, item in r.pop("responses", {}).items():
+        if item["status"] == "resolved":
+            events.append(decision(int(number), "accepted", item["reason"], None))
+        events.append(decision(int(number), item["status"], item["reason"], None))
+    r["decision_history"] = events
+    return events
+
+
+def latest(events, *, include_resolution=True):
+    return {str(event["finding"]): dict(status=event["status"], reason=event["reason"])
+            for event in events if include_resolution or event["status"] != "resolved"}
+
+
+def usage_summary(r):
+    tokens = dict(input_tokens=0, output_tokens=0, cached_tokens=0, cache_write_tokens=0)
+    savings = 0
+    for item in r["rounds"]:
+        if "usage" not in item or "cost" not in item:
+            continue
+        usage = item["usage"]
+        details = usage.get("input_tokens_details") or {}
+        for field in tokens:
+            tokens[field] += (usage if field in ("input_tokens", "output_tokens") else details).get(field, 0)
+        if item.get("cache_accounted"):
+            baseline = router.MODELS[r["spec"]["model"]].cost_units(usage["input_tokens"], usage["output_tokens"])
+            savings += baseline - item["cost"]
+    return dict(**tokens, cache_savings_usd=savings / UNIT)
+
+
+def matching_review(db, project, root, spec, lessons):
+    rows = db.execute("SELECT body FROM reviews WHERE project=? ORDER BY rowid DESC", (project,))
+    for body, in rows:
+        old = json.loads(body)
+        if len(old["rounds"]) != 1 or old["rounds"][0]["status"] != "complete":
+            continue
+        saved = old["spec"]
+        if any(saved.get(k) != spec.get(k) for k in ("role", "mode", "files", "answer", "task")):
+            continue
+        if bool(saved.get("cache")) != spec["cache"]:
+            continue
+        if spec["mode"] == "intelligent":
+            if saved.get("policy") != spec["policy"]:
+                continue
+        elif spec["model"] != saved["model"]:
+            continue
+        payload, _, _ = e.prepare(root, saved, lessons)
+        item = old["rounds"][0]
+        if item["digest"] == e.fingerprint(payload):
+            return dict(summary(old), reused=True, api_requests=0, new_cost_usd=0,
+                        result=item["result"], responses=latest(decision_history(old)))
+
+
+def active_lessons(db, project, role):
+    domain = "finance" if role == "finance" else "engineering"
+    return [text for text, in db.execute("""SELECT text FROM lessons WHERE domain=? AND retired IS NULL
+                                            AND (shared=1 OR project=?) ORDER BY id DESC LIMIT 10""", (domain, project))]
+
+
+def summary(r):
+    pending = r["rounds"][-1] if r["rounds"] else r["routing_attempt"]
+    spec = r["spec"]
+    return dict(usage=usage_summary(r), cache=spec.get("cache", False), id=r["id"], mode=spec.get("mode", "manual"), routing=spec.get("routing"),
+                role=spec["role"], model=spec["model"],
+                round=len(r["rounds"]), status=pending["status"],
+                spent_usd=sum(x.get("cost", 0) for x in r["rounds"]) / UNIT,
+                pending_reserve_usd=pending["reserve"]/UNIT if pending["status"] in ("pending", "in_flight") else 0,
+                uncertain_usd=(pending["reserve"]/UNIT if pending["status"] == "needs_reconciliation"
+                               and "cost" not in pending else 0),
+                limit_usd=r.get("limit", 0)/UNIT)
+
+
+def operate(db, root, a, transport=None, *, project=None):
+    project = project or str(root)
+    shared = getattr(a, "cloud", None)
+    if getattr(a, "mcp_project", None):
+        if shared:
+            raise ValueError("Use --cloud alone for shared MCP projects")
+        project = "mcp:" + a.mcp_project
+    if shared:
+        project = "cloud:" + shared
+        if a.cmd in ("history", "budget"):
+            return cloud.request(shared, a.cmd)
+        if a.cmd == "export":
+            return cloud.export(shared, a.path)
+        if a.cmd in ("show", "respond"):
+            rec = cloud.show(shared, a.id)
+            trail = rec["decision_history"]
+            if a.cmd == "respond":
+                if len(rec["rounds"]) != 1:
+                    raise ValueError("Verification already submitted")
+                if latest(trail).get(str(a.number)) != dict(status=a.status, reason=a.reason):
+                    trail.append(cloud.request(shared, "respond/" + a.id, dict(
+                        version=len(trail), finding=a.number, status=a.status, reason=a.reason)))
+                return latest(trail)
+            return dict(rec, responses=latest(trail))
+    elif a.cmd in ("sync", "export", "budget"):
+        raise ValueError("Use --cloud PROJECT for this operation")
+    creating_review = a.cmd in e.ROLES
+    db.execute("BEGIN IMMEDIATE")
+
+    def save():
+        db.execute("INSERT INTO reviews(id,project,body) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+                   (r["id"], project, e.encode(r)))
+        db.commit()
+
+    if a.cmd == "history":
+        return [dict(summary(json.loads(body)), created=stamp) for body, stamp in db.execute(
+            "SELECT body,created FROM reviews WHERE project=? ORDER BY rowid DESC", (project,))]
+    if a.cmd == "lessons":
+        return [dict(number=num, domain=domain, shared=bool(shared), text=text, basis=basis,
+                     created=created, retired=retired) for num, domain, shared, text, basis, created, retired
+                in db.execute("SELECT id,domain,shared,text,basis,created,retired FROM lessons "
+                              "WHERE project=? OR (shared=1 AND retired IS NULL) ORDER BY id DESC", (project,))]
+    if a.cmd == "retire":
+        if not db.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP WHERE id=? AND project=? AND retired IS NULL",
+                          (a.number, project)).rowcount:
+            raise ValueError("No active lesson in this project")
+        db.commit()
+        return {"retired": a.number}
+
+    if creating_review:
+        if not a.task.strip():
+            raise ValueError("Provide a review question")
+        if a.mode and a.model:
+            raise ValueError("Choose either a mode or a model")
+        mode = a.mode or ("manual" if a.model else "standard")
+        review_type = getattr(a, "review_type", None)
+        if review_type and mode != "intelligent":
+            raise ValueError("--review-type requires intelligent mode")
+        if (mode == "intelligent") != a.approve_jev:
+            raise ValueError("Intelligent mode requires --approve-jev to send the task to TypeSafe")
+        # A local preflight validates the files before requesting a paid classification.
+        model = a.model or router.select_model("standard" if mode == "intelligent" else mode)
+        spec = dict(role=a.cmd, mode=mode, model=model,
+                    task=a.task, files=a.files, answer=getattr(a, "answer", None))
+        spec["cache"] = getattr(a, "cache", False)
+        if mode == "intelligent":
+            if a.cmd == "finance" and not review_type:
+                review_type = "financial"
+            spec["policy"] = e.fingerprint([router.JEV_MODEL, router.SCOPE, vars(router.ScopePolicy()), review_type])
+        if not getattr(a, "fresh", False):
+            match = matching_review(db, project, root, spec, active_lessons(db, project, a.cmd))
+            if match:
+                db.commit()
+                return match
+        r = dict(id=uuid.uuid4().hex[:16], spec=spec, rounds=[], decision_history=[],
+                 fresh=getattr(a, "fresh", False))
+        if mode == "intelligent":
+            e.prepare(root, spec, [])
+            jev_key = e.typesafe_key()
+            r["routing_attempt"] = dict(status="routing_in_flight", at=datetime.now(timezone.utc).isoformat())
+            save()  # Commit the attempt before releasing the DB lock for the network call.
+            try:
+                decision_data = router.classify(a.task, api_key=jev_key)
+                route = router.review_route(decision_data, review_type)
+            except Exception as exc:
+                r["routing_attempt"].update(status="routing_uncertain", error=type(exc).__name__)
+                save()
+                raise
+            spec["routing"] = route
+            spec["model"] = route["reviewer"]
+            r["routing_attempt"]["status"] = "routed"
+            save()
+            db.execute("BEGIN IMMEDIATE")
+    else:
+        row = db.execute("SELECT body FROM reviews WHERE id=? AND project=?", (a.id, project)).fetchone()
+        if not row:
+            raise ValueError("Unknown review for this project")
+        r = json.loads(row[0])
+        spec = r["spec"]
+    domain = "finance" if spec["role"] == "finance" else "engineering"
+    if a.cmd == "sync":
+        db.commit()
+        return cloud.settle(shared, r)
+    if shared and a.cmd == "verify":
+        r["decision_history"] = cloud.show(shared, a.id)["decision_history"]
+    events = decision_history(r)
+    if a.cmd == "show":
+        return dict(r, responses=latest(events))
+    if not creating_review and not r["rounds"]:
+        raise ValueError("Routing attempt has no review preview. Check TypeSafe usage before retrying.")
+    responses = latest(events, include_resolution=False)
+    if a.cmd == "lesson":
+        if r["rounds"][-1]["status"] != "complete" or not a.evidence.strip() or not a.text.strip():
+            raise ValueError("Record verification evidence for a completed review")
+        if project.casefold() in a.text.casefold() or "sk-proj-" in a.text:
+            raise ValueError("Remove private details")
+        number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
+                             VALUES(?,?,?,?,?,?,?)""",
+                            (project,domain,a.shared,r["id"],a.text,a.basis,a.evidence)).lastrowid
+        db.commit()
+        return {"lesson": number, "shared": a.shared, "basis": a.basis}
+    # Changes are allowed until verification is submitted. Only save a replacement
+    # after validation, so a failed change leaves the previous preview intact.
+    if a.cmd in ("respond", "verify") and len(r["rounds"]) == 2 and r["rounds"][1]["status"] == "pending":
+        r["rounds"].pop()
+    if a.cmd == "respond":
+        if len(r["rounds"]) != 1 or r["rounds"][0]["status"] != "complete":
+            raise ValueError("Responses belong to the completed first round")
+        if not 1 <= a.number <= len(r["rounds"][0]["result"]["findings"]) or not a.reason.strip():
+            raise ValueError("Provide a valid finding and reason")
+        if responses.get(str(a.number)) != dict(status=a.status, reason=a.reason):
+            events.append(decision(a.number, a.status, a.reason, datetime.now(timezone.utc).isoformat()))
+            save()
+        else:
+            db.commit()
+        return latest(events)
+    creating = creating_review or a.cmd == "verify"
+    if a.cmd == "verify":
+        if len(r["rounds"]) != 1 or r["rounds"][0]["status"] != "complete":
+            raise ValueError("Only one verification round is permitted")
+        count = len(r["rounds"][0]["result"]["findings"])
+        if not count or len(responses) != count:
+            raise ValueError("Respond to all initial findings before verification")
+        if any(x["status"] == "disputed" for x in responses.values()):
+            raise ValueError("Escalate disputes to the user before verification")
+        if not any(x["status"] == "accepted" for x in responses.values()):
+            raise ValueError("No accepted fixes to verify")
+    prior = None
+    if a.cmd == "verify" or len(r["rounds"]) == 2:
+        prior = {"findings_numbered_from_one": r["rounds"][0]["result"]["findings"],
+                 "developer_responses": responses}
+    lessons = active_lessons(db, project, spec["role"])
+    payload, sources, reserve = e.prepare(root, spec, lessons, prior)
+    digest = e.fingerprint(payload)
+    if creating:
+        r["rounds"].append(dict(status="pending", digest=digest, reserve=reserve))
+        save()
+        return dict(summary(r), files=spec["files"], answer=spec["answer"], lessons=len(lessons),
+                    confirm=digest, api_requests=int(creating_review and "routing" in spec))
+    current = r["rounds"][-1]
+    if current["digest"] != digest or current["reserve"] != reserve:
+        if len(r["rounds"]) == 2 and current["status"] == "pending":
+            raise ValueError("Inputs or rates changed. Run verify again and inspect the new preview.")
+        raise ValueError("Inputs or rates changed. Prepare a fresh review.")
+    if a.cmd == "payload":
+        return payload
+    if current["status"] != "pending" or a.confirm != digest:
+        raise ValueError("Only an unchanged, pending request with matching confirmation can run")
+    if not a.approve_usd.is_finite() or a.approve_usd <= 0:
+        raise ValueError("Invalid approval")
+    limit = int(a.approve_usd * UNIT)
+    if limit != r.setdefault("limit", limit) or sum(x.get("cost", 0) for x in r["rounds"]) + reserve > limit:
+        raise ValueError("Exceeds or changes the approved total for this review")
+    if len(r["rounds"]) == 1 and not r.get("fresh"):
+        match = matching_review(db, project, root, spec, lessons)
+        if match:
+            db.commit()
+            return match
+    if transport is None:
+        key = e.reviewer_key()
+    for previous_id, body in db.execute("SELECT id,body FROM reviews WHERE project=? AND id<>?", (project, r["id"])):
+        if any(old["digest"] == digest and old["status"] in ("in_flight", "needs_reconciliation")
+               for old in json.loads(body)["rounds"]):
+            raise ValueError("Reconcile identical unresolved request " + previous_id)
+    if shared:
+        hold = cloud.request(shared, "reserve/" + r["id"], dict(
+            round=len(r["rounds"]), digest=digest, ceiling=limit, role=spec["role"], model=spec["model"],
+            bytes=len(e.encode(payload).encode()), version=len(events)))
+        if hold["reserve"] != reserve:
+            raise ValueError("Cloud pricing changed. Review the reservation before continuing.")
+    current["status"] = "in_flight"
+    save()
+    try:
+        response = transport(payload) if transport is not None else e.send(payload, key)
+        cost = e.charge(spec["model"], response, cache=spec.get("cache", False))
+        current["cache_accounted"] = True
+        current.update(cost=cost, usage=response["usage"], model=response["model"], response_id=response.get("id"))
+        if cost > reserve:
+            raise ValueError("Reconcile charge above reservation")
+        accepted = {int(k) for k, v in responses.items() if v["status"] == "accepted"}
+        result = e.parse(response, sources, accepted)
+        for n in dict.fromkeys(result["verified"]):
+            events.append(decision(n, "resolved", responses[str(n)]["reason"],
+                                   datetime.now(timezone.utc).isoformat()))
+        current.update(status="complete", result=result)
+    except Exception as exc:
+        current.update(status="needs_reconciliation", error=type(exc).__name__)
+        save()
+        raise ValueError("Review stopped. Inspect the record and reconcile usage before any new request.") from None
+    save()
+    if shared:
+        try:
+            cloud.settle(shared, r)
+        except (OSError, ValueError) as err:
+            raise ValueError(f"Review completed locally. Retry sync {r['id']} without resending to OpenAI.") from err
+    return dict(summary(r), result=result, responses=latest(events))
+
+
+def main():
+    a = cli()
+    if a.cmd == "connect":
+        print(json.dumps({"device_hash": cloud.provision(a.origin)}))
+        return
+    if a.cmd == "check-jev":
+        e.typesafe_key()
+        print(json.dumps({"format": "ok", "api_requests": 0}))
+        return
+    db = db_open()
+    try:
+        print(json.dumps(operate(db, a.project.resolve(strict=True), a), ensure_ascii=not sys.stdout.isatty(), indent=2))
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
+        sys.exit(f"Stopped: {exc}")

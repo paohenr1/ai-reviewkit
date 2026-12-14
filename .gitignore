@@ -1,0 +1,26 @@
+# Only source, documentation and examples belong at the repository root.
+/*
+!/*.py
+!/*.md
+!/*.ps1
+!/LICENSE
+!/requirements.txt
+!/requirements.in
+!/.gitignore
+!/.gitattributes
+!/.github/
+!/examples/
+!/worker/
+.env*
+*.sqlite*
+*.db
+*.jsonl
+*.pem
+*.key
+cloudflare.json
+__pycache__/
+*.pyc
+node_modules/
+dist/
+.wrangler/
+.dev.vars*

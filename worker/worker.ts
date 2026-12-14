@@ -1,0 +1,144 @@
+type Env = { DB: D1Database };
+type Input = Record<string, unknown>;
+
+function object(v: unknown): v is Input {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function amount(v: unknown): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+}
+function invalid(status = 400) {
+  return new Response(null, {status});
+}
+function reply(body: unknown) {
+  return Response.json(body, {headers: {"Cache-Control": "no-store"}});
+}
+
+// One statement serializes competing reservations. An interrupted run holds its full amount.
+const claim = `
+INSERT INTO rounds(project,review_id,round,role,model,digest,ceiling,reserve,period,owner)
+SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10
+WHERE EXISTS (SELECT 1 FROM grants WHERE project=?1 AND token_hash=?10)
+AND ?8 <= (SELECT cap FROM budgets WHERE period=?9)
+  - (SELECT COALESCE(SUM(COALESCE(actual,reserve)),0) FROM rounds WHERE period=?9)
+AND NOT EXISTS (SELECT 1 FROM rounds WHERE project=?1 AND digest=?6 AND actual IS NULL)
+AND ((?3=1 AND ?8<=?7) OR (?3=2 AND EXISTS (
+  SELECT 1 FROM rounds WHERE project=?1 AND review_id=?2 AND round=1
+  AND model=?5 AND role=?4 AND ceiling=?7 AND actual+?8<=ceiling
+  AND json_array_length(decisions)=?11 AND outcome IS NOT NULL)))
+ON CONFLICT DO NOTHING`;
+
+function outcome(value: unknown) {
+  if (!object(value) || !Array.isArray(value.findings) || !Array.isArray(value.verified)
+      || !value.verified.every(n => amount(n) && n > 0)) return null;
+  const findings = [];
+  for (const f of value.findings) {
+    if (!object(f)) return null;
+    const {severity, source, quote, issue, impact, correction} = f;
+    if (![severity,source,quote,issue,impact,correction].every(x => typeof x === "string")) return null;
+    findings.push({severity,source,quote,issue,impact,correction});
+  }
+  return JSON.stringify({findings,verified:value.verified});
+}
+
+export default {
+  async fetch(request, {DB}) {
+    const token = request.headers.get("Authorization")?.match(/^Bearer ([A-Za-z0-9_-]{32,128})$/)?.[1];
+    if (!token) return invalid(401);
+    const hash = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token));
+    const key = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,"0")).join("");
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const [,project,action,id] =
+      /^\/projects\/([a-z0-9-]{1,64})\/(history|show|reserve|settle|respond|budget)(?:\/([a-f0-9]{16}))?$/.exec(path) ?? [];
+    if (!project) return invalid(404);
+    if (!await DB.prepare("SELECT 1 FROM grants WHERE project=? AND token_hash=?").bind(project,key).first())
+      return invalid(403);
+    const period = new Date().toISOString().slice(0,7);
+    if (request.method === "GET" && action === "budget" && !id) {
+      const amounts = await DB.prepare(`
+        SELECT COALESCE((SELECT cap FROM budgets WHERE period=?1),
+                        (SELECT cap FROM budgets WHERE period='default'),0) AS cap,
+          COALESCE(SUM(actual),0) AS spent,
+          COALESCE(SUM(CASE WHEN actual IS NULL THEN reserve ELSE 0 END),0) AS held
+        FROM rounds WHERE period=?1`).bind(period).first<{cap:number;spent:number;held:number}>();
+      if (!amounts) return invalid(503);
+      const {cap,spent,held}=amounts;
+      return reply({period,limit_usd:cap/1e8,spent_usd:spent/1e8,held_usd:held/1e8,
+        available_usd:Math.max(0,cap-spent-held)/1e8});
+    }
+    if (request.method === "GET" && action === "history" && !id) {
+      const rows = await DB.prepare(`
+        SELECT rowid AS cursor,review_id AS id, round, role, model, created, reserve, period, actual
+        FROM rounds WHERE project=? AND rowid < ? ORDER BY rowid DESC LIMIT 100`)
+        .bind(project,Number(url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER)).all();
+      return reply(rows.results);
+    }
+    if (!id) return invalid(404);
+    if (request.method === "GET" && action === "show") {
+      const rows = await DB.prepare(`
+        SELECT round,role,model,created,reserve,period,actual,decisions,outcome,settled
+        FROM rounds WHERE project=? AND review_id=? ORDER BY round`).bind(project,id)
+        .all<{decisions:string; outcome:string|null}>();
+      if (!rows.results.length) return invalid(404);
+      return reply(rows.results.map(({outcome,decisions,...meta}) => ({
+        ...meta, result:outcome ? JSON.parse(outcome) : null, decision_history:JSON.parse(decisions)
+      })));
+    }
+    if (request.method !== "POST") return invalid(405);
+    if (!request.body) return invalid();
+    let size=0;
+    const bounded=request.body.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({
+      transform(chunk, controller) {
+        size+=chunk.byteLength;
+        if (size>128000) controller.error(new Error("Oversized request"));
+        else controller.enqueue(chunk);
+      }
+    }));
+    const body: unknown = await new Response(bounded).json().catch(()=>null);
+    if (size>128000) return invalid(413);
+    if (!object(body)) return invalid();
+    const {round,digest,version} = body;
+    if (action === "respond") {
+      const {finding,status,reason}=body;
+      if (!amount(version) || !amount(finding) || finding<1 || typeof reason!=="string"
+          || !reason.trim() || reason.length>4096 || typeof status!=="string"
+          || !["accepted","deferred","disputed"].includes(status)) return invalid();
+      const event=JSON.stringify({finding,status,reason,at:new Date().toISOString()});
+      const update=await DB.prepare(`UPDATE rounds SET decisions=json_insert(decisions,'$[#]',json(?1))
+        WHERE project=?2 AND review_id=?3 AND round=1 AND json_array_length(decisions)=?4
+        AND length(decisions)<200000 AND json_array_length(outcome,'$.findings')>=?5
+        AND EXISTS (SELECT 1 FROM grants WHERE project=?2 AND token_hash=?6)
+        AND NOT EXISTS (SELECT 1 FROM rounds WHERE project=?2 AND review_id=?3 AND round=2)`)
+        .bind(event,project,id,version,finding,key).run();
+      return update.meta.changes===1 ? reply(JSON.parse(event)) : invalid(409);
+    }
+    if ((round!==1 && round!==2) || typeof digest!=="string" || !/^[a-f0-9]{64}$/.test(digest))
+      return invalid();
+    if (action === "reserve") {
+      const {model,role,ceiling,bytes}=body;
+      const rate=model==="luna"?10:model==="terra"?100:model==="sol"?200:model==="astra"?800:0;
+      if (!rate || !amount(version) || !amount(bytes) || !bytes || bytes+16384>260000
+          || !amount(ceiling) || !ceiling || typeof role!=="string" || !["code","finance","project"].includes(role))
+        return invalid();
+      const reserve=rate*((bytes+16384)*2+40960);
+      const [,result]=await DB.batch([
+        DB.prepare("INSERT OR IGNORE INTO budgets(period,cap) SELECT ?,cap FROM budgets WHERE period='default'")
+          .bind(period),
+        DB.prepare(claim).bind(project,id,round,role,model,digest,ceiling,reserve,period,key,version)
+      ]);
+      return result?.meta.changes===1 ? reply({reserve}) : invalid(409);
+    }
+    if (action === "settle") {
+      const clean=outcome(body.result);
+      if (!amount(body.actual) || !body.actual || !clean) return invalid();
+      const updated=await DB.prepare(`UPDATE rounds SET actual=?1,outcome=?2,settled=COALESCE(settled,CURRENT_TIMESTAMP)
+        WHERE project=?3 AND review_id=?4 AND round=?5 AND digest=?6 AND owner=?7
+        AND EXISTS (SELECT 1 FROM grants WHERE project=?3 AND token_hash=?7)
+        AND (actual IS NULL OR (actual=?1 AND outcome=?2))`)
+        .bind(body.actual,clean,project,id,round,digest,key).run();
+      return updated.meta.changes===1 ? reply({settled:true}) : invalid(409);
+    }
+    return invalid(404);
+  }
+} satisfies ExportedHandler<Env>;

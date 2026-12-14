@@ -1,0 +1,413 @@
+"""Offline behavioral checks using private temporary history and synthetic responses."""
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import review
+from engine import encode
+
+
+class ReviewTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = patch.dict(os.environ, REVIEW_HOME=str(self.root / "state"))
+        env.start()
+        self.addCleanup(env.stop)
+        self.file = self.root / "example.py"
+        self.file.write_text("total = 5", encoding="utf8")
+
+    def command(self, *args, transport=None):
+        db = review.db_open()
+        try:
+            with patch("sys.argv", ["review.py", *args]):
+                return review.operate(db, self.root.resolve(), review.cli(), transport)
+        finally:
+            db.close()
+
+    def preview(self):
+        return self.command("code", "example.py", "--task", "Check addition")
+
+    def execute(self, p, limit="1", transport=None):
+        return self.command("run", p["id"], "--confirm", p["confirm"], "--approve-usd", limit,
+                            transport=transport or self.reply)
+
+    def reply(self, payload):
+        second = "prior" in json.loads(payload["input"][-1]["content"])
+        finding = dict(severity="high", source="example.py", quote="total = 5",
+                       issue="Incorrect sum", impact="Wrong total", correction="Use 6")
+        answer = dict(summary="reviewed", limitations="", lesson="Check sums",
+                      findings=[] if second else [finding], verified=[1] if second else [])
+        return {"status": "completed", "model": payload["model"],
+                "usage": {"input_tokens": 1000, "output_tokens": 100},
+                "output": [{"type": "message","content": [{"type":"output_text","text":encode(answer)}]}]}
+
+    def test_modes_and_manual_model(self):
+        for args, target in [([], "gpt-6.2-sol"), (["--model","luna"], "gpt-6-luna"), (["--mode","economy"], "gpt-6.1-terra"),
+                             (["--mode","deep"], "gpt-6.3-astra"), (["--model","astra"], "gpt-6.3-astra")]:
+            preview = self.command("project", "example.py", "--task", "Check scope", *args)
+            self.assertEqual(self.command("payload",preview["id"])["model"], target)
+            self.assertEqual(preview["api_requests"], 0)
+
+    def test_routing(self):
+        args = ["code","example.py","--task","Check addition","--mode","intelligent"]
+        with self.assertRaisesRegex(ValueError, "approve-jev"):
+            self.command(*args)
+        with patch.object(review.e, "typesafe_key", return_value="fake"), patch("urllib.request.build_opener") as op:
+            sender = op.return_value.open
+            for scope, model in [("lookup","luna"), ("local","terra"), ("bounded","sol"), ("deep","astra")]:
+                response = {"model":"jev-1.14.0","answers":{"scope":{"choice":scope,"confidence":0.85}},
+                            "usage":{"input_tokens":400}}
+                sender.return_value.__enter__.return_value.read.return_value = json.dumps(response)
+                pr = self.command(*args, "--approve-jev")
+                request = sender.call_args.args[0]
+                self.assertEqual(request.full_url, "https://api.typesafe.ai/v1/systemone")
+                data = json.loads(request.data)
+                self.assertEqual(data["state"],"Check addition")
+                self.assertNotIn("total = 5", encode(data))
+                self.assertEqual((pr["model"],pr["api_requests"]),(model,1))
+                self.assertEqual(pr["routing"]["scope"],scope)
+                self.execute(pr)
+                self.command("respond", pr["id"], "1", "accepted", "Fixed")
+                second = self.command("verify", pr["id"])
+                self.assertEqual((second["model"],second["api_requests"]),(model,0))
+            self.assertEqual(sender.call_count,4)
+            sender.return_value.__enter__.return_value.read.return_value = "{}"
+            with self.assertRaisesRegex(ValueError, "Incomplete TypeSafe"):
+                self.command(*args, "--approve-jev")
+
+    def test_routing_policy(self):
+        args = ["code", "example.py", "--task", "Check evidence", "--mode", "intelligent", "--approve-jev"]
+        with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
+                review.router, "classify") as route:
+            route.return_value = dict(scope="bounded", confidence=0.44)
+            routine = self.command(*args)
+            self.assertEqual(routine["model"], "sol")
+            self.execute(routine)
+            for category, confidence, expected in (
+                ("financial", .27, "astra"), ("financial", .32, "astra"),
+                ("financial", .44, "astra"), ("financial", .48, "astra"),
+                ("financial", .50, "sol"), ("qualification", .99, "astra"),
+                ("architecture", .99, "astra")):
+                route.return_value = dict(scope="bounded", confidence=confidence)
+                preview = self.command(*args, "--review-type", category)
+                self.assertEqual(preview["model"], expected)
+                self.assertEqual(preview["status"], "pending")
+                self.assertEqual(preview["routing"]["scope"], "bounded")
+                self.assertEqual(preview["routing"]["review_type"], category)
+            route.return_value = dict(scope="lookup", confidence=.94)
+            self.assertEqual(self.command(*args, "--review-type", "financial")["model"], "luna")
+            self.assertEqual(self.command(*args, "--review-type", "qualification")["model"], "astra")
+            self.assertTrue(self.command(*args)["reused"])
+
+    def test_finance_routing_default(self):
+        (self.root / "answer.json").write_text(json.dumps({"answer_text":"Total is five"}))
+        args = ["finance", "example.py", "--answer", "answer.json", "--task", "Check total"]
+        with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
+                review.router, "classify", return_value=dict(scope="local", confidence=.49)):
+            preview = self.command(*args, "--mode", "intelligent", "--approve-jev")
+            self.assertEqual(preview["model"], "astra")
+            self.assertEqual(preview["routing"]["reason"], "low_financial_confidence")
+        with self.assertRaisesRegex(ValueError, "intelligent"):
+            self.command(*args, "--review-type", "qualification")
+
+    def test_typesafe_comments(self):
+        path = self.root / ".env.typesafe.local"
+        with patch.object(review.e, "TYPESAFE_KEY_FILE", path):
+            line = "TYPESAFE_API_KEY=example-only"
+            path.write_text("  # label\n\n" + line + "\n# reviewer\n", encoding="utf-8-sig")
+            self.assertEqual(review.e.typesafe_key(), "example-only")
+            for invalid in ["# " + line, line + "\n" + line, line + "\nlabel",
+                            "TYPESAFE_API_KEY=", "OPENAI_API_KEY=example-only"]:
+                path.write_text(invalid, encoding="utf8")
+                with self.assertRaises(ValueError) as error:
+                    review.e.typesafe_key()
+                self.assertNotIn("example-only", str(error.exception))
+
+    def test_dedicated_key_only(self):
+        local = self.root / ".env.local"
+        with patch.object(review.e, "KEY_FILE", local), patch.dict(os.environ, OPENAI_API_KEY="unrelated"):
+            for text in ["", "OPENAI_API_KEY="]:
+                local.write_text(text, encoding="utf8")
+                with self.assertRaises(ValueError):
+                    review.e.reviewer_key()
+            sample = "sk-" + "x" * 40
+            local.write_text("OPENAI_API_KEY=" + sample + "\n", encoding="utf-8-sig")
+            self.assertEqual(review.e.reviewer_key(), sample)
+            line = "OPENAI_API_KEY=" + sample
+            local.write_text("# label\n" + line + "\n  # reviewer\n", encoding="utf8")
+            self.assertEqual(review.e.reviewer_key(), sample)
+            for invalid in [line + "\n" + line, "TYPESAFE_API_KEY=" + sample, line + "\nlabel"]:
+                local.write_text(invalid, encoding="utf8")
+                with self.assertRaises(ValueError):
+                    review.e.reviewer_key()
+
+    def test_decision_trail(self):
+        preview = self.preview()
+        key = preview["id"]
+        self.execute(preview)
+        for status, reason in [("disputed", "Review evidence"), ("deferred", "Wait for data"),
+                               ("accepted", "Fixed"), ("accepted", "Fixed with test")]:
+            self.command("respond", key, "1", status, reason)
+        self.command("respond", key, "1", "accepted", "Fixed with test")
+        self.file.write_text("total = 6")
+        v = self.command("verify", key)
+        before = self.command("payload", key)
+        self.assertNotIn("Wait for data", encode(before))
+        self.assertIn("Fixed with test", encode(before))
+        self.execute(v)
+        record = self.command("show", key)
+        self.assertEqual(record["responses"]["1"]["status"], "resolved")
+        self.assertEqual(record["rounds"][0]["result"]["findings"][0]["issue"], "Incorrect sum")
+        trail = record["decision_history"]
+        self.assertEqual([x["status"] for x in trail],
+                         ["disputed", "deferred", "accepted", "accepted", "resolved"])
+        self.assertEqual([x["reason"] for x in trail[:4]],
+                         ["Review evidence", "Wait for data", "Fixed", "Fixed with test"])
+        self.assertTrue(all(x["finding"] == 1 and x["at"].endswith("+00:00") for x in trail))
+        self.assertEqual(self.command("payload", key), before)
+
+    def test_change_decision_before_submission(self):
+        p = self.preview()
+        self.execute(p)
+        key = p["id"]
+        self.command("respond", key, "1", "accepted", "First check")
+        old = self.command("verify", key)
+        self.command("respond", key, "1", "accepted", "First check")
+        self.assertEqual(self.command("history")[0]["round"], 2)
+        self.command("respond", key, "1", "disputed", "Wrong scope")
+        with self.assertRaisesRegex(ValueError, "Escalate"):
+            self.command("verify", key)
+        self.command("respond", key, "1", "accepted", "Rechecked scope")
+        fresh = self.command("verify", key)
+        self.assertNotEqual(fresh["confirm"], old["confirm"])
+        with self.assertRaisesRegex(ValueError, "matching confirmation"):
+            self.execute(old)
+        self.execute(fresh)
+        with self.assertRaises(ValueError):
+            self.command("respond", key, "1", "deferred", "Too late")
+
+    def test_legacy_decisions(self):
+        preview = self.preview()
+        key = preview["id"]
+        self.execute(preview)
+        self.command("respond", key, "1", "accepted", "Original rationale")
+        self.file.write_text("total = 6")
+        v = self.command("verify", key)
+        original = self.command("payload", key)
+        self.execute(v)
+        record = self.command("show", key)
+        record.pop("decision_history", None)
+        record["responses"] = {"1": {"status": "resolved", "reason": "Original rationale"}}
+        db = review.db_open()
+        try:
+            db.execute("UPDATE reviews SET body=? WHERE id=?", (encode(record), key))
+        finally:
+            db.close()
+        history = self.command("show", key)["decision_history"]
+        self.assertEqual([x["status"] for x in history], ["accepted", "resolved"])
+        self.assertTrue(all(x["at"] is None for x in history))
+        self.assertEqual(self.command("payload", key), original)
+
+    def test_replace_only_unsent_verification(self):
+        p = self.preview()
+        self.execute(p)
+        key = p["id"]
+        self.command("respond", key, "1", "accepted", "Corrected")
+        old = self.command("verify", key)
+        self.file.write_text("total = 6")
+        fresh = self.command("verify", key)
+        self.assertNotEqual(old["confirm"], fresh["confirm"])
+        self.assertEqual(fresh["round"], 2)
+        self.assertEqual(fresh["limit_usd"], 1)
+        with self.assertRaisesRegex(ValueError, "matching confirmation"):
+            self.execute(old)
+        with self.assertRaisesRegex(ValueError, "reconcile"):
+            self.execute(fresh, transport=lambda _: {})
+        with self.assertRaises(ValueError):
+            self.command("verify", key)
+        h = self.command("history")[0]
+        self.assertEqual(h["uncertain_usd"], fresh["pending_reserve_usd"])
+        self.assertEqual(h["spent_usd"], .003)
+
+    def test_failed_routing_visible(self):
+        with patch.object(review.e, "typesafe_key", return_value="fake"), \
+                patch.object(review.router, "classify", side_effect=TimeoutError("private detail")):
+            with self.assertRaises(TimeoutError):
+                self.command("code", "example.py", "--task", "Check addition",
+                             "--mode", "intelligent", "--approve-jev")
+        record, = self.command("history")
+        self.assertEqual((record["round"], record["status"]), (0, "routing_uncertain"))
+        self.assertNotIn("private detail", encode(self.command("show", record["id"])))
+        with self.assertRaises(ValueError):
+            self.command("payload", record["id"])
+
+    def test_two_rounds(self):
+        p = self.preview()
+        first = self.execute(p)
+        self.assertEqual(first["spent_usd"], .003)
+        self.assertEqual(self.file.read_text(), "total = 5")
+        with self.assertRaises(ValueError):
+            self.execute(p)
+        self.command("respond", p["id"], "1", "accepted", "Fixed sum")
+        self.file.write_text("total = 6")
+        second = self.execute(self.command("verify", p["id"]))
+        self.assertEqual(second["responses"]["1"]["status"], "resolved")
+        self.assertEqual(second["spent_usd"], .006)
+        with self.assertRaises(ValueError):
+            self.command("verify", p["id"])
+
+    def test_failed_request_blocks_resend(self):
+        p = self.preview()
+        with self.assertRaisesRegex(ValueError, "reconcile"):
+            self.execute(p, transport=lambda _: {})
+        with self.assertRaisesRegex(ValueError, "pending"):
+            self.execute(p)
+
+        with self.assertRaisesRegex(ValueError, "unresolved"):
+            self.execute(self.preview())
+
+    def test_verification_uses_remaining_budget(self):
+        p = self.preview()
+        limit = str(p["pending_reserve_usd"])
+        self.execute(p, limit)
+        self.command("respond", p["id"], "1", "accepted", "Fix")
+        second = self.command("verify", p["id"])
+        with self.assertRaisesRegex(ValueError, "approved total"):
+            self.execute(second, limit)
+
+    def test_mismatched_quote_is_not_a_completed_review(self):
+        def wrong(payload):
+            result = self.reply(payload)
+            part = result["output"][0]["content"][0]
+            part["text"] = part["text"].replace("total = 5", "missing")
+            return result
+        p = self.preview()
+        with self.assertRaisesRegex(ValueError, "reconcile"):
+            self.execute(p, transport=wrong)
+        row = self.command("history")[0]
+        self.assertEqual(row["spent_usd"], .003)
+        self.assertEqual(row["uncertain_usd"], 0)
+
+    def test_budget_and_change(self):
+        p = self.preview()
+        with self.assertRaisesRegex(ValueError, "approved total"):
+            self.execute(p, ".01")
+        self.file.write_text("changed")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.execute(p)
+
+    def test_dispute(self):
+        p = self.preview()
+        self.execute(p)
+        self.command("respond", p["id"], "1", "disputed", "Source says otherwise")
+        with self.assertRaisesRegex(ValueError, "Escalate"):
+            self.command("verify", p["id"])
+
+    def test_finance_does_not_leak_run_identity(self):
+        (self.root / "private-name.json").write_text(json.dumps({
+            "model":"hidden-model", "answer":{"answer_text":"Test amount", "grading":"hidden-rubric"}}))
+        p = self.command("finance", "example.py", "--answer", "private-name.json", "--task", "What amount?")
+        text = encode(self.command("payload",p["id"]))
+        self.assertIn("Test amount", text)
+        self.assertNotIn("hidden-", text)
+        self.assertNotIn("private-name", text)
+
+    def test_scoped_lessons(self):
+        p = self.preview()
+        self.execute(p)
+        for text, flags in [("local lesson", []), ("shared lesson", ["--shared"])]:
+            self.command("lesson", p["id"], text, "--basis", "test", "--evidence", "check passed", *flags)
+        self.assertIn("local lesson", encode(self.command("payload",self.preview()["id"])))
+        self.root = self.root / "other"
+        self.root.mkdir()
+        (self.root / "example.py").write_text("other")
+        value = encode(self.command("payload",self.preview()["id"]))
+        self.assertNotIn("local lesson", value)
+        self.assertIn("shared lesson", value)
+        with self.assertRaises(ValueError):
+            self.command("show",p["id"])
+
+    def test_review_filter_source_without_allowing_key_headers(self):
+        self.file.write_text(Path(review.e.__file__).read_text(encoding="utf8"), encoding="utf8")
+        self.assertEqual(self.preview()["api_requests"], 0)
+        with patch.object(review.router, "classify") as route:
+            for label in ("PRIVATE KEY", "RSA PRIVATE KEY", "OPENSSH PRIVATE KEY"):
+                self.file.write_text("-"*5 + "BEGIN " + label + "-"*5)
+                with self.assertRaisesRegex(ValueError, "sensitive"):
+                    self.command("code", "example.py", "--task", "Check", "--mode", "intelligent", "--approve-jev")
+            route.assert_not_called()
+
+    def test_reuse_and_fresh(self):
+        first = self.preview()
+        pending = self.preview()
+        self.execute(first)
+        for result in (self.preview(), self.execute(pending, transport=lambda _: self.fail("duplicate"))):
+            self.assertTrue(result["reused"])
+            self.assertEqual(result["api_requests"], 0)
+            self.assertEqual(result["id"], first["id"])
+            self.assertEqual(result["result"]["findings"][0]["issue"], "Incorrect sum")
+        for flags in (["--fresh"], ["--cache"], ["--model", "terra"]):
+            p = self.command("code", "example.py", "--task", "Check addition", *flags)
+            self.assertEqual(p["status"], "pending")
+        self.file.write_text("total = 7")
+        self.assertEqual(self.preview()["status"], "pending")
+
+    def test_reuse_skips_jev(self):
+        args = ["code", "example.py", "--task", "Lookup", "--mode", "intelligent", "--approve-jev"]
+        with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
+                review.router, "classify", return_value={"scope":"lookup"}) as route:
+            first = self.command(*args)
+            self.execute(first)
+            self.assertEqual(self.command(*args)["api_requests"], 0)
+            route.assert_called_once()
+            self.assertEqual(self.command(*args, "--fresh")["api_requests"], 1)
+            self.assertEqual(route.call_count, 2)
+
+    def test_prefix_accounting(self):
+        def send(payload):
+            response = self.reply(payload)
+            response["usage"].update(input_tokens=3000, input_tokens_details=details)
+            return response
+
+        prefixes = []
+        for task, reads, writes, cost, difference in [
+                ("First", 0, 2000, .008, -.001), ("Other", 2000, 0, .0032, .0038)]:
+            details = dict(cached_tokens=reads, cache_write_tokens=writes)
+            preview = self.command("code", "example.py", "--task", task, "--cache")
+            data = self.command("payload", preview["id"])
+            prefixes.append(data["input"][:-1])
+            self.assertEqual(prefixes[-1][1]["content"][0]["prompt_cache_breakpoint"], {"mode":"explicit"})
+            result = self.execute(preview, transport=send)
+            self.assertEqual(result["spent_usd"], cost)
+            self.assertEqual(result["usage"]["cache_savings_usd"], difference)
+            self.assertEqual(result["usage"]["cached_tokens"], reads)
+        self.assertEqual(prefixes[0], prefixes[1])
+        self.assertNotIn("prompt_cache_breakpoint", encode(self.command("payload", self.preview()["id"])))
+
+    def test_cache_metadata(self):
+        details = dict(cached_tokens=1000, cache_write_tokens=1000)
+        response = dict(usage=dict(input_tokens=3000, input_tokens_details=details, output_tokens=0))
+        for alias, charge in [("luna",23500), ("terra",230000), ("sol",460000), ("astra",1840000)]:
+            response["model"] = review.router.MODELS[alias].name
+            self.assertEqual(review.e.charge(alias, response, cache=True), charge)
+        with self.assertRaises(ValueError):
+            review.e.charge("astra", response)
+        for invalid in (dict(cached_tokens=2001), dict(cache_write_tokens=-1), dict(cached_tokens=True),
+                        dict(cache_write_tokens_details={"ttl_12h_tokens":1000,"ttl_30m_tokens":0})):
+            response["usage"]["input_tokens_details"] = dict(details, **invalid)
+            with self.assertRaises(ValueError):
+                review.e.charge("astra", response, cache=True)
+
+    def test_private_paths(self):
+        (self.root / ".env").write_text("test")
+        with self.assertRaises(ValueError):
+            self.command("code", ".env", "--task","example")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,89 @@
+"""Review previews for one trusted project directory. Jev routing requires approval."""
+import argparse
+from pathlib import Path
+from typing import Any, Literal
+
+from mcp.server.fastmcp import FastMCP
+
+import cloud
+import reviewkit_router as router
+import review
+
+
+def build_server(root: Path, project: str, shared=False):
+    server = FastMCP("AI ReviewKit")
+
+    def execute(command, **arguments):
+        db = review.db_open()
+        try:
+            args = argparse.Namespace(cmd=command, **arguments)
+            local = "mcp:" + project
+            if not shared:
+                return review.operate(db, root, args, project=local)
+            if command == "payload" and db.execute(
+                    "SELECT 1 FROM reviews WHERE id=? AND project=?", (args.id, local)).fetchone():
+                return review.operate(db, root, args, project=local)
+            records = review.operate(db, root, args, project="cloud:" + project)
+            if command == "history":
+                db.commit()
+                records.extend(review.operate(db, root, args, project=local))
+            return records
+        finally:
+            db.close()
+
+    @server.tool()
+    def preview(role: Literal["code", "project", "finance"], task: str, files: list[str],
+                answer: str | None = None, model: str | None = None,
+                mode: Literal["economy", "standard", "deep", "intelligent"] | None = None,
+                review_type: Literal["financial", "qualification", "architecture"] | None = None,
+                approve_jev: bool = False, cache: bool = False, fresh: bool = False) -> dict[str, Any]:
+        """Preview or reuse. Intelligent mode requires explicit user approval for one paid TypeSafe task classification via approve_jev. In intelligent mode use qualification for accounting or evidence decisions, architecture for system design, financial for other financial work. No OpenAI submission."""
+        if not task.strip() or not files:
+            raise ValueError("Supply a question and at least one source")
+        if (role == "finance") != (answer is not None):
+            raise ValueError("Supply an answer path only for finance")
+        if any(Path(name).anchor or ".." in Path(name).parts for name in files + ([answer] if answer else [])):
+            raise ValueError("Use paths relative to the project")
+        if model is not None and model not in router.MODELS:
+            raise ValueError("Choose a model from " + ", ".join(router.MODELS))
+        return execute(role, task=task, files=files, answer=answer,
+                       model=model, mode=mode, review_type=review_type, approve_jev=approve_jev, cache=cache, fresh=fresh)
+
+    @server.tool()
+    def history() -> list[dict[str, Any]]:
+        """List review summaries for this project."""
+        return execute("history")
+
+    @server.tool()
+    def payload(id: str) -> dict[str, Any]:
+        """Inspect the request, including selected source text, in the connected MCP client."""
+        return execute("payload", id=id)
+
+    if shared:
+        @server.tool()
+        def cloud_history() -> list[dict[str, Any]]:
+            """List shared rounds for the configured project on Cloudflare."""
+            return cloud.request(project, "history")
+
+        @server.tool()
+        def cloud_budget() -> dict[str, Any]:
+            """Inspect the shared monthly OpenAI limit, spending and unsettled reservations."""
+            return cloud.request(project, "budget")
+
+        @server.tool()
+        def cloud_show(id: str) -> dict[str, Any]:
+            """Read shared findings and decision history by review ID."""
+            return cloud.show(project, id)
+
+    return server
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--project-id", required=True)
+    parser.add_argument("--cloud", action="store_true", help="Enable read-only Cloudflare history tools")
+    args = parser.parse_args()
+    if not args.root.is_dir() or not args.project_id.strip():
+        parser.error("Choose an existing project directory and a nonempty project ID")
+    build_server(args.root.resolve(), args.project_id, args.cloud).run(transport="stdio")
