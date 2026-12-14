@@ -58,6 +58,28 @@ class ReviewTest(unittest.TestCase):
         pin = sha256(source.read_bytes()).hexdigest()
         return self.command("memory", "enable", pin, "--file", str(source))
 
+    def test_task_establishes_topic_before_filename_or_check_text_can_rank_it(self):
+        self.enable_cases()
+        (self.root / "price.py").write_bytes(self.file.read_bytes())
+        for path, task in (("price.py", "Check closing balances"), ("example.py", "Compare closing balances")):
+            preview = self.command("code", path, "--task", task)
+            self.assertIsNone(preview["memory"])
+            self.assertEqual(preview["checks"], [])
+        preview = self.command("code", "price.py", "--task", "Check closing price")
+        self.assertEqual(preview["checks"], ["Compare price units 0"])
+
+    def test_one_compound_name_does_not_identify_a_topic(self):
+        from hashlib import sha256
+        path = Path(__file__).with_name("examples") / "cases.json"
+        case = json.loads(path.read_bytes())["cases"][0]
+        case["title"] = "ExampleCorp closing price"
+        source = self.root / "collection.json"
+        source.write_text(json.dumps({"version": 1, "cases": [case]}))
+        self.command("memory", "enable", sha256(source.read_bytes()).hexdigest(), "--file", str(source))
+        args = ["code", "example.py", "--task"]
+        self.assertIsNone(self.command(*args, "ExampleCorp operating expenses")["memory"])
+        self.assertEqual(self.command(*args, "ExampleCorp price")["checks"], [case["check"]])
+
     def test_history_guidance_and_blind_isolation(self):
         self.enable_cases(count=5)
         args = ["code", "example.py", "--task", "Check closing price units"]

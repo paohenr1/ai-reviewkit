@@ -185,9 +185,12 @@ python review.py --cloud sample memory status
 ```
 
 Only activate checks you are willing to share with the reviewer. Confirmed
-and corrected cases are eligible. Matching uses the question, named functions,
-file paths and indexed case terms. The preview lists selected IDs and check
-text. Inspect it before submission. At most three distinct archive checks
+and corrected cases are eligible. A topic match requires two distinct terms
+from the case title or ID in the question. A compound name such as ExampleCorp
+counts once. A named function can also match indexed case terms with supporting
+context in the question. File paths and check text help rank eligible cases.
+Inspect the selected IDs and check text in the preview before submission.
+At most three distinct archive checks
 fit within 1,200 bytes of JSON, in addition to separately saved lessons.
 Only the check text enters the review request. Keep it free of private data
 and expected answers. No archive retrieval occurs during a preview.
