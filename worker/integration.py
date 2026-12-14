@@ -55,7 +55,27 @@ with tempfile.TemporaryDirectory() as tmp:
     assert all(x not in text for x in ("local-only-task","source-only-marker",os.environ["TEST_B"]))
     assert {json.loads(line)["project"] for line in text.splitlines()}=={"one"}
     assert not any(row["id"]==key for row in cli("history",project="two"))
-    print("Shared workflow passed")
+    note = folder / "note.json"
+    lesson = "Check the calculation on a second input."
+    note.write_text(json.dumps(dict(domain="engineering", summary="Arithmetic check",
+                                    evidence="Example 1", lessons=[lesson])))
+    before = cli("budget")
+    device("A")
+    saved = cli("publish-note", str(note))
+    assert cli("publish-note", str(note)) == saved
+    device("B")
+    entry, = cli("notes")
+    assert entry["id"] == saved["id"] and entry["note"] == json.loads(note.read_text())
+    assert cli("notes", project="two") == [] and cli("budget") == before
+    assert cli("lessons") == []
+    try: cli("import-note", entry["id"], "--confirm", "stale")
+    except ValueError as err: assert "fingerprint" in str(err)
+    else: raise AssertionError("accepted stale note")
+    args = ("import-note", entry["id"], "--confirm", entry["confirm"])
+    assert cli(*args) == {"imported":1} and cli(*args) == {"imported":0}
+    assert cli("lessons", project="two") == []
+    check = cli("code", "example.py", "--task", "Check total")
+    assert lesson in json.dumps(cli("payload", check["id"]))
     assert os.environ["TEST_ORIGIN"].startswith("http://127.0.0.1:")
     import review_memory
     import hashlib
@@ -81,4 +101,23 @@ with tempfile.TemporaryDirectory() as tmp:
     local_memory("import", restored, "--confirm", preview["sha256"])
     assert local_memory("verify")["verified"] == len(preview["cases"])
     assert local_memory("search", preview["cases"][0]["id"])
+    if "LOCAL_CASES" not in os.environ:
+        case = json.loads(restored.read_bytes())["cases"][0]
+        assert cli("memory", "enable", receipt["sha256"])["enabled"]
+
+        def prompt(*flags, project="one"):
+            result = cli("code", "example.py", "--task", case["title"], *flags, project=project)
+            return json.dumps(cli("payload", result["id"], project=project))
+
+        guided = prompt()
+        assert lesson in guided and case["check"] in guided
+        for excluded in (prompt("--blind"), prompt(project="two")):
+            assert lesson not in excluded and case["check"] not in excluded
+        cli("memory", "disable")
+        after = prompt()
+        assert lesson in after and case["check"] not in after
+    cli("retire", str(cli("lessons")[0]["number"]))
+    assert cli(*args) == {"imported":0}
+    assert cli("lessons")[0]["retired"]
+    print("Shared workflow passed")
     print("Verified local archive", receipt, len(preview["cases"]))

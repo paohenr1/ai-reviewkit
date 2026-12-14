@@ -45,6 +45,11 @@ def cli():
     sub.add_parser("connect").add_argument("origin", help="Create a device credential for this Worker")
     sub.add_parser("export").add_argument("path", type=Path)
     sub.add_parser("sync").add_argument("id")
+    sub.add_parser("notes", help="Read shared review summaries without activating lessons")
+    sub.add_parser("publish-note", help="Publish a curated summary and verified lessons").add_argument("path", type=Path)
+    s = sub.add_parser("import-note", help="Activate reviewed lessons locally for this shared project")
+    s.add_argument("id")
+    s.add_argument("--confirm", required=True, help="Full fingerprint from notes")
     sub.add_parser("lessons")
     for name in ("show", "payload", "run", "respond", "verify", "lesson", "outcomes"):
         s = sub.add_parser(name)
@@ -189,6 +194,40 @@ def operate(db, root, a, transport=None, *, project=None):
         return review_memory.activation(db, "cloud:" + shared if shared else project, a)
     if shared:
         project = "cloud:" + shared
+        if a.cmd == "publish-note":
+            note = json.loads(a.path.read_text(encoding="utf-8-sig"))
+            if not isinstance(note, dict) or set(note) != {"summary","domain","evidence","lessons"}:
+                raise ValueError("Expected a curated note with summary, domain, evidence and lessons")
+            if not isinstance(note["lessons"], list) or not all(isinstance(v, str) and v.strip() and len(v) <= 1200
+                    for v in [note["summary"],note["evidence"],*note["lessons"]]):
+                raise ValueError("Invalid note text")
+            return cloud.request(shared, "notes/" + e.fingerprint(note)[:16], note)
+        if a.cmd in ("notes", "import-note"):
+            notes = []
+            page = "notes"
+            while rows := cloud.request(shared, page):
+                for row in rows:
+                    digest = e.fingerprint(row["note"])
+                    if digest[:16] != row["id"]:
+                        raise ValueError("Shared note fingerprint mismatch")
+                    notes.append(dict(row, confirm=digest))
+                page = "notes?before=" + str(rows[-1]["cursor"])
+            if a.cmd == "notes":
+                return notes
+            item = next((row for row in notes if row["id"] == a.id and row["confirm"] == a.confirm), None)
+            if not item:
+                raise ValueError("Inspect notes and confirm the full fingerprint")
+            note = item["note"]
+            db.execute("BEGIN IMMEDIATE")
+            count = 0
+            for lesson in note["lessons"]:
+                count += db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
+                    SELECT ?,?,0,?,?,'reviewed_note',? WHERE NOT EXISTS
+                    (SELECT 1 FROM lessons WHERE project=? AND domain=? AND text=?)""",
+                    (project,note["domain"],"note:"+a.id,lesson,note["evidence"],
+                     project,note["domain"],lesson)).rowcount
+            db.commit()
+            return dict(imported=count)
         if a.cmd in ("history", "budget"):
             return cloud.request(shared, a.cmd)
         if a.cmd == "export":
@@ -210,7 +249,7 @@ def operate(db, root, a, transport=None, *, project=None):
                         version=len(trail), finding=a.number, status=a.status, reason=a.reason)))
                 return latest(trail)
             return dict(rec, responses=latest(trail))
-    elif a.cmd in ("sync", "export", "budget"):
+    elif a.cmd in ("sync", "export", "budget", "notes", "publish-note", "import-note"):
         raise ValueError("Use --cloud PROJECT for this operation")
     creating_review = a.cmd in e.ROLES
     db.execute("BEGIN IMMEDIATE")

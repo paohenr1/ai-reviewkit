@@ -336,6 +336,24 @@ Cloudflare receives model and review metadata, a request fingerprint, costs, fin
 
 Start the local MCP server with `--cloud --project-id sample` to add read-only `cloud_history`, `cloud_show` and `cloud_budget` tools. New shared previews use the CLI cloud project namespace in the local database. The paid OpenAI submission remains a separate CLI action. The Worker exposes an HTTP API for the CLI and local MCP server.
 
+### Share a reviewed summary
+
+Use a note for short, verified guidance that applies across a project's finance or engineering reviews. Use a private case archive when reviewers need checks selected for a specific task and you want to retain the underlying evidence. Both stay within the selected cloud project. Neither activates on another device automatically.
+
+Importing a note adds its lessons to that device's local lesson list. Enabling an archive adds matching checks separately. Disabling the archive leaves imported lessons active. Retire those lessons individually if they become obsolete. Use `--blind` to exclude both sources for a benchmark.
+
+Apply the updated Worker schema and deploy the matching Worker first. Notes are separate from paid reviews, budgets and review exports. Run these commands independently of answer generation. Nothing uploads automatically.
+
+Create a UTF-8 JSON file with exactly four fields. Use `finance` or `engineering` for `domain`, a short `summary`, an `evidence` reference and a `lessons` array of up to ten verified statements. Limit each text field to 1,200 characters. Anyone with access to the shared project can read these fields. Exclude transcripts, credentials and private paths.
+
+```sh
+python review.py --cloud sample publish-note note.json
+python review.py --cloud sample notes
+python review.py --cloud sample import-note ID --confirm FULL_FINGERPRINT
+```
+
+Inspect the text returned by `notes` before importing on each device. Publishing identical content is safe to retry. Import adds lessons to the local cache for the selected cloud project and domain only. New previews can use them without fetching notes again. Existing local-only reviews and other projects are unaffected. Reimport skips duplicates and retired lessons. Publishing revised text creates a separate note. Retire outdated lessons on each device with `python review.py --cloud sample retire NUMBER`.
+
 ## Contributing
 
 See [Contributing](CONTRIBUTING.md) for offline tests and example contributions.
