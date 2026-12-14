@@ -196,7 +196,7 @@ class ReviewTest(unittest.TestCase):
             self.command(*args)
         with patch.object(review.e, "typesafe_key", return_value="fake"), patch("urllib.request.build_opener") as op:
             sender = op.return_value.open
-            for scope, model in [("lookup","luna"), ("local","terra"), ("bounded","sol"), ("deep","astra")]:
+            for scope, model in [("lookup","luna"), ("local","sol"), ("bounded","sol"), ("deep","astra")]:
                 response = {"model":"jev-1.14.0","answers":{"scope":{"choice":scope,"confidence":0.85}},
                             "usage":{"input_tokens":400}}
                 sender.return_value.__enter__.return_value.read.return_value = json.dumps(response)

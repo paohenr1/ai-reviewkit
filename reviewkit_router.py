@@ -29,7 +29,7 @@ MODES = {"economy": "terra", "standard": "sol", "deep": "astra"}
 @dataclass(frozen=True)
 class ScopePolicy:
     """Assign a reviewer to each level of reasoning."""
-    local: str = "terra"
+    local: str = "sol"
     bounded: str = "sol"
     deep: str = "astra"
     lookup: str = "luna"
