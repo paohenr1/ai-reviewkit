@@ -13,7 +13,7 @@ class RouterTests(unittest.TestCase):
         self.assertEqual([select_model(m) for m in ("economy", "standard", "deep")],
                          ["terra", "sol", "astra"])
         self.assertEqual([select_model("intelligent", scope=s) for s in ("lookup", "local", "bounded", "deep")],
-                         ["luna", "terra", "sol", "astra"])
+                         ["luna", "sol", "sol", "astra"])
         policy = ScopePolicy(deep="sol")
         self.assertEqual(select_model("intelligent", scope="deep", policy=policy), "sol")
         self.assertEqual(select_model("intelligent", scope="deep"), "astra")
@@ -45,4 +45,4 @@ class RouterTests(unittest.TestCase):
         body = json.loads(send.call_args.args[0].data)
         self.assertEqual(body["state"], "Find a date")
         self.assertEqual(body["questions"]["scope"]["instructions"], "Classify lookup tasks")
-        self.assertEqual(select_model("intelligent", scope=decision["scope"]), "terra")
+        self.assertEqual(select_model("intelligent", scope=decision["scope"]), "sol")

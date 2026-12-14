@@ -74,7 +74,7 @@ For finance reviews, supply the answer separately from its sources. See [the sam
 | `economy` | Terra | None |
 | `standard` (default) | Sol | None |
 | `deep` | Astra | None |
-| `intelligent` (experimental) | Jev classifies the task. Direct lookups use Luna, single-function checks use Terra, bounded workflows use Sol and complex reviews use Astra. | One paid TypeSafe request with explicit approval |
+| `intelligent` (experimental) | Jev classifies the task. Direct lookups use Luna, single-function checks and bounded workflows use Sol and complex reviews use Astra. | One paid TypeSafe request with explicit approval |
 
 ```sh
 python review.py project --mode deep --task "Check the rollout plan for missing steps" README.md
