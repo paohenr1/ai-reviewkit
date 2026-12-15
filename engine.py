@@ -41,7 +41,7 @@ SCHEMA = obj({"summary": TEXT, "limitations": TEXT, "lesson": TEXT,
               "verified": {"type": "array", "items": {"type": "integer"}}})
 
 
-def read_file(root, filename):
+def source_path(root, filename):
     path = (root / filename).resolve(strict=True)
     rel = path.relative_to(root)
     if (any(s.startswith(".") for s in rel.parts) or not path.is_file()
@@ -50,7 +50,12 @@ def read_file(root, filename):
                                           ".rs", ".go", ".java", ".cs", ".cpp", ".swift"}
             or re.search("credential|secret|private.key", path.name, re.I)):
         raise ValueError("Select explicit non-sensitive source or document files within the project")
-    return rel.as_posix(), path.read_text(encoding="utf-8-sig")
+    return rel.as_posix(), path
+
+
+def read_file(root, filename):
+    name, path = source_path(root, filename)
+    return name, path.read_text(encoding="utf-8-sig")
 
 
 def prepare(root, spec, lessons, prior=None):

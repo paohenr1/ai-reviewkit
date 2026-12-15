@@ -67,7 +67,41 @@ async def check(base):
         (folder / "example.py").write_text("total = 5")
     await check_route(a, state)
     async with connect(a, "sample", state) as first:
-        assert {t.name for t in (await first.list_tools()).tools} == {"preview", "history", "payload"}
+        assert {t.name for t in (await first.list_tools()).tools} == {"preview", "history", "payload", "memory_import", "memory_curate"}
+        (a / "journal.md").write_text("## Crash\nP2. Missing row\n## Race\nP1. Stale value")
+        plan = await first.call_tool("memory_import", {"file": "journal.md", "limit": 1})
+        assert not plan.isError and plan.structuredContent["counts"] == {"candidate": 2}
+        assert plan.structuredContent["next_offset"] == 1
+        item = dict(id="missing", title="Missing row", component="reader", category="scope",
+                    problem="Missing row", cause="Skipped row", fix="Check every row",
+                    check="Omit a row", expected="Reject",
+                    sources=[dict(file="journal.md", line=2, quote="P2. Missing row in the table")])
+        rejected = await first.call_tool("memory_curate", {"lessons": [item]})
+        assert rejected.isError
+        (a / "source.md").write_text("P2. Missing row in the table")
+        item["sources"][0].update(file="source.md", line=1)
+        curated = await first.call_tool("memory_curate", {"lessons": [item]})
+        assert curated.structuredContent["changes"] == {"lesson-missing": "add"}
+        assert not (state / "memory.sqlite3").exists()
+        drafts = await first.call_tool("memory_import", {"file": "journal.md", "distill": True})
+        assert drafts.structuredContent["items"][0]["references"][0]["line"] == 1
+        assert drafts.structuredContent["items"][1]["status"] == "unresolved"
+        (a / "follow.md").write_text("## April 1 parser field order validation\nP2. Wrong value\n"
+                                    "## April 2 parser field order validation retry\nP1. Missing value")
+        related = await first.call_tool("memory_import", {"file": "follow.md", "consolidate": True})
+        assert related.structuredContent["items"][0]["offsets"] == [0, 1]
+        if (Path.home() / ".cache/reviewkit/minilm/model_quint8_avx2.onnx").exists():
+            (a / "similar.md").write_text(
+                "## EPS\nFinding: Diluted earnings per share incorrectly uses the basic share count\n"
+                "## Shares\nFinding: Basic share count incorrectly used for diluted earnings per share\n"
+                "## Archive\nFinding: The storage receipt is missing")
+            pair = await asyncio.wait_for(first.call_tool(
+                "memory_import", {"file": "similar.md", "semantic": True}), 15)
+            assert pair.structuredContent["total"] == 1
+            assert pair.structuredContent["items"][0]["offsets"] == [0, 1]
+        for path in ("../one/journal.md", str(a / "journal.md"), ".env"):
+            refused = await first.call_tool("memory_import", {"file": path})
+            assert refused.isError
         result = await first.call_tool("preview", {"role": "code", "task": "Check the sum",
                                                    "files": ["example.py"]})
         assert not result.isError, result
