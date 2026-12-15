@@ -319,11 +319,20 @@ After connecting the device, replace `sample` with its authorized project. Keep 
 ```sh
 python review.py --cloud sample budget
 python review.py --cloud sample history
+python review.py --cloud sample report
 python review.py --cloud sample code --task "Check the approval flow" review.py
 python review.py --cloud sample payload ID
 ```
 
 Use the normal `run ID --confirm FINGERPRINT --approve-usd LIMIT` command with the same project flag and an approved limit. Before sending the local request to OpenAI, the CLI must obtain a D1 reservation. Each UTC month starts a new shared budget across projects. The budget counts estimated OpenAI costs and unresolved reservations for shared runs. Standalone and TypeSafe charges are separate.
+
+`report` summarizes the entire shared project by review role and model. It counts
+completed first rounds and verifications separately. Spending includes both rounds.
+Pending rounds still hold their reservations. Each first-round finding counts once,
+under its latest decision or as undecided. Verified fixes count as resolved.
+Use `respond` to record decisions and `outcomes ID` to inspect their history.
+Compare models on similar tasks with reviewed findings. Raw finding counts alone
+cannot establish accuracy.
 
 On either authorized device, inspect a submitted review, record a decision, or export the project to a new private file.
 

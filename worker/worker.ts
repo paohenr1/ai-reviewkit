@@ -145,7 +145,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     const [,project,action,id] =
-      /^\/projects\/([a-z0-9-]{1,64})\/(history|show|reserve|settle|respond|budget|memory|notes)(?:\/([a-f0-9]{16}|[a-f0-9]{64}))?$/.exec(path) ?? [];
+      /^\/projects\/([a-z0-9-]{1,64})\/(history|report|show|reserve|settle|respond|budget|memory|notes)(?:\/([a-f0-9]{16}|[a-f0-9]{64}))?$/.exec(path) ?? [];
     if (!project) return invalid(404);
     if (!await DB.prepare("SELECT 1 FROM grants WHERE project=? AND token_hash=?").bind(project,key).first())
       return invalid(403);
@@ -166,6 +166,33 @@ export default {
       const {cap,spent,held}=amounts;
       return reply({period,limit_usd:cap/1e8,spent_usd:spent/1e8,held_usd:held/1e8,
         available_usd:Math.max(0,cap-spent-held)/1e8});
+    }
+    if (request.method === "GET" && action === "report" && !id) {
+      const rows = await DB.prepare(`
+        WITH totals AS (
+          SELECT role, model, COUNT(actual) FILTER (WHERE round=1) completed,
+            COUNT(actual) FILTER (WHERE round=2) verifications, SUM(actual IS NULL) pending,
+            TOTAL(actual)/1e8 spent_usd, TOTAL(reserve) FILTER (WHERE actual IS NULL)/1e8 held_usd
+          FROM rounds WHERE project=?1 GROUP BY role, model
+        ), findings AS (
+          SELECT r.role, r.model, CASE
+            WHEN f.key+1 IN (SELECT value FROM json_each(v.outcome,'$.verified')) THEN 'resolved'
+            ELSE COALESCE((SELECT json_extract(d.value,'$.status') FROM json_each(r.decisions) d
+              WHERE json_extract(d.value,'$.finding')=f.key+1 ORDER BY d.key DESC LIMIT 1),'undecided')
+            END status
+          FROM rounds r JOIN json_each(r.outcome,'$.findings') f
+          LEFT JOIN rounds v ON v.project=r.project AND v.review_id=r.review_id AND v.round=2
+          WHERE r.project=?1 AND r.round=1
+        )
+        SELECT t.*, COUNT(status) findings,
+          COUNT(*) FILTER (WHERE status='accepted') accepted,
+          COUNT(*) FILTER (WHERE status='disputed') disputed,
+          COUNT(*) FILTER (WHERE status='deferred') deferred,
+          COUNT(*) FILTER (WHERE status='resolved') resolved,
+          COUNT(*) FILTER (WHERE status='undecided') undecided
+        FROM totals t LEFT JOIN findings USING(role,model)
+        GROUP BY t.role,t.model ORDER BY t.role,t.model`).bind(project).all();
+      return reply(rows.results);
     }
     if (request.method === "GET" && action === "history" && !id) {
       const rows = await DB.prepare(`

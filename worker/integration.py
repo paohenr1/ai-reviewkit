@@ -34,6 +34,7 @@ with tempfile.TemporaryDirectory() as tmp:
     device("B")
     assert cli("show",key)["rounds"][0]["result"]["findings"][0]["issue"]=="Incorrect sum"
     cli("respond",key,"1","disputed","Need more context")
+    assert next(row for row in cli("report") if row["model"] == "sol")["disputed"] == 1
     device("A")
     cli("respond",key,"1","accepted","Sum corrected")
     f.write_text("total = 6")
@@ -49,6 +50,11 @@ with tempfile.TemporaryDirectory() as tmp:
     device("B")
     rec=cli("show",key)
     assert [d["status"] for d in rec["decision_history"]]==["disputed","accepted","accepted","resolved"]
+    report = next(row for row in cli("report") if row["model"] == "sol")
+    assert report == dict(role="code", model="sol", completed=1, verifications=1, pending=0,
+                          spent_usd=sum(r["actual"] for r in rec["rounds"])/1e8, held_usd=0,
+                          findings=1, accepted=0, disputed=0, deferred=0, resolved=1, undecided=0)
+    assert all(row["completed"] == 0 for row in cli("report", project="two"))
     out=folder/"export.jsonl"
     cli("export",str(out))
     text=out.read_text()

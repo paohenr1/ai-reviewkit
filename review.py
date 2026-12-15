@@ -41,6 +41,7 @@ def cli():
             s.add_argument("--answer", required=True, help="Answer JSON, optionally wrapped in an answer field")
     sub.add_parser("check-jev", help="Check the local TypeSafe key format offline")
     sub.add_parser("history")
+    sub.add_parser("report", help="Summarize shared costs and finding outcomes by role and model")
     sub.add_parser("budget")
     sub.add_parser("connect").add_argument("origin", help="Create a device credential for this Worker")
     sub.add_parser("export").add_argument("path", type=Path)
@@ -228,7 +229,7 @@ def operate(db, root, a, transport=None, *, project=None):
                      project,note["domain"],lesson)).rowcount
             db.commit()
             return dict(imported=count)
-        if a.cmd in ("history", "budget"):
+        if a.cmd in ("history", "budget", "report"):
             return cloud.request(shared, a.cmd)
         if a.cmd == "export":
             return cloud.export(shared, a.path)
@@ -249,7 +250,7 @@ def operate(db, root, a, transport=None, *, project=None):
                         version=len(trail), finding=a.number, status=a.status, reason=a.reason)))
                 return latest(trail)
             return dict(rec, responses=latest(trail))
-    elif a.cmd in ("sync", "export", "budget", "notes", "publish-note", "import-note"):
+    elif a.cmd in ("sync", "export", "budget", "report", "notes", "publish-note", "import-note"):
         raise ValueError("Use --cloud PROJECT for this operation")
     creating_review = a.cmd in e.ROLES
     db.execute("BEGIN IMMEDIATE")

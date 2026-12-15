@@ -40,6 +40,11 @@ test("two devices share holds across projects and honor revocation", async t => 
   assert.deepEqual(await history(a,"one"),await history(b,"one"));
   assert.equal((await history(b,"one"))[0].reserve,7572800);
   assert.equal((await (await call(b,"two/budget")).json()).held_usd,0.075728);
+  assert.deepEqual(await (await call(b,"one/report")).json(), [
+    {role:"code",model:"terra",completed:0,verifications:0,pending:1,spent_usd:0,held_usd:0.075728,
+      findings:0,accepted:0,disputed:0,deferred:0,resolved:0,undecided:0}
+  ]);
+  assert.deepEqual(await (await call(b,"two/report")).json(), []);
   const finish={round:1,digest:hash(winner+1),actual:2000000,result:{findings:[],verified:[]}};
   const endpoint="one/settle/"+winner;
   assert.equal((await call(device,endpoint,{...finish,digest:hash("wrong")})).status,409);
