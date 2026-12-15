@@ -80,6 +80,24 @@ class ReviewTest(unittest.TestCase):
         self.assertIsNone(self.command(*args, "ExampleCorp operating expenses")["memory"])
         self.assertEqual(self.command(*args, "ExampleCorp price")["checks"], [case["check"]])
 
+    def test_partial_overlap_with_a_full_topic_does_not_escalate(self):
+        from hashlib import sha256
+        example = json.loads((Path(__file__).parent / "examples/cases.json").read_bytes())["cases"][0]
+        cases = [dict(example, id="schedule", title="ExampleCorp debt schedule ownership"),
+                 dict(example, id="lease", title="ExampleCorp lease debt", category="scope",
+                      check="Include lease obligations")]
+        source = self.root / "collection.json"
+        source.write_text(json.dumps(dict(version=1, cases=cases)))
+        self.command("memory", "enable", sha256(source.read_bytes()).hexdigest(), "--file", str(source))
+        args = ["code", "example.py", "--mode", "intelligent", "--approve-jev", "--task"]
+        with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
+                review.router, "classify", return_value=dict(scope="local", confidence=.9)):
+            single = self.command(*args, "Check ExampleCorp debt schedule ownership")
+            self.assertEqual((single["model"], single["checks"]), ("sol", [example["check"]]))
+            both = self.command(*args, "Check ExampleCorp debt schedule ownership and lease debt")
+            self.assertEqual(both["model"], "astra")
+            self.assertCountEqual(both["memory"]["ids"], ["schedule", "lease"])
+
     def test_history_guidance_and_blind_isolation(self):
         self.enable_cases(count=5)
         args = ["code", "example.py", "--task", "Check closing price units"]

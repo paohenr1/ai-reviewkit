@@ -264,17 +264,23 @@ def select(db, project, spec):
     task = terms(spec["task"])
     paths = terms(" ".join(spec["files"]))
     identifiers = terms(" ".join(re.findall(r"\w+_\w+", spec["task"])))
+    titles = {c["id"]: topic_terms(c["title"]) for c in cases}
+    complete = [words for words in titles.values() if len(words) >= 2 and words <= topic]
     ranked = []
     for c in cases:
-        title = topic_terms(c["title"] + " " + c["id"])
-        subject = title | terms(c["component"] + " " + c["check"])
+        words = titles[c["id"]]
+        title = words | topic_terms(c["id"])
+        matched = topic & title
         keywords = set(c["keywords"])
         named = identifiers & keywords
-        topical = len(topic & title) >= 2
         specific = named and ((task & keywords) - named)
-        if not topical and not specific:
-            continue
-        score = 3 * len(topic & title) + 2 * len(named) + len(task & subject) + len(paths & subject)
+        if not specific:
+            if len(matched) < 2:
+                continue
+            if words - topic and any(matched <= full for full in complete):
+                continue
+        subject = title | terms(c["component"] + " " + c["check"])
+        score = 3 * len(matched) + 2 * len(named) + len(task & subject) + len(paths & subject)
         ranked.append((-score, c["id"], c))
     checks = []
     ids = []
