@@ -145,7 +145,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     const [,project,action,id] =
-      /^\/projects\/([a-z0-9-]{1,64})\/(history|report|show|reserve|settle|respond|budget|memory|notes)(?:\/([a-f0-9]{16}|[a-f0-9]{64}))?$/.exec(path) ?? [];
+      /^\/projects\/([a-z0-9-]{1,64})\/(history|report|show|reserve|reserve-output|settle|respond|budget|memory|notes)(?:\/([a-f0-9]{16}|[a-f0-9]{64}))?$/.exec(path) ?? [];
     if (!project) return invalid(404);
     if (!await DB.prepare("SELECT 1 FROM grants WHERE project=? AND token_hash=?").bind(project,key).first())
       return invalid(403);
@@ -257,13 +257,15 @@ export default {
     }
     if ((round!==1 && round!==2) || typeof digest!=="string" || !/^[a-f0-9]{64}$/.test(digest))
       return invalid();
-    if (action === "reserve") {
+    if (action === "reserve" || action === "reserve-output") {
+      const output=action==="reserve" ? 4096 : body.max_output_tokens;
+      if (!amount(output) || !output || output>128000) return invalid();
       const {model,role,ceiling,bytes}=body;
       const rate=model==="luna"?10:model==="terra"?100:model==="sol"?200:model==="astra"?800:0;
       if (!rate || !amount(version) || !amount(bytes) || !bytes || bytes+16384>260000
           || !amount(ceiling) || !ceiling || typeof role!=="string" || !["code","finance","project"].includes(role))
         return invalid();
-      const reserve=rate*((bytes+16384)*2+40960);
+      const reserve=rate*((bytes+16384)*2+10*output);
       const [,result]=await DB.batch([
         DB.prepare("INSERT OR IGNORE INTO budgets(period,cap) SELECT ?,cap FROM budgets WHERE period='default'")
           .bind(period),

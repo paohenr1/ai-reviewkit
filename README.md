@@ -14,7 +14,7 @@ Try the fictional earnings example. The answer claims revenue grew 20%. The sour
 python review.py finance --task "Does the reported revenue support the growth claim?" --answer examples/answer.json examples/earnings.txt
 ```
 
-The JSON preview includes an `id`, a `confirm` fingerprint, and a cost estimate in `pending_reserve_usd`. Check that `status` is `pending` and `api_requests` is zero. A pending preview contains no verdict. A completed matching review can return its saved result with `reused=true`.
+The JSON preview includes an `id`, a `confirm` fingerprint, and a cost estimate in `pending_reserve_usd`. Check that `status` is `pending` and `api_requests` is zero. A pending preview contains no verdict. The `max_output_tokens` allowance covers reasoning and visible output together. New requests allow 16,384 tokens for Luna and Terra, 24,576 for Sol and 32,768 for Astra. Existing previews keep their original allowance. Larger allowances increase the maximum reservation. Recorded costs use actual token usage. Update the shared Worker before submitting new previews so it can reserve the requested allowance. A completed matching review can return its saved result with `reused=true`.
 
 Replace `ID` with the returned ID to inspect the source, question, and model instructions.
 
