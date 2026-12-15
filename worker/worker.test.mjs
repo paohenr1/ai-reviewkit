@@ -41,7 +41,7 @@ test("two devices share holds across projects and honor revocation", async t => 
   assert.equal((await history(b,"one"))[0].reserve,7572800);
   assert.equal((await (await call(b,"two/budget")).json()).held_usd,0.075728);
   assert.deepEqual(await (await call(b,"one/report")).json(), [
-    {role:"code",model:"terra",completed:0,verifications:0,pending:1,spent_usd:0,held_usd:0.075728,
+    {role:"code",model:"terra",completed:0,verifications:0,incomplete:0,pending:1,spent_usd:0,held_usd:0.075728,
       findings:0,accepted:0,disputed:0,deferred:0,resolved:0,undecided:0}
   ]);
   assert.deepEqual(await (await call(b,"two/report")).json(), []);
@@ -64,6 +64,14 @@ test("two devices share holds across projects and honor revocation", async t => 
   const luna=await call(b,"two/reserve/"+ "d".repeat(16),{round:1,digest:hash("luna"),
     model:"luna",role:"code",version:0,bytes:1000,ceiling:9000000});
   assert.equal((await luna.json()).reserve,757280);
+  const costPath="two/settle/"+"d".repeat(16);
+  const partial={round:1,digest:hash("luna"),actual:250000,incomplete:true};
+  assert.equal((await call(b,costPath,{...partial,actual:800000})).status,409);
+  assert.equal((await call(b,costPath,{...partial,digest:hash("wrong")})).status,409);
+  assert.equal((await call(b,costPath,partial)).status,200);
+  assert.equal((await call(b,costPath,partial)).status,200);
+  assert.equal((await call(b,costPath,{...partial,actual:1})).status,409);
+  assert.equal((await call(b,costPath,{...finish,digest:partial.digest,actual:partial.actual})).status,409);
   const collection=JSON.parse(readFileSync("../examples/cases.json","utf8"));
   const pin=hash(JSON.stringify(collection));
   const endpointMemory="one/memory/"+pin;

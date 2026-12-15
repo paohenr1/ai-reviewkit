@@ -72,8 +72,16 @@ def export(project, path):
 
 def settle(project, record):
     current = record["rounds"][-1]
+    if current["status"] in ("needs_reconciliation", "incomplete"):
+        if not current.get("response_id") or not current.get("cache_accounted"):
+            raise ValueError("Cannot settle without confirmed usage")
+        cost = engine.charge(record["spec"]["model"], current, cache=record["spec"].get("cache", False))
+        if not 0 < cost <= current["reserve"] or cost != current.get("cost"):
+            raise ValueError("Charge does not match the saved usage and reservation")
+        return request(project, "settle/" + record["id"], dict(
+            round=len(record["rounds"]), digest=current["digest"], actual=cost, incomplete=True))
     if current["status"] != "complete":
-        raise ValueError("Only a completed shared review can be synced")
+        raise ValueError("Cannot sync without confirmed usage")
     result = current["result"]
     return request(project, "settle/" + record["id"], dict(
         round=len(record["rounds"]), digest=current["digest"], actual=current["cost"],

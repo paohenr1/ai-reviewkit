@@ -334,7 +334,11 @@ def operate(db, root, a, transport=None, *, project=None):
     domain = "finance" if spec["role"] == "finance" else "engineering"
     if a.cmd == "sync":
         db.commit()
-        return cloud.settle(shared, r)
+        result = cloud.settle(shared, r)
+        if r["rounds"][-1]["status"] == "needs_reconciliation":
+            r["rounds"][-1]["status"] = "incomplete"
+            save()
+        return result
     if shared and a.cmd == "verify":
         r["decision_history"] = cloud.show(shared, a.id)["decision_history"]
     events = decision_history(r)
@@ -448,6 +452,14 @@ def operate(db, root, a, transport=None, *, project=None):
     except Exception as exc:
         current.update(status="needs_reconciliation", error=type(exc).__name__)
         save()
+        if shared and current.get("response_id") and 0 < current.get("cost", 0) <= reserve:
+            try:
+                cloud.settle(shared, r)
+            except (OSError, ValueError) as err:
+                raise ValueError(f"Output incomplete. Retry sync {r['id']} to settle saved usage.") from err
+            current["status"] = "incomplete"
+            save()
+            raise ValueError("Output incomplete. Usage settled. No result accepted.") from None
         raise ValueError("Review stopped. Inspect the record and reconcile usage before any new request.") from None
     save()
     if shared:

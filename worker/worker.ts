@@ -170,8 +170,9 @@ export default {
     if (request.method === "GET" && action === "report" && !id) {
       const rows = await DB.prepare(`
         WITH totals AS (
-          SELECT role, model, COUNT(actual) FILTER (WHERE round=1) completed,
-            COUNT(actual) FILTER (WHERE round=2) verifications, SUM(actual IS NULL) pending,
+          SELECT role, model, COUNT(outcome) FILTER (WHERE round=1) completed,
+            COUNT(outcome) FILTER (WHERE round=2) verifications,
+            SUM(actual IS NOT NULL AND outcome IS NULL) incomplete, SUM(actual IS NULL) pending,
             TOTAL(actual)/1e8 spent_usd, TOTAL(reserve) FILTER (WHERE actual IS NULL)/1e8 held_usd
           FROM rounds WHERE project=?1 GROUP BY role, model
         ), findings AS (
@@ -271,12 +272,13 @@ export default {
       return result?.meta.changes===1 ? reply({reserve}) : invalid(409);
     }
     if (action === "settle") {
-      const clean=outcome(body.result);
-      if (!amount(body.actual) || !body.actual || !clean) return invalid();
+      const incomplete=body.incomplete===true && !("result" in body);
+      const clean=incomplete ? null : outcome(body.result);
+      if (!amount(body.actual) || !body.actual || (!clean && !incomplete)) return invalid();
       const updated=await DB.prepare(`UPDATE rounds SET actual=?1,outcome=?2,settled=COALESCE(settled,CURRENT_TIMESTAMP)
         WHERE project=?3 AND review_id=?4 AND round=?5 AND digest=?6 AND owner=?7
         AND EXISTS (SELECT 1 FROM grants WHERE project=?3 AND token_hash=?7)
-        AND (actual IS NULL OR (actual=?1 AND outcome=?2))`)
+        AND ?1<=reserve AND (actual IS NULL OR (actual=?1 AND outcome IS ?2))`)
         .bind(body.actual,clean,project,id,round,digest,key).run();
       return updated.meta.changes===1 ? reply({settled:true}) : invalid(409);
     }
