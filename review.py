@@ -313,7 +313,8 @@ def operate(db, root, a, transport=None, *, project=None):
             save()  # Commit the attempt before releasing the DB lock for the network call.
             try:
                 decision_data = router.classify(a.task, api_key=jev_key)
-                risks = spec["memory"]["categories"] if spec["memory"] else ()
+                memory = spec["memory"] or {}
+                risks = () if memory.get("method") == "semantic" else memory.get("categories", ())
                 route = router.review_route(decision_data, review_type, history=risks)
             except Exception as exc:
                 r["routing_attempt"].update(status="routing_uncertain", error=type(exc).__name__)
@@ -386,10 +387,11 @@ def operate(db, root, a, transport=None, *, project=None):
     if a.cmd == "verify" or len(r["rounds"]) == 2:
         prior = {"findings_numbered_from_one": r["rounds"][0]["result"]["findings"],
                  "developer_responses": responses}
-    memory, checks = review_memory.select(db, project, spec)
-    if spec.get("memory") != memory:
-        raise ValueError("Review memory changed. Prepare a new review.")
-    lessons = [] if spec.get("blind") else active_lessons(db, project, spec["role"]) + checks
+    if not creating_review or spec["mode"] == "intelligent":
+        memory, checks = review_memory.select(db, project, spec)
+        if spec.get("memory") != memory:
+            raise ValueError("Review memory changed. Prepare a new review.")
+        lessons = [] if spec.get("blind") else active_lessons(db, project, spec["role"]) + checks
     payload, sources, reserve = e.prepare(root, spec, lessons, prior)
     digest = e.fingerprint(payload)
     if creating:

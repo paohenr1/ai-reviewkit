@@ -174,15 +174,32 @@ python review.py memory disable
 ```
 
 For shared reviews, use the same project slug as the reviewer. Activation
-downloads one archive, verifies its digest and embedded evidence, and saves a
+downloads the selected archives, verifies their digests and embedded evidence, and saves a
 local index in the history database. A local MCP project uses
 `--mcp-project ID` with the offline file commands instead.
 
 ```sh
 python review.py --cloud sample memory collections
-python review.py --cloud sample memory enable COLLECTION_SHA256
+python review.py --cloud sample memory enable FIRST_SHA256 SECOND_SHA256 --semantic
 python review.py --cloud sample memory status
 ```
+
+Specify one or more shared collection digests together. Each activation
+replaces the whole selection on that device. Matching IDs with identical
+records count once. A conflicting ID or a failed download leaves the
+previous index intact. The status lists contributing archives. For multiple
+archives, the overall digest identifies the selection and cannot be used to
+download an individual archive.
+
+Use the optional MiniLM setup under “Find similar excerpts offline” before
+enabling `--semantic`. Activation stores one vector per eligible case in the
+existing project index. CLI and MCP reviews first use topic matches. If
+there are none, local inference selects at most one check when the cosine
+score is at least 0.55 and leads any runner-up by at least 0.08. These are
+heuristics. Inspect the preview before submitting. Semantic-only suggestions
+show `memory.method` as `semantic` and do not increase the routing tier.
+Re-enable without the flag for keyword-only retrieval. Restart a running MCP
+server after updating its code. Each computer needs its own activation.
 
 Only activate checks you are willing to share with the reviewer. Confirmed
 and corrected cases are eligible. A topic match requires two distinct terms
@@ -198,7 +215,7 @@ Only the check text enters the review request. Keep it free of private data
 and expected answers. No archive retrieval occurs during a preview.
 
 In intelligent mode, Jev still sees the task description only. After classification,
-a matching scope or architecture case raises the minimum to deep. Other matches
+a keyword match for a scope or architecture case raises the minimum to deep. Other keyword matches
 raise the minimum to bounded. The original classification and effective reason
 remain visible. Explicit model choices and fixed modes are unchanged. A change
 to selected cases or their collection prevents reuse of the old result and
@@ -252,8 +269,112 @@ If you want Jev to assign the scope, call `classify(task, api_key=key)` from the
 
 Use a private collection for findings and their supporting records. The CLI stores
 these separately in `memory.sqlite3` under `REVIEW_HOME` (default `~/.local-review`).
-The resolved project directory determines which records you see. The five local commands below
+The resolved project directory determines which records you see. The local commands below
 work offline and never add cases to model prompts, active lessons or cloud history.
+
+### Preview a journal or collection
+
+Run `python review.py --project . memory preview REVIEWS.md --history HISTORY.md`
+or call the MCP tool `memory_import` with `{"file":"REVIEWS.md","history":"HISTORY.md"}`.
+Both only preview. Use project-relative files and omit history for a standalone
+journal or a version 1 JSON collection. Only the specified history is read.
+Missing or ambiguous anchors in it stop the preview. Other linked Markdown
+targets count toward `skipped_links`.
+
+Markdown headings identify review sections. Without a history file, ordinary
+subheadings stay with their section. Use separate lines starting with
+`Finding:`, `Check:`, `Expected:`, `Correction:`, `Revision:`, `Category:` or
+`Component:`. A severity or failure keyword can suggest a candidate.
+Every Markdown draft remains unresolved. Check its source and line before
+curating a case. Draft IDs hash the title and nonblank body outside code fences.
+
+JSON cases use the existing validator. Confirmed and corrected cases are
+eligible for consideration. Other statuses stay held. The preview identifies
+duplicates within the input and compares IDs with this directory's local cases
+to flag existing records and conflicts. It never changes stored cases.
+
+Results include input SHA-256 hashes and totals for the entire selection.
+Use `--offset` and `--limit` (MCP `offset` and `limit`, maximum 25) for excerpts.
+The estimate assumes four UTF-8 bytes per token for titles, components,
+categories, findings and checks of candidates and eligible cases. Supply
+`--usd-per-million` (MCP `usd_per_million`) for an illustrative cost.
+No embedding, model call, upload or activation occurs.
+
+To triage recurring issues, add `--consolidate` or set MCP `consolidate=true`.
+The result pages through repeated groups, largest first. `members` counts grouped
+candidates and eligible cases. `singletons` counts the rest of those two categories.
+The original counts and cost estimate still cover the full input.
+
+- `matching_check` requires the same finding, check, expected result, correction,
+  component, category and status. Revisions can differ.
+- `related_topic` suggests a shared phase or title prefix (up to four words
+  after removing a leading date, time and common review wording) when structured evidence is incomplete. A phase can
+  contain unrelated issues. Review each source before combining findings.
+
+Each group shows the first and last excerpts in input order. Use each listed
+offset in the ordinary preview with the same input hashes to inspect its sources.
+No group establishes a resolution or replaces any record.
+
+### Draft lessons from reviews
+
+Use `memory preview REVIEWS.md --distill` or MCP `memory_import` with
+`distill=true`. Each draft links to its source section or case ID and the
+input hashes in the response. Only candidates and eligible cases appear.
+Use separate lines labeled `Finding:`, `Cause:`, `Fix:`, `Check:` and
+`Expected:` to describe a lesson. `Correction:` identifies a revision.
+
+For narrative reviews, the preview suggests a problem excerpt and optional
+quotes under `leads`. These are keyword matches and can refer to different
+issues. Verify them against the section. Missing fields stay explicit,
+conflicting labels appear in `ambiguous`, and Markdown stays unresolved.
+Only complete labeled drafts with identical lesson fields, component,
+category, correction and status share one set of references. Topic and
+semantic matches never authorize a merge. Drafts are not importable cases.
+
+### Find similar excerpts offline
+
+Use `memory preview REVIEWS.md --semantic` or MCP `memory_import` with
+`semantic=true` instead of `consolidate`. This compares only the remaining
+singletons within one input. It returns reciprocal nearest pairs scoring at
+least 0.80 cosine similarity. That threshold is a review heuristic. Similar
+text can describe different fixes or opposite outcomes. Inspect the original
+offsets before curating a lesson. The ordinary full-input cost estimate
+does not represent a charge for local inference.
+
+Install optional dependencies in the Python environment running ReviewKit
+with `python -m pip install onnxruntime==1.32.0 tokenizers==0.23.3`.
+From [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/1110a243fdf4706b3f48f1d95db1a4f5529b4d41)
+save `tokenizer.json` and `onnx/model_quint8_avx2.onnx` directly under
+`~/.cache/reviewkit/minilm/` and restart the MCP server. Both hashes are
+checked locally. On Windows, the server loads the installed inference libraries
+before starting its standard input reader to prevent an import hang.
+
+Only excerpts are compared. Each field is capped at 480 characters, long
+hexadecimal identifiers are removed, and the model reads up to 256 tokens
+per entry. This preview recomputes the vectors in memory. It does not upload or save
+the journal or vectors, or change active guidance.
+
+### Curate source-linked lessons
+
+Use the reviewing model or a human to write a proposed lesson. Send a list
+to MCP `memory_curate` as `lessons`, or pipe the same JSON list to
+`python review.py --project . memory curate`. Both preview locally.
+Each entry needs a stable lowercase hyphenated `id`, `title`, `component`,
+`category`, `problem`, `cause`, `fix`, `check`, `expected` and a nonempty
+`sources` list. Each source supplies a project-relative Markdown `file`,
+one-based `line` and exact `quote` of 20 to 600 characters on that line.
+The check establishes that the quote exists. Review the surrounding text
+to establish whether the lesson is supported.
+
+The CLI accepts the same input again with `--confirm SHA256_FROM_PREVIEW`.
+Only confirm after reviewing the proposed additions and replacements.
+This stores confirmed cases under `lesson-<id>` in the existing local
+database. A changed record replaces that ID within a transaction. Preview
+again after any change to the proposed content or affected stored records.
+An unchanged lesson needs no write. Neither step creates staging files,
+updates active guidance, or sends anything to cloud storage.
+
+### Import verified cases
 
 Run the example from a project directory, using the path to this checkout's
 `review.py`. The first command prints a preview without writing anything.

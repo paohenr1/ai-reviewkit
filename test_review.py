@@ -98,6 +98,46 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(both["model"], "astra")
             self.assertCountEqual(both["memory"]["ids"], ["schedule", "lease"])
 
+    def test_combined_guidance_fallback_and_failure_isolation(self):
+        from hashlib import sha256
+        import memory_semantic
+        example = json.loads((Path(__file__).with_name("examples") / "cases.json").read_bytes())["cases"][0]
+        def data(key, check):
+            return json.dumps(dict(version=1, cases=[dict(example, id=key, check=check)])).encode()
+        files = {sha256(b).hexdigest(): b for b in
+                 (data("first", "Check the first edge"), data("second", "Check the second edge"))}
+        def fetch(project, path):
+            self.assertEqual(project, "sample")
+            return {"content": files[path.split("/")[1]].decode()}
+        cmd = ("--cloud", "sample")
+        with patch("cloud.request", side_effect=fetch), patch.object(
+                memory_semantic, "encode_cases", return_value=["one", "two"]):
+            status = self.command(*cmd, "memory", "enable", *files, "--semantic")
+            self.assertEqual(status["eligible"], 2)
+            self.assertEqual(status["collections"], sorted(files))
+            conflict = data("first", "Incompatible definition")
+            files[sha256(conflict).hexdigest()] = conflict
+            with self.assertRaisesRegex(ValueError, "Conflicting"):
+                self.command(*cmd, "memory", "enable", *files)
+            self.assertEqual(self.command(*cmd, "memory", "status"), status)
+        args = ("code", "example.py", "--task")
+        with patch.object(memory_semantic, "scores", return_value=[0.66, 0.65]):
+            self.assertEqual(self.command(*cmd, *args, "Unclear issue")["checks"], [])
+        with patch.object(memory_semantic, "scores", return_value=[0.4, 0.01]):
+            self.assertEqual(self.command(*cmd, *args, "Unrelated issue")["checks"], [])
+        with patch.object(memory_semantic, "scores", return_value=[0.1, 0.75]):
+            result = self.command(*cmd, *args, "Indirect issue")
+            self.assertEqual(result["checks"], ["Check the second edge"])
+            self.assertEqual(result["memory"]["ids"], ["second"])
+            with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
+                    review.router, "classify", return_value={"scope":"lookup","confidence":.95}):
+                routed = self.command(*cmd, *args, "Indirect issue", "--mode", "intelligent", "--approve-jev")
+                self.assertEqual(routed["model"], "luna")
+            self.assertEqual(self.command("--cloud", "other", *args, "Indirect issue")["checks"], [])
+        with patch.object(memory_semantic, "scores", side_effect=AssertionError):
+            self.assertEqual(self.command(*cmd, *args, "Indirect issue", "--blind")["checks"], [])
+            self.assertEqual(len(self.command(*cmd, *args, "Check closing price")["checks"]), 2)
+
     def test_history_guidance_and_blind_isolation(self):
         self.enable_cases(count=5)
         args = ["code", "example.py", "--task", "Check closing price units"]
