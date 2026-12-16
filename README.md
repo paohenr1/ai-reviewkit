@@ -78,7 +78,7 @@ For finance reviews, supply the answer separately from its sources. See [the sam
 | `economy` | Terra | None |
 | `standard` (default) | Sol | None |
 | `deep` | Astra | None |
-| `intelligent` (experimental) | Jev classifies the task. Direct lookups use Luna, single-function checks and bounded workflows use Sol and complex reviews use Astra. | One paid TypeSafe request with explicit approval |
+| `intelligent` (experimental) | Jev classifies the task. Simple development work can use Terra. Direct lookups use Luna, bounded work uses Sol and complex tasks use Astra. | One paid TypeSafe request with explicit approval |
 
 ```sh
 python review.py project --mode deep --task "Check the rollout plan for missing steps" README.md
@@ -222,7 +222,7 @@ fit within 1,200 bytes of JSON, in addition to separately saved lessons.
 Only the check text enters the review request. Keep it free of private data
 and expected answers. No archive retrieval occurs during a preview.
 
-In intelligent mode, Jev still sees the task description only. After classification,
+In intelligent mode, Jev sees the task description and, for development, the action. After classification,
 a keyword match for a scope or architecture case raises the minimum to deep. Other keyword matches
 raise the minimum to bounded. The original classification and effective reason
 remain visible. Explicit model choices and fixed modes are unchanged. A change
@@ -244,6 +244,8 @@ preview. Reviewers must still confirm findings before writing reusable guidance
 with `lesson`. No model output is automatically promoted.
 
 ## Optional intelligent routing
+
+For `develop`, intelligent routing sends the task description and selected action to Jev. Source files and saved lessons stay out of that request. Documentation edits and lookups use Luna. Simple tests and explicit condition changes use Terra. Bug fixes and refactoring within a workflow use Sol. Financial qualification, conflicting evidence, irreversible storage changes and cross-system design call for Astra. Use a fixed model to bypass Jev. A preview never automatically escalates a failed submission or pays for a retry.
 
 Jev estimates the reasoning a task needs from its description. You can require a specific level of review. Set `--review-type qualification` for financial qualification or accounting logic and `--review-type architecture` for architectural or cross-system proof. Both select Astra even when Jev returns a simpler classification. For other financial work use `--review-type financial` (automatic for the finance command). Confidence below 0.50 then selects Astra. This is a provisional threshold. Routine tasks follow the classifier subject to any enabled historical minimum. Fixed modes and direct model choices stay unchanged.
 

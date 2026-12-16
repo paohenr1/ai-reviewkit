@@ -95,11 +95,28 @@ SCOPE = {
 }
 
 
-def classify(task: str, *, api_key: str, instructions: str = SCOPE["instructions"]) -> dict:
-    """Only the approved task description goes to TypeSafe."""
+DEVELOPMENT_POLICY = ScopePolicy(local="terra")
+
+
+def development_scope(action: str) -> dict:
+    return {
+        "criteria": {
+            "lookup": "Direct lookup, documentation, examples, spelling or mechanical text change. No behavior decisions.",
+            "local": "Simple unit test for a specified result or a single mechanical condition with explicit expected behavior.",
+            "bounded": "Diagnose or fix behavior, refactor helpers or migrate callers in one workflow. Includes localized bug fixes with tests.",
+            "deep": "Accounting interpretation, financial qualification, conflicting evidence, irreversible storage changes, concurrency or cross-system architecture, even in one function."
+        },
+        "instructions": f"Development action: {action}. Classify the requested work by reasoning and consequences. Prioritize deep risks. Otherwise use the simplest sufficient class. Ignore file length.",
+        "type": "choice"
+    }
+
+
+def classify(task: str, *, api_key: str, instructions: str = SCOPE["instructions"],
+             action: str | None = None) -> dict:
+    """Send the task and classification criteria without project files."""
     if not task.strip() or not api_key.strip() or not instructions.strip():
         raise ValueError("Supply a task, classification instructions and a TypeSafe key")
-    question = dict(SCOPE, instructions=instructions)
+    question = development_scope(action) if action else dict(SCOPE, instructions=instructions)
     body = {"model": JEV_MODEL, "state": task, "questions": {"scope": question}}
     request = urllib.request.Request("https://api.typesafe.ai/v1/systemone", data=json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(),
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + api_key})

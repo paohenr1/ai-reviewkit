@@ -45,7 +45,7 @@ async def check_route(root, state):
                 finally:
                     db.close()
         await server.call_tool("preview", args)
-        classify.assert_called_once_with("Trace interactions", api_key="fake")
+        classify.assert_called_once_with("Trace interactions", api_key="fake", action=None)
         db = review.db_open()
         try:
             row = db.execute("SELECT id FROM reviews WHERE project='cloud:shared'").fetchone()
@@ -53,6 +53,11 @@ async def check_route(root, state):
                 assert review.operate(db, root, review.cli())["model"] == "gpt-6.3-astra"
         finally:
             db.close()
+        classify.return_value = {"scope":"local", "confidence":0.98}
+        dev = await server.call_tool("preview", dict(args, role="develop", action="implement",
+                                     review_type=None, task="Add one test for trimming whitespace"))
+        assert dev[1]["model"] == "terra" and dev[1]["api_requests"] == 1
+        classify.assert_called_with("Add one test for trimming whitespace", api_key="fake", action="implement")
         task = dict(role="code", files=["example.py"], task="Verify closing price units")
         guided = await server.call_tool("preview", task)
         assert guided[1]["memory"]["ids"] == ["price"]

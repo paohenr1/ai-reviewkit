@@ -39,7 +39,7 @@ def build_server(root: Path, project: str, shared=False):
                 review_type: Literal["financial", "qualification", "architecture"] | None = None,
                 approve_jev: bool = False, cache: bool = False, fresh: bool = False, blind: bool = False,
                 action: Literal["investigate", "design", "implement"] | None = None) -> dict[str, Any]:
-        """Preview or reuse. For develop supply an action. Proposed edits are never applied. Use blind for isolated benchmarks without prior lessons or reuse. Intelligent mode requires explicit user approval for one paid TypeSafe task classification via approve_jev. In intelligent mode use qualification for accounting or evidence decisions, architecture for system design, financial for other financial work. No OpenAI submission."""
+        """Preview or reuse. For develop supply an action. Proposed edits are never applied. Use blind for isolated benchmarks without prior lessons or reuse. Intelligent mode requires explicit user approval for one paid TypeSafe classification of the task and optional development action via approve_jev. In intelligent mode use qualification for accounting or evidence decisions, architecture for system design, financial for other financial work. No OpenAI submission."""
         if not task.strip() or not files:
             raise ValueError("Supply a question and at least one source")
         if (role == "develop") != (action is not None):

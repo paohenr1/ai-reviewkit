@@ -176,7 +176,7 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(p["routing"]["reason"], "historical_scope")
             self.execute(p, "5")
             self.assertTrue(self.command(*args)["reused"])
-            route.assert_called_once_with(task, api_key="fake")
+            route.assert_called_once_with(task, api_key="fake", action=None)
             pending = self.command(*args, "--fresh")
             self.enable_cases("numeric")
             with self.assertRaisesRegex(ValueError, "memory"):
@@ -615,6 +615,34 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(self.command("payload", p["id"]), payload)
         self.execute(p)
         self.assertTrue(self.command(*args)["reused"])
+
+    def test_development_routing(self):
+        args = ("develop", "example.py", "--task", "Check addition", "--action", "implement")
+        with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
+                review.router, "classify", return_value={"scope":"local","confidence":.95}) as route:
+            self.assertEqual(self.command(*args, "--model", "astra")["model"], "astra")
+            with self.assertRaises(ValueError):
+                self.command(*args, "--mode", "intelligent")
+            route.assert_not_called()
+            intelligent = (*args, "--mode", "intelligent", "--approve-jev")
+            p = self.command(*intelligent)
+            self.assertEqual(p["model"], "terra")
+            route.assert_called_once_with("Check addition", api_key="fake", action="implement")
+            response = self.reply(self.command("payload", p["id"]))
+            response["output"][0]["content"][0]["text"] = encode(dict(
+                summary="Already correct", assumptions=[], limitations="No changes needed",
+                edits=[], checks=["Check sum"]))
+            self.execute(p, transport=lambda _: response)
+            self.assertTrue(self.command(*intelligent)["reused"])
+            self.assertEqual(route.call_count, 1)
+            with patch.object(review.router, "DEVELOPMENT_POLICY", review.router.ScopePolicy()):
+                rerouted = self.command(*intelligent)
+                self.assertEqual(rerouted["model"], "sol")
+                self.assertEqual(route.call_count, 2)
+            self.assertEqual(self.command(*intelligent, "--review-type", "qualification")["model"], "astra")
+            self.assertEqual(self.command(*intelligent, "--review-type", "architecture")["model"], "astra")
+            self.assertEqual(self.command("code", "example.py", "--task", "Check addition", "--mode", "intelligent",
+                                          "--approve-jev")["model"], "sol")
 
     def test_development_proposals(self):
         args = ["develop", "example.py", "--cache", "--task", "Correct the sum", "--action"]

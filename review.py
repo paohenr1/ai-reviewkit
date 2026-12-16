@@ -33,7 +33,7 @@ def cli():
         s.add_argument("--review-type", choices=router.REVIEW_TYPES,
                        help="Intelligent routing policy. Finance defaults to financial.")
         s.add_argument("--approve-jev", action="store_true",
-                       help="Authorize one paid TypeSafe classification of the task text only")
+                       help="Authorize one paid TypeSafe classification of the task and optional development action")
         s.add_argument("--cache", action="store_true", help="Cache the stable source prefix for repeated questions")
         s.add_argument("--blind", action="store_true", help="Omit historical context and bypass review reuse")
         s.add_argument("--fresh", action="store_true", help="Bypass completed first-round results")
@@ -308,7 +308,10 @@ def operate(db, root, a, transport=None, *, project=None):
         if mode == "intelligent":
             if a.cmd == "finance" and not review_type:
                 review_type = "financial"
-            spec["policy"] = e.fingerprint([router.JEV_MODEL, router.SCOPE, vars(router.ScopePolicy()), review_type])
+            action = spec.get("action")
+            policy = router.DEVELOPMENT_POLICY if action else router.ScopePolicy()
+            question = router.development_scope(action) if action else router.SCOPE
+            spec["policy"] = e.fingerprint([router.JEV_MODEL, question, vars(policy), review_type])
         if not fresh:
             match = matching_review(db, project, root, spec, lessons)
             if match:
@@ -322,10 +325,10 @@ def operate(db, root, a, transport=None, *, project=None):
             r["routing_attempt"] = dict(status="routing_in_flight", at=datetime.now(timezone.utc).isoformat())
             save()  # Commit the attempt before releasing the DB lock for the network call.
             try:
-                decision_data = router.classify(a.task, api_key=jev_key)
+                decision_data = router.classify(a.task, api_key=jev_key, action=action)
                 memory = spec["memory"] or {}
                 risks = () if memory.get("method") == "semantic" else memory.get("categories", ())
-                route = router.review_route(decision_data, review_type, history=risks)
+                route = router.review_route(decision_data, review_type, policy, history=risks)
             except Exception as exc:
                 r["routing_attempt"].update(status="routing_uncertain", error=type(exc).__name__)
                 save()
