@@ -51,8 +51,8 @@ def build_server(root: Path, project: str, shared=False, *, allow_development=Fa
                 mode: Literal["economy", "standard", "deep", "intelligent"] | None = None,
                 review_type: Literal["financial", "qualification", "architecture"] | None = None,
                 approve_jev: bool = False, cache: bool = False, fresh: bool = False, blind: bool = False,
-                action: Literal["investigate", "design", "implement"] | None = None) -> dict[str, Any]:
-        """Preview or reuse. For develop supply an action. Proposed edits are never applied. Use blind for isolated benchmarks without prior lessons or reuse. Intelligent mode requires explicit user approval for one paid TypeSafe classification of the task and optional development action via approve_jev. In intelligent mode use qualification for accounting or evidence decisions, architecture for system design, financial for other financial work. No OpenAI submission."""
+                background: bool | None = None, action: Literal["investigate", "design", "implement"] | None = None) -> dict[str, Any]:
+        """Preview or reuse. For develop supply an action. Development defaults to background retrieval with temporary OpenAI storage. Set background=false to opt out. Proposed edits are never applied. Use blind for isolated benchmarks without prior lessons or reuse. Intelligent mode requires explicit user approval for one paid TypeSafe classification of the task and optional development action via approve_jev. In intelligent mode use qualification for accounting or evidence decisions, architecture for system design, financial for other financial work. No OpenAI submission."""
         if not task.strip() or not files:
             raise ValueError("Supply a question and at least one source")
         if (role == "develop") != (action is not None):
@@ -63,10 +63,16 @@ def build_server(root: Path, project: str, shared=False, *, allow_development=Fa
             raise ValueError("Use paths relative to the project")
         if model is not None and model not in router.MODELS:
             raise ValueError("Choose a model from " + ", ".join(router.MODELS))
-        return execute(role, action=action, task=task, files=files, answer=answer,
+        return execute(role, background=role == "develop" if background is None else background,
+                       action=action, task=task, files=files, answer=answer,
                        model=model, mode=mode, review_type=review_type, approve_jev=approve_jev, cache=cache, fresh=fresh, blind=blind)
 
     if allow_development:
+        @server.tool()
+        def resume_development(id: str) -> dict[str, Any]:
+            """Retrieve a saved development response without submitting another generation."""
+            return execute("resume", id=id, development_only=True, cloud=project if shared else None)
+
         @server.tool()
         def run_development(id: str, confirm: str, approve_usd: str) -> dict[str, Any]:
             """Submit one approved develop preview to OpenAI. Requires explicit user approval
