@@ -345,6 +345,8 @@ def operate(db, root, a, transport=None, *, project=None):
             raise ValueError("Unknown review for this project")
         r = json.loads(row[0])
         spec = r["spec"]
+        if getattr(a, "development_only", False) and spec["role"] != "develop":
+            raise ValueError("Only development previews can be submitted through MCP")
     domain = "finance" if spec["role"] == "finance" else "engineering"
     if a.cmd == "sync":
         db.commit()

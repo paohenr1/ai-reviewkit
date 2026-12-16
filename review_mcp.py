@@ -1,5 +1,7 @@
 """Review previews for one trusted project directory. Jev routing requires approval."""
 import argparse
+from decimal import Decimal
+import re
 from pathlib import Path
 from typing import Any, Literal
 
@@ -11,7 +13,7 @@ import reviewkit_router as router
 import review
 
 
-def build_server(root: Path, project: str, shared=False):
+def build_server(root: Path, project: str, shared=False, *, allow_development=False):
     server = FastMCP("AI ReviewKit")
 
     def execute(command, **arguments):
@@ -52,6 +54,17 @@ def build_server(root: Path, project: str, shared=False):
             raise ValueError("Choose a model from " + ", ".join(router.MODELS))
         return execute(role, action=action, task=task, files=files, answer=answer,
                        model=model, mode=mode, review_type=review_type, approve_jev=approve_jev, cache=cache, fresh=fresh, blind=blind)
+
+    if allow_development:
+        @server.tool()
+        def run_development(id: str, confirm: str, approve_usd: str) -> dict[str, Any]:
+            """Submit one approved develop preview to OpenAI. Requires explicit user approval
+            of the selected source contents and USD limit. Inspect payload first. Supply the
+            full preview fingerprint and a decimal USD string. Never applies proposed edits."""
+            if not re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8})?", approve_usd):
+                raise ValueError("Supply a decimal USD string with up to eight fractional digits")
+            return execute("run", id=id, confirm=confirm, approve_usd=Decimal(approve_usd),
+                           development_only=True, cloud=project if shared else None)
 
     @server.tool()
     def memory_import(file: str, history: str | None = None, offset: int = 0, limit: int = 10,
@@ -108,6 +121,7 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--project-id", required=True)
     parser.add_argument("--cloud", action="store_true", help="Enable read-only Cloudflare history tools")
+    parser.add_argument("--allow-development", action="store_true", help="Allow paid execution of approved development previews")
     args = parser.parse_args()
     if not args.root.is_dir() or not args.project_id.strip():
         parser.error("Choose an existing project directory and a nonempty project ID")
@@ -115,4 +129,5 @@ if __name__ == "__main__":
     if sys.platform == "win32":
         from memory_semantic import preload_before_stdio
         preload_before_stdio()
-    build_server(args.root.resolve(), args.project_id, args.cloud).run(transport="stdio")
+    build_server(args.root.resolve(), args.project_id, args.cloud,
+                 allow_development=args.allow_development).run(transport="stdio")

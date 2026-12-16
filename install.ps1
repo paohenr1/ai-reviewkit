@@ -3,6 +3,7 @@ param(
     [string]$Python = 'python',
     [ValidatePattern('^[a-z0-9-]{1,64}$')][string]$ProjectId = 'ai-reviewkit',
     [switch]$Cloud,
+    [switch]$AllowDevelopment,
     [switch]$SkipCodex
 )
 
@@ -39,10 +40,14 @@ try {
         if ($existing.transport.args -notcontains $server) {
             throw "The name $ProjectId is already in use. Choose a different -ProjectId."
         }
+        if ($AllowDevelopment -and $existing.transport.args -notcontains '--allow-development') {
+            throw "Existing connection unchanged. Add --allow-development to its server arguments to enable paid submissions."
+        }
         Write-Output "Kept the existing $ProjectId connection and its settings."
     } else {
         $options = @('-B', $server, '--root', $PSScriptRoot, '--project-id', $ProjectId)
         if ($Cloud) { $options += '--cloud' }
+        if ($AllowDevelopment) { $options += '--allow-development' }
         & codex mcp add $ProjectId -- $runtime @options
         if ($LASTEXITCODE) { throw 'Codex registration failed.' }
         Write-Output "Registered $ProjectId. Start a new Codex session to load it."
