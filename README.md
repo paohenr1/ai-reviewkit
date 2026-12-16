@@ -155,7 +155,7 @@ To enable paid development requests, start the trusted MCP server with `--allow-
 2. Inspect `payload` for that ID and approve the selected content and maximum spend.
 3. Call `run_development` with the preview's `id`, full `confirm` fingerprint and `approve_usd` as a decimal string such as `"1.00"`. The tool returns the local proposal. Changes to inputs require another preview. If settlement fails, use the CLI sync procedure instead of resubmitting.
 
-Only CLI `run` and the opt-in MCP `run_development` contact OpenAI. Inspect `payload ID` first. Remove credentials, personal data, and anything you lack permission to share. The file filters cannot catch every sensitive value.
+Only CLI `run` and the opt-in MCP `run_development` submit generation requests to OpenAI. Inspect `payload ID` first. Remove credentials, personal data, and anything you lack permission to share. The file filters cannot catch every sensitive value.
 
 1. Check the model ID in the payload against your account's available models. To switch, create a new preview with `--model luna`, `--model terra`, `--model sol`, or `--model astra`. Check the configured rates in [reviewkit_router.py](reviewkit_router.py) against [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
 2. Create a private `.env.local` next to `review.py` containing one unquoted assignment, `OPENAI_API_KEY=your-key-here`. Replace the placeholder with your key. Blank lines and full lines starting with `#` are allowed. The CLI ignores shell credentials.
@@ -167,7 +167,33 @@ python review.py run ID --confirm FINGERPRINT --approve-usd LIMIT
 
 The CLI compares estimated spending plus the next reservation to your limit for this ID. Actual charges depend on provider pricing and usage. The limit applies separately to each review. If inputs change, inspect a fresh preview before spending.
 
-If a request remains `in_flight` or becomes `needs_reconciliation`, inspect `python review.py show ID` and check provider usage before sending another request. AI ReviewKit blocks identical unresolved requests in the same project. Unknown charges require manual reconciliation. If usage is unknown after an error, `history` shows the original OpenAI reservation under `uncertain_usd`. This amount is an estimate of exposure. When usage is known, the estimated charge appears once in `spent_usd`.
+### Recover a disconnected request
+
+New development previews use background mode. Other reviews can opt in with
+`--background`. Check `background` in the preview before approval. ReviewKit keeps
+`store: false`, but [OpenAI temporarily stores background data](https://developers.openai.com/api/docs/guides/your-data)
+for roughly ten minutes with the default completion window. Use `--no-background`
+or set `background=false` in the MCP preview to use foreground mode. Existing
+previews keep their original settings.
+
+ReviewKit saves the response ID before polling. It retries interrupted reads,
+never the submission. If the result is still pending after a short polling window,
+use the review ID in the returned `resume` field promptly. Use the original device,
+project, files and options, including `--cloud PROJECT` for shared work.
+
+```sh
+python review.py resume ID
+```
+
+For MCP development use `resume_development(id=ID)`. A completed result can be
+read again without a new charge. If shared settlement fails after completion,
+use `sync ID` on the submitting device.
+
+If the initial submission disconnects before a response ID arrives, the
+`client_request_id` in local history can help OpenAI support trace the request.
+It cannot retrieve the response or prove a charge. Check provider usage before
+resubmitting. Expired responses also need manual reconciliation. The local
+`uncertain_usd` amount represents possible exposure.
 
 ## Check a fix
 

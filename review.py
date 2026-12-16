@@ -41,6 +41,8 @@ def cli():
             continue
         selection.add_argument("--model", choices=router.MODELS)
         s.add_argument("files", nargs="+", help="Explicit files relative to the project root")
+        s.add_argument("--background", action=argparse.BooleanOptionalAction, default=role == "develop",
+                       help="Allow temporary provider storage for resumable requests (default for develop)")
         s.add_argument("--cache", action="store_true", help="Cache the stable source prefix for repeated questions")
         s.add_argument("--blind", action="store_true", help="Omit historical context and bypass review reuse")
         s.add_argument("--fresh", action="store_true", help="Bypass completed first-round results")
@@ -61,7 +63,7 @@ def cli():
     s.add_argument("id")
     s.add_argument("--confirm", required=True, help="Full fingerprint from notes")
     sub.add_parser("lessons")
-    for name in ("show", "payload", "run", "respond", "verify", "lesson", "outcomes"):
+    for name in ("show", "payload", "resume", "run", "respond", "verify", "lesson", "outcomes"):
         s = sub.add_parser(name)
         s.add_argument("id")
         if name == "run":
@@ -169,7 +171,9 @@ def active_lessons(db, project, role):
 def summary(r):
     pending = r["rounds"][-1] if r["rounds"] else r["routing_attempt"]
     spec = r["spec"]
-    return dict(action=spec.get("action"), max_output_tokens=spec.get("max_output_tokens", 4096), memory=spec.get("memory"), blind=spec.get("blind", False), usage=usage_summary(r), cache=spec.get("cache", False), id=r["id"], mode=spec.get("mode", "manual"), routing=spec.get("routing"),
+    return dict(background=spec.get("background", False), response_id=pending.get("response_id"),
+                error=pending.get("error"), client_request_id=pending.get("client_request_id"),
+                action=spec.get("action"), max_output_tokens=spec.get("max_output_tokens", 4096), memory=spec.get("memory"), blind=spec.get("blind", False), usage=usage_summary(r), cache=spec.get("cache", False), id=r["id"], mode=spec.get("mode", "manual"), routing=spec.get("routing"),
                 role=spec["role"], model=spec["model"],
                 round=len(r["rounds"]), status=pending["status"],
                 spent_usd=sum(x.get("cost", 0) for x in r["rounds"]) / UNIT,
@@ -305,6 +309,7 @@ def operate(db, root, a, transport=None, *, project=None):
             if a.action not in router.ACTIONS:
                 raise ValueError("Choose a development action")
             spec["action"] = a.action
+        spec["background"] = getattr(a, "background", False)
         spec["cache"] = getattr(a, "cache", False)
         if spec["cache"]:
             spec["source_prefix"] = True
@@ -371,6 +376,8 @@ def operate(db, root, a, transport=None, *, project=None):
         return dict(r, responses=latest(events))
     if not creating_review and not r["rounds"]:
         raise ValueError("Routing attempt has no review preview. Check TypeSafe usage before retrying.")
+    if a.cmd == "resume" and r["rounds"][-1]["status"] == "complete":
+        return dict(summary(r), result=r["rounds"][-1]["result"], responses=latest(events))
     if a.cmd == "outcomes":
         return outcome_report(db, project, r)
     if spec.get("blind") and a.cmd in ("lesson", "verify"):
@@ -432,39 +439,72 @@ def operate(db, root, a, transport=None, *, project=None):
     if current["digest"] != digest or current["reserve"] != reserve:
         if len(r["rounds"]) == 2 and current["status"] == "pending":
             raise ValueError("Inputs or rates changed. Run verify again and inspect the new preview.")
+        if a.cmd == "resume":
+            raise ValueError("Restore the original inputs and rates to resume. Do not submit a new request.")
         raise ValueError("Inputs or rates changed. Prepare a fresh review.")
     if a.cmd == "payload":
         return payload
-    if current["status"] != "pending" or a.confirm != digest:
-        raise ValueError("Only an unchanged, pending request with matching confirmation can run")
-    if not a.approve_usd.is_finite() or a.approve_usd <= 0:
-        raise ValueError("Invalid approval")
-    limit = int(a.approve_usd * UNIT)
-    if limit != r.setdefault("limit", limit) or sum(x.get("cost", 0) for x in r["rounds"]) + reserve > limit:
-        raise ValueError("Exceeds or changes the approved total for this review")
-    if len(r["rounds"]) == 1 and not r.get("fresh"):
-        match = matching_review(db, project, root, spec, lessons)
-        if match:
-            db.commit()
-            return match
-    if transport is None:
+    if a.cmd == "resume":
+        if current["status"] != "in_flight" or not current.get("response_id"):
+            raise ValueError("No pending response ID to retrieve. Check usage before resubmitting.")
         key = e.reviewer_key()
-    for previous_id, body in db.execute("SELECT id,body FROM reviews WHERE project=? AND id<>?", (project, r["id"])):
-        if any(old["digest"] == digest and old["status"] in ("in_flight", "needs_reconciliation")
-               for old in json.loads(body)["rounds"]):
-            raise ValueError("Reconcile identical unresolved request " + previous_id)
-    if shared:
-        endpoint = "reserve-output/" if "max_output_tokens" in spec else "reserve/"
-        hold = cloud.request(shared, endpoint + r["id"], dict(
-            max_output_tokens=payload["max_output_tokens"],
-            round=len(r["rounds"]), digest=digest, ceiling=limit, role=spec["role"], model=spec["model"],
-            bytes=len(e.encode(payload).encode()), version=len(events)))
-        if hold["reserve"] != reserve:
-            raise ValueError("Cloud pricing changed. Review the reservation before continuing.")
-    current["status"] = "in_flight"
-    save()
+        db.commit()
+    else:
+        if current["status"] != "pending" or a.confirm != digest:
+            raise ValueError("Only an unchanged, pending request with matching confirmation can run")
+        if not a.approve_usd.is_finite() or a.approve_usd <= 0:
+            raise ValueError("Invalid approval")
+        limit = int(a.approve_usd * UNIT)
+        if limit != r.setdefault("limit", limit) or sum(x.get("cost", 0) for x in r["rounds"]) + reserve > limit:
+            raise ValueError("Exceeds or changes the approved total for this review")
+        if len(r["rounds"]) == 1 and not r.get("fresh"):
+            match = matching_review(db, project, root, spec, lessons)
+            if match:
+                db.commit()
+                return match
+        key = e.reviewer_key() if transport is None else None
+        request_digest = e.fingerprint({k: v for k, v in payload.items() if k != "background"})
+        current["request_digest"] = request_digest
+        for previous_id, body in db.execute("SELECT id,body FROM reviews WHERE project=? AND id<>?", (project, r["id"])):
+            if any(old.get("request_digest", old["digest"]) == request_digest and old["status"] in ("in_flight", "needs_reconciliation")
+                   for old in json.loads(body)["rounds"]):
+                raise ValueError("Reconcile identical unresolved request " + previous_id)
+        if shared:
+            endpoint = "reserve-output/" if "max_output_tokens" in spec else "reserve/"
+            hold = cloud.request(shared, endpoint + r["id"], dict(
+                max_output_tokens=payload["max_output_tokens"],
+                round=len(r["rounds"]), digest=digest, ceiling=limit, role=spec["role"], model=spec["model"],
+                bytes=len(e.encode(payload).encode()), version=len(events)))
+            if hold["reserve"] != reserve:
+                raise ValueError("Cloud pricing changed. Review the reservation before continuing.")
+        current.update(status="in_flight", client_request_id=uuid.uuid4().hex)
+        save()
     try:
-        response = transport(payload) if transport is not None else e.send(payload, key)
+        if a.cmd != "resume":
+            response = transport(payload) if transport is not None else e.send(payload, key, current["client_request_id"])
+            if response.get("status") in ("queued", "in_progress"):
+                if not spec.get("background") or not response.get("id"):
+                    raise ValueError("Missing background response ID")
+                current["response_id"] = response["id"]
+                save()
+        if current.get("response_id"):
+            response, error = e.poll(current["response_id"], key)
+            db.execute("BEGIN IMMEDIATE")
+            saved = json.loads(db.execute("SELECT body FROM reviews WHERE id=?", (r["id"],)).fetchone()[0])
+            last = saved["rounds"][-1]
+            if last["status"] != "in_flight" or last["digest"] != digest:
+                db.commit()
+                return dict(summary(saved), result=last.get("result"))
+            current.pop("error", None)
+            if response is None:
+                if error:
+                    current["error"] = error
+                if error in ("HTTP 404", "HTTP 410"):
+                    current["status"] = "needs_reconciliation"
+                    save()
+                    return summary(r)
+                save()
+                return dict(summary(r), resume=r["id"])
         cost = e.charge(spec["model"], response, cache=spec.get("cache", False))
         current["cache_accounted"] = True
         current.update(cost=cost, usage=response["usage"], model=response["model"], response_id=response.get("id"))
@@ -487,7 +527,8 @@ def operate(db, root, a, transport=None, *, project=None):
             current["status"] = "incomplete"
             save()
             raise ValueError("Output incomplete. Usage settled. No result accepted.") from None
-        raise ValueError("Review stopped. Inspect the record and reconcile usage before any new request.") from None
+        raise ValueError(f"Review {r['id']} stopped ({current['error']}). "
+                         "Inspect the record and reconcile usage before any new request.") from None
     save()
     if shared:
         try:

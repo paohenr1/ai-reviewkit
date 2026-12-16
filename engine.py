@@ -1,8 +1,11 @@
 """Source selection, structured review requests and standard-tier accounting."""
 import hashlib
+from http.client import HTTPException
+import time
 import json
 from pathlib import Path
 import re
+import urllib.error
 import urllib.request
 
 from reviewkit_router import MODELS, NoRedirect
@@ -109,6 +112,8 @@ def prepare(root, spec, lessons, prior=None):
                          {"role": "user", "content": encode(context)},
                          {"role": "user", "content": encode(task)}],
                "text": {"format": {"type": "json_schema", "name": name, "strict": True, "schema": schema}}}
+    if spec.get("background"):
+        payload["background"] = True
     if spec.get("cache"):
         payload["input"][1]["content"] = [{
             "type": "input_text", "text": payload["input"][1]["content"],
@@ -151,11 +156,41 @@ def reviewer_key():
                           "Set the dedicated OPENAI_API_KEY in the reviewer's .env.local before a paid run.")
 
 
-def send(payload, key):
+def send(payload, key, client_request_id):
     request = urllib.request.Request("https://api.openai.com/v1/responses", data=encode(payload).encode(),
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + key,
+                 "X-Client-Request-Id": client_request_id})
     with urllib.request.build_opener(NoRedirect()).open(request, timeout=300) as response:
         return json.load(response)
+
+
+def poll(response_id, key):
+    if not isinstance(response_id, str) or not re.fullmatch(r"resp_[A-Za-z0-9_-]+", response_id):
+        raise ValueError("Invalid saved response ID")
+    request = urllib.request.Request("https://api.openai.com/v1/responses/" + response_id,
+                                     headers={"Authorization": "Bearer " + key})
+    opener = urllib.request.build_opener(NoRedirect())
+    failures = 0
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        try:
+            with opener.open(request, timeout=10) as stream:
+                response = json.load(stream)
+            if response.get("id") != response_id:
+                return None, "ResponseIdMismatch"
+            if response.get("status") not in ("queued", "in_progress"):
+                return response, None
+            failures = 0
+        except (OSError, HTTPException, json.JSONDecodeError) as exc:
+            failures += 1
+            code = None
+            if isinstance(exc, urllib.error.HTTPError):
+                code = exc.code
+                exc.close()
+            if failures >= 3 or code and code < 500 and code not in (408, 429):
+                return None, f"HTTP {code}" if code else type(exc).__name__
+        time.sleep(4 if failures == 2 else 2)
+    return None, None
 
 
 def charge(model, response, *, cache=False):

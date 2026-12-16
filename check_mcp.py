@@ -103,7 +103,8 @@ async def check_execution(root, state):
         send.assert_not_called()
         proposal = dict(summary="Proposed fix", assumptions=[], limitations="Not run",
                         checks=["Check total"], edits=[dict(source="example.py", before="5", after="6")])
-        send.return_value = dict(status="completed", model="gpt-6.2-sol",
+        send.return_value = dict(id="resp_run", status="queued")
+        completed = dict(id="resp_run", status="completed", model="gpt-6.2-sol",
             usage=dict(input_tokens=1000, output_tokens=100),
             output=[dict(type="message", content=[dict(type="output_text", text=json.dumps(proposal))])])
         def ledger(project, path, body):
@@ -115,7 +116,14 @@ async def check_execution(root, state):
             assert body["result"] == {"action":"implement"} and body["actual"] == 300000
             return {"settled":True}
         with patch.object(review.cloud, "request", side_effect=ledger) as remote:
-            result = (await server.call_tool("run_development", request))[1]
+            with patch.object(review.e, "poll", side_effect=[(None, "RemoteDisconnected"), (completed, None)]):
+                waiting = (await server.call_tool("run_development", request))[1]
+                assert waiting["resume"] == draft["id"] and remote.call_count == 1
+                await reject(request)
+                restarted = review_mcp.build_server(root, "billing", shared=True, allow_development=True)
+                result = (await restarted.call_tool("resume_development", {"id": draft["id"]}))[1]
+                again = (await restarted.call_tool("resume_development", {"id": draft["id"]}))[1]
+                assert again["result"] == result["result"]
             assert result["result"] == proposal and result["spent_usd"] == .003
             await reject(request)
             assert remote.call_count == 2 and send.call_count == 1

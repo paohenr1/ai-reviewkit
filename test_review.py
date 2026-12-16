@@ -456,6 +456,89 @@ class ReviewTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.command("verify", p["id"])
 
+    def test_background_development_resumes_without_resubmission(self):
+        from http.client import RemoteDisconnected
+
+        p = self.command("develop", "example.py", "--action", "implement", "--task", "Fix sum")
+        payload = self.command("payload", p["id"])
+        proposal = dict(summary="Fix sum", assumptions=[], limitations="", checks=["Sum"],
+                        edits=[dict(source="example.py", before="total = 5", after="total = 6")])
+        done = self.reply(payload) | {"id": "resp_test"}
+        done["output"][0]["content"][0]["text"] = encode(proposal)
+        queued = dict(id="resp_test", status="queued")
+        with patch.object(review.e, "reviewer_key", return_value="fake"), patch(
+                "urllib.request.build_opener") as opener, patch("time.sleep"):
+            sender = opener.return_value.open
+            sender.return_value.__enter__.return_value.read.side_effect = [
+                encode(queued), RemoteDisconnected(), RemoteDisconnected(), RemoteDisconnected(),
+                encode(queued), RemoteDisconnected(), encode(done)]
+            waiting = self.command("run", p["id"], "--confirm", p["confirm"], "--approve-usd", "5")
+            self.assertTrue(payload["background"])
+            self.assertFalse(payload["store"])
+            self.assertEqual(waiting["status"], "in_flight")
+            self.assertEqual(waiting["response_id"], "resp_test")
+            self.assertEqual(waiting["error"], "RemoteDisconnected")
+            result = self.command("resume", p["id"])
+            self.assertEqual(result["result"], proposal)
+            self.assertGreater(result["spent_usd"], 0)
+            self.assertEqual(self.command("resume", p["id"])["result"], proposal)
+            requests = [call.args[0] for call in sender.call_args_list]
+            self.assertEqual([r.get_method() for r in requests], ["POST"] + ["GET"] * 6)
+            self.assertTrue(all(r.full_url.endswith("/responses/resp_test") for r in requests[1:]))
+
+    def test_disconnect_before_id_blocks_another_submission_even_in_foreground(self):
+        from http.client import RemoteDisconnected
+
+        args = ("develop", "example.py", "--task", "Fix sum", "--action", "implement")
+        preview = self.command(*args)
+        with patch.object(review.e, "reviewer_key", return_value="fake"), patch(
+                "urllib.request.build_opener") as opener:
+            send = opener.return_value.open
+            send.side_effect = RemoteDisconnected()
+            with self.assertRaisesRegex(ValueError, "RemoteDisconnected"):
+                self.command("run", preview["id"], "--confirm", preview["confirm"], "--approve-usd", "5")
+            with self.assertRaisesRegex(ValueError, "No pending response"):
+                self.command("resume", preview["id"])
+            record, = self.command("history")
+            self.assertEqual(record["status"], "needs_reconciliation")
+            self.assertEqual(send.call_args.args[0].get_header("X-client-request-id"), record["client_request_id"])
+            self.assertTrue(record["client_request_id"])
+            self.assertEqual(record["uncertain_usd"], preview["pending_reserve_usd"])
+            other = self.command(*args, "--no-background")
+            self.assertNotIn("background", self.command("payload", other["id"]))
+            with self.assertRaisesRegex(ValueError, "unresolved"):
+                self.execute(other, limit="5")
+            self.assertEqual(send.call_count, 1)
+
+    def test_background_wrong_response_is_never_charged_or_accepted(self):
+        p = self.command("code", "example.py", "--task", "Check", "--background")
+        with patch.object(review.e, "reviewer_key", return_value="fake"), patch(
+                "urllib.request.build_opener") as opener:
+            send = opener.return_value.open
+            send.return_value.__enter__.return_value.read.side_effect = [
+                encode(dict(id="resp_first", status="in_progress")),
+                encode(self.reply(self.command("payload", p["id"])) | {"id": "resp_other"})]
+            result = self.command("run", p["id"], "--confirm", p["confirm"], "--approve-usd", "5")
+            self.assertEqual(result["response_id"], "resp_first")
+            self.assertEqual(result["error"], "ResponseIdMismatch")
+            self.assertEqual(result["spent_usd"], 0)
+            self.assertNotIn("result", result)
+
+    def test_expired_response_preserves_unsettled_usage(self):
+        from urllib.error import HTTPError
+
+        p = self.command("code", "example.py", "--task", "Check", "--background")
+        with patch.object(review.e, "reviewer_key", return_value="fake"), patch(
+                "urllib.request.build_opener") as opener:
+            send = opener.return_value.open
+            send.return_value.__enter__.return_value.read.side_effect = [
+                encode(dict(id="resp_expired", status="queued")), HTTPError("", 404, "Expired", {}, None)]
+            result = self.command("run", p["id"], "--confirm", p["confirm"], "--approve-usd", "5")
+            self.assertEqual(result["status"], "needs_reconciliation")
+            self.assertEqual(result["error"], "HTTP 404")
+            self.assertGreater(result["uncertain_usd"], 0)
+            self.assertNotIn("resume", result)
+
     def test_failed_request_blocks_resend(self):
         p = self.preview()
         with self.assertRaisesRegex(ValueError, "reconcile"):
