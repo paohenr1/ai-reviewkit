@@ -7,7 +7,7 @@ import urllib.request
 
 from reviewkit_router import MODELS, NoRedirect
 
-OUTPUT = 4096
+OUTPUT = {"luna": 16384, "terra": 16384, "sol": 24576, "astra": 32768}
 ROLES = {
     "code": "Review implementation against requested behavior. Prioritize reproducible correctness failures, data loss, retries, concurrency, regressions and missing observable tests. Give a concrete triggering input. Never claim to have run code.",
     "project": "Review project decisions against goals, constraints and interfaces. Identify material complexity, missing ownership, migration and verification gaps. Explain tradeoffs and the smallest viable correction.",
@@ -75,8 +75,9 @@ def prepare(root, spec, lessons, prior=None):
     if prior:
         task["prior"] = prior
     model = MODELS[spec["model"]]
+    output = spec.get("max_output_tokens", 4096)
     payload = {"model": model.name, "store": False, "service_tier": "default",
-               "max_output_tokens": OUTPUT, "reasoning": {"effort": "medium"},
+               "max_output_tokens": output, "reasoning": {"effort": "medium"},
                "prompt_cache_options": {"mode": "explicit"},
                "input": [{"role": "developer", "content": COMMON + "\n" + ROLES[role]},
                          {"role": "user", "content": encode({"sources": sources, "lessons": lessons})},
@@ -94,7 +95,7 @@ def prepare(root, spec, lessons, prior=None):
     upper = len(serialized.encode()) + 16384
     if upper > 260000:
         raise ValueError("Input too large. Select fewer files or a smaller diff.")
-    return payload, sources, model.cost_units(upper, OUTPUT, long_context=True)
+    return payload, sources, model.cost_units(upper, output, long_context=True)
 
 
 KEY_FILE = Path(__file__).resolve().with_name(".env.local")
@@ -138,7 +139,7 @@ def charge(model, response, *, cache=False):
         raise ValueError("Unexpected model")
     usage = response["usage"]
     i, o = usage["input_tokens"], usage["output_tokens"]
-    if type(i) is not int or i <= 0 or type(o) is not int or not 0 <= o <= OUTPUT:
+    if type(i) is not int or i <= 0 or type(o) is not int or not 0 <= o <= OUTPUT[model]:
         raise ValueError("Invalid usage")
     details = usage.get("input_tokens_details") or {}
     reads = details.get("cached_tokens", 0)

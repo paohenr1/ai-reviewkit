@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory() as tmp:
     rec=cli("show",key)
     assert [d["status"] for d in rec["decision_history"]]==["disputed","accepted","accepted","resolved"]
     report = next(row for row in cli("report") if row["model"] == "sol")
-    assert report == dict(role="code", model="sol", completed=1, verifications=1, pending=0,
+    assert report == dict(role="code", model="sol", completed=1, verifications=1, incomplete=0, pending=0,
                           spent_usd=sum(r["actual"] for r in rec["rounds"])/1e8, held_usd=0,
                           findings=1, accepted=0, disputed=0, deferred=0, resolved=1, undecided=0)
     assert all(row["completed"] == 0 for row in cli("report", project="two"))
@@ -61,6 +61,48 @@ with tempfile.TemporaryDirectory() as tmp:
     assert all(x not in text for x in ("local-only-task","source-only-marker",os.environ["TEST_B"]))
     assert {json.loads(line)["project"] for line in text.splitlines()}=={"one"}
     assert not any(row["id"]==key for row in cli("history",project="two"))
+    partial = cli("code","example.py","--task","Prepare a change")
+    before = cli("budget")
+    reply = ReviewTest.reply
+    def truncated(self, payload):
+        return dict(reply(self, payload), status="incomplete", id="resp_example", output=[])
+    with patch.object(ReviewTest, "reply", truncated):
+        try: run(partial)
+        except ValueError as err: assert "incomplete" in str(err)
+        else: raise AssertionError("Incomplete output accepted")
+    after = cli("budget")
+    assert after["held_usd"] == before["held_usd"]
+    assert round(after["spent_usd"] - before["spent_usd"], 8) == .003
+    cli("sync", partial["id"])
+    assert cli("budget") == after
+    charged, = cli("show", partial["id"])["rounds"]
+    assert charged["actual"] == 300000 and charged["result"] is None
+    summary = next(row for row in cli("report") if row["model"] == "sol")
+    assert summary["incomplete"] == 1 and summary["completed"] == 1 and summary["findings"] == 1
+    interrupted = cli("code","example.py","--task","Update the calculation")
+    settle = cloud.settle
+    def lost_ack(project, record):
+        settle(project, record)
+        raise OSError("Lost acknowledgement")
+    with patch.object(ReviewTest, "reply", truncated), patch.object(cloud, "settle", lost_ack):
+        try: run(interrupted)
+        except ValueError as err: assert "Retry sync" in str(err)
+        else: raise AssertionError("Missing settlement acknowledgement")
+    paid = cli("budget")
+    assert round(paid["spent_usd"] - after["spent_usd"], 8) == .003
+    cli("sync", interrupted["id"])
+    assert cli("budget") == paid
+    unknown = cli("code","example.py","--task","Check a disconnect")
+    with patch.object(ReviewTest, "reply", side_effect=ConnectionError):
+        try: run(unknown)
+        except ValueError as err: assert "reconcile" in str(err)
+        else: raise AssertionError("Missing usage")
+    held = cli("budget")
+    assert held["held_usd"] > paid["held_usd"] and held["spent_usd"] == paid["spent_usd"]
+    try: cli("sync", unknown["id"])
+    except ValueError as err: assert "confirmed usage" in str(err)
+    else: raise AssertionError("Unknown charge settled")
+    assert cli("budget") == held
     note = folder / "note.json"
     lesson = "Check the calculation on a second input."
     note.write_text(json.dumps(dict(domain="engineering", summary="Arithmetic check",

@@ -145,7 +145,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     const [,project,action,id] =
-      /^\/projects\/([a-z0-9-]{1,64})\/(history|report|show|reserve|settle|respond|budget|memory|notes)(?:\/([a-f0-9]{16}|[a-f0-9]{64}))?$/.exec(path) ?? [];
+      /^\/projects\/([a-z0-9-]{1,64})\/(history|report|show|reserve|reserve-output|settle|respond|budget|memory|notes)(?:\/([a-f0-9]{16}|[a-f0-9]{64}))?$/.exec(path) ?? [];
     if (!project) return invalid(404);
     if (!await DB.prepare("SELECT 1 FROM grants WHERE project=? AND token_hash=?").bind(project,key).first())
       return invalid(403);
@@ -170,8 +170,9 @@ export default {
     if (request.method === "GET" && action === "report" && !id) {
       const rows = await DB.prepare(`
         WITH totals AS (
-          SELECT role, model, COUNT(actual) FILTER (WHERE round=1) completed,
-            COUNT(actual) FILTER (WHERE round=2) verifications, SUM(actual IS NULL) pending,
+          SELECT role, model, COUNT(outcome) FILTER (WHERE round=1) completed,
+            COUNT(outcome) FILTER (WHERE round=2) verifications,
+            SUM(actual IS NOT NULL AND outcome IS NULL) incomplete, SUM(actual IS NULL) pending,
             TOTAL(actual)/1e8 spent_usd, TOTAL(reserve) FILTER (WHERE actual IS NULL)/1e8 held_usd
           FROM rounds WHERE project=?1 GROUP BY role, model
         ), findings AS (
@@ -256,13 +257,15 @@ export default {
     }
     if ((round!==1 && round!==2) || typeof digest!=="string" || !/^[a-f0-9]{64}$/.test(digest))
       return invalid();
-    if (action === "reserve") {
+    if (action === "reserve" || action === "reserve-output") {
+      const output=action==="reserve" ? 4096 : body.max_output_tokens;
+      if (!amount(output) || !output || output>128000) return invalid();
       const {model,role,ceiling,bytes}=body;
       const rate=model==="luna"?10:model==="terra"?100:model==="sol"?200:model==="astra"?800:0;
       if (!rate || !amount(version) || !amount(bytes) || !bytes || bytes+16384>260000
           || !amount(ceiling) || !ceiling || typeof role!=="string" || !["code","finance","project"].includes(role))
         return invalid();
-      const reserve=rate*((bytes+16384)*2+40960);
+      const reserve=rate*((bytes+16384)*2+10*output);
       const [,result]=await DB.batch([
         DB.prepare("INSERT OR IGNORE INTO budgets(period,cap) SELECT ?,cap FROM budgets WHERE period='default'")
           .bind(period),
@@ -271,12 +274,13 @@ export default {
       return result?.meta.changes===1 ? reply({reserve}) : invalid(409);
     }
     if (action === "settle") {
-      const clean=outcome(body.result);
-      if (!amount(body.actual) || !body.actual || !clean) return invalid();
+      const incomplete=body.incomplete===true && !("result" in body);
+      const clean=incomplete ? null : outcome(body.result);
+      if (!amount(body.actual) || !body.actual || (!clean && !incomplete)) return invalid();
       const updated=await DB.prepare(`UPDATE rounds SET actual=?1,outcome=?2,settled=COALESCE(settled,CURRENT_TIMESTAMP)
         WHERE project=?3 AND review_id=?4 AND round=?5 AND digest=?6 AND owner=?7
         AND EXISTS (SELECT 1 FROM grants WHERE project=?3 AND token_hash=?7)
-        AND (actual IS NULL OR (actual=?1 AND outcome=?2))`)
+        AND ?1<=reserve AND (actual IS NULL OR (actual=?1 AND outcome IS ?2))`)
         .bind(body.actual,clean,project,id,round,digest,key).run();
       return updated.meta.changes===1 ? reply({settled:true}) : invalid(409);
     }

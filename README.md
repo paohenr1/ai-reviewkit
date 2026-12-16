@@ -14,7 +14,7 @@ Try the fictional earnings example. The answer claims revenue grew 20%. The sour
 python review.py finance --task "Does the reported revenue support the growth claim?" --answer examples/answer.json examples/earnings.txt
 ```
 
-The JSON preview includes an `id`, a `confirm` fingerprint, and a cost estimate in `pending_reserve_usd`. Check that `status` is `pending` and `api_requests` is zero. A pending preview contains no verdict. A completed matching review can return its saved result with `reused=true`.
+The JSON preview includes an `id`, a `confirm` fingerprint, and a cost estimate in `pending_reserve_usd`. Check that `status` is `pending` and `api_requests` is zero. A pending preview contains no verdict. The `max_output_tokens` allowance covers reasoning and visible output together. New requests allow 16,384 tokens for Luna and Terra, 24,576 for Sol and 32,768 for Astra. Existing previews keep their original allowance. Larger allowances increase the maximum reservation. Recorded costs use actual token usage. Update the shared Worker before submitting new previews so it can reserve the requested allowance. A completed matching review can return its saved result with `reused=true`.
 
 Replace `ID` with the returned ID to inspect the source, question, and model instructions.
 
@@ -127,7 +127,7 @@ python review.py run ID --confirm FINGERPRINT --approve-usd LIMIT
 
 The CLI compares estimated spending plus the next reservation to your limit for this ID. Actual charges depend on provider pricing and usage. The limit applies separately to each review. If inputs change, inspect a fresh preview before spending.
 
-If a request remains `in_flight` or becomes `needs_reconciliation`, inspect `python review.py show ID` and check provider usage before sending another request. AI ReviewKit blocks identical unresolved requests in the same project. Reconciliation is manual. If usage is unknown after an error, `history` shows the original OpenAI reservation under `uncertain_usd`. This amount is an estimate of exposure. When usage is known, the estimated charge appears once in `spent_usd`.
+If a request remains `in_flight` or becomes `needs_reconciliation`, inspect `python review.py show ID` and check provider usage before sending another request. AI ReviewKit blocks identical unresolved requests in the same project. Unknown charges require manual reconciliation. If usage is unknown after an error, `history` shows the original OpenAI reservation under `uncertain_usd`. This amount is an estimate of exposure. When usage is known, the estimated charge appears once in `spent_usd`.
 
 ## Check a fix
 
@@ -465,7 +465,7 @@ python review.py --cloud sample respond ID 1 accepted "Updated the calculation"
 python review.py --cloud sample export ../sample-history.jsonl
 ```
 
-Use the same device and project directory for preview, verification and submission. When another computer revises a decision, rerun `verify ID` before submitting the second round. If settlement failed after a successful review, use `sync ID` on the original device to send the saved result without another OpenAI request. A timeout can leave a full reservation outstanding. Check provider usage before manual reconciliation.
+Use the same device and project directory for preview, verification and submission. When another computer revises a decision, rerun `verify ID` before submitting the second round. If settlement failed after a successful review, use `sync ID` on the original device to send the saved result without another OpenAI request. For shared requests with a confirmed response ID and verified usage, the client settles the cost even if the output is incomplete or invalid. The report counts these rounds as `incomplete` and excludes them from completed reviews and verifications. A missing result cannot be used as a clean review. If settlement fails, retry `sync ID` from the original device. Deploy the updated Worker before using incomplete settlement. A disconnect without usage leaves the reservation outstanding. Check provider records before correcting it. Never infer zero cost from a missing response.
 
 Cloudflare receives model and review metadata, a request fingerprint, costs, findings including quoted excerpts and source labels, and the decision timeline. Raw input files, the task, model credentials, unsent previews and lessons stay on the computer. Model-generated findings can still contain sensitive content. Keep exports private. JSONL exports contain one versioned record per submitted review. They exclude grants and are not database backups.
 

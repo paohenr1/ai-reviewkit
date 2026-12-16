@@ -160,7 +160,7 @@ def active_lessons(db, project, role):
 def summary(r):
     pending = r["rounds"][-1] if r["rounds"] else r["routing_attempt"]
     spec = r["spec"]
-    return dict(memory=spec.get("memory"), blind=spec.get("blind", False), usage=usage_summary(r), cache=spec.get("cache", False), id=r["id"], mode=spec.get("mode", "manual"), routing=spec.get("routing"),
+    return dict(max_output_tokens=spec.get("max_output_tokens", 4096), memory=spec.get("memory"), blind=spec.get("blind", False), usage=usage_summary(r), cache=spec.get("cache", False), id=r["id"], mode=spec.get("mode", "manual"), routing=spec.get("routing"),
                 role=spec["role"], model=spec["model"],
                 round=len(r["rounds"]), status=pending["status"],
                 spent_usd=sum(x.get("cost", 0) for x in r["rounds"]) / UNIT,
@@ -325,6 +325,7 @@ def operate(db, root, a, transport=None, *, project=None):
             r["routing_attempt"]["status"] = "routed"
             save()
             db.execute("BEGIN IMMEDIATE")
+        spec["max_output_tokens"] = e.OUTPUT[spec["model"]]
     else:
         row = db.execute("SELECT body FROM reviews WHERE id=? AND project=?", (a.id, project)).fetchone()
         if not row:
@@ -334,7 +335,11 @@ def operate(db, root, a, transport=None, *, project=None):
     domain = "finance" if spec["role"] == "finance" else "engineering"
     if a.cmd == "sync":
         db.commit()
-        return cloud.settle(shared, r)
+        result = cloud.settle(shared, r)
+        if r["rounds"][-1]["status"] == "needs_reconciliation":
+            r["rounds"][-1]["status"] = "incomplete"
+            save()
+        return result
     if shared and a.cmd == "verify":
         r["decision_history"] = cloud.show(shared, a.id)["decision_history"]
     events = decision_history(r)
@@ -425,7 +430,9 @@ def operate(db, root, a, transport=None, *, project=None):
                for old in json.loads(body)["rounds"]):
             raise ValueError("Reconcile identical unresolved request " + previous_id)
     if shared:
-        hold = cloud.request(shared, "reserve/" + r["id"], dict(
+        endpoint = "reserve-output/" if "max_output_tokens" in spec else "reserve/"
+        hold = cloud.request(shared, endpoint + r["id"], dict(
+            max_output_tokens=payload["max_output_tokens"],
             round=len(r["rounds"]), digest=digest, ceiling=limit, role=spec["role"], model=spec["model"],
             bytes=len(e.encode(payload).encode()), version=len(events)))
         if hold["reserve"] != reserve:
@@ -448,6 +455,14 @@ def operate(db, root, a, transport=None, *, project=None):
     except Exception as exc:
         current.update(status="needs_reconciliation", error=type(exc).__name__)
         save()
+        if shared and current.get("response_id") and 0 < current.get("cost", 0) <= reserve:
+            try:
+                cloud.settle(shared, r)
+            except (OSError, ValueError) as err:
+                raise ValueError(f"Output incomplete. Retry sync {r['id']} to settle saved usage.") from err
+            current["status"] = "incomplete"
+            save()
+            raise ValueError("Output incomplete. Usage settled. No result accepted.") from None
         raise ValueError("Review stopped. Inspect the record and reconcile usage before any new request.") from None
     save()
     if shared:

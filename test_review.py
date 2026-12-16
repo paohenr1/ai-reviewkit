@@ -174,7 +174,7 @@ class ReviewTest(unittest.TestCase):
             p = self.command(*args)
             self.assertEqual(p["model"], "astra")
             self.assertEqual(p["routing"]["reason"], "historical_scope")
-            self.execute(p)
+            self.execute(p, "5")
             self.assertTrue(self.command(*args)["reused"])
             route.assert_called_once_with(task, api_key="fake")
             pending = self.command(*args, "--fresh")
@@ -266,7 +266,7 @@ class ReviewTest(unittest.TestCase):
                 self.assertNotIn("total = 5", encode(data))
                 self.assertEqual((pr["model"],pr["api_requests"]),(model,1))
                 self.assertEqual(pr["routing"]["scope"],scope)
-                self.execute(pr)
+                self.execute(pr, "5")
                 self.command("respond", pr["id"], "1", "accepted", "Fixed")
                 second = self.command("verify", pr["id"])
                 self.assertEqual((second["model"],second["api_requests"]),(model,0))
@@ -487,6 +487,24 @@ class ReviewTest(unittest.TestCase):
         row = self.command("history")[0]
         self.assertEqual(row["spent_usd"], .003)
         self.assertEqual(row["uncertain_usd"], 0)
+
+    def test_output_budgets_and_charges(self):
+        for model, limit, rate in (("luna", 16384, 10), ("terra", 16384, 100),
+                                   ("sol", 24576, 200), ("astra", 32768, 800)):
+            p = self.command("code", "example.py", "--model", model, "--task", "Prepare changes")
+            payload = self.command("payload", p["id"])
+            self.assertEqual(payload["max_output_tokens"], limit)
+            expected = rate * (2 * (len(encode(payload).encode()) + 16384) + 10 * limit)
+            self.assertEqual(p["pending_reserve_usd"], expected / 1e8)
+            with self.assertRaisesRegex(ValueError, "approved total"):
+                self.execute(p, str((expected - 1) / 1e8), lambda _: self.fail("sent"))
+            response = self.reply(payload)
+            response["usage"]["output_tokens"] = limit
+            result = self.execute(p, "10", lambda _: response)
+            self.assertEqual(result["spent_usd"], rate * (1000 + 5 * limit) / 1e8)
+            response["usage"]["output_tokens"] += 1
+            with self.assertRaises(ValueError):
+                review.e.charge(model, response)
 
     def test_budget_and_change(self):
         p = self.preview()
