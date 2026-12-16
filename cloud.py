@@ -82,7 +82,10 @@ def settle(project, record):
             round=len(record["rounds"]), digest=current["digest"], actual=cost, incomplete=True))
     if current["status"] != "complete":
         raise ValueError("Cannot sync without confirmed usage")
-    result = current["result"]
+    if record["spec"]["role"] == "develop":
+        result = {"action": record["spec"]["action"]}
+    else:
+        result = {k: current["result"][k] for k in ("findings", "verified")}
     return request(project, "settle/" + record["id"], dict(
         round=len(record["rounds"]), digest=current["digest"], actual=current["cost"],
-        result={k:result[k] for k in ("findings","verified")}))
+        result=result))

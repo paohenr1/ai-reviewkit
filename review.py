@@ -37,6 +37,8 @@ def cli():
         s.add_argument("--cache", action="store_true", help="Cache the stable source prefix for repeated questions")
         s.add_argument("--blind", action="store_true", help="Omit historical context and bypass review reuse")
         s.add_argument("--fresh", action="store_true", help="Bypass completed first-round results")
+        if role == "develop":
+            s.add_argument("--action", choices=e.ACTIONS, required=True)
         if role == "finance":
             s.add_argument("--answer", required=True, help="Answer JSON, optionally wrapped in an answer field")
     sub.add_parser("check-jev", help="Check the local TypeSafe key format offline")
@@ -133,7 +135,7 @@ def matching_review(db, project, root, spec, lessons):
         if len(old["rounds"]) != 1 or old["rounds"][0]["status"] != "complete":
             continue
         saved = old["spec"]
-        if any(saved.get(k) != spec.get(k) for k in ("role", "mode", "files", "answer", "task")):
+        if any(saved.get(k) != spec.get(k) for k in ("role", "mode", "files", "answer", "task", "action")):
             continue
         if saved.get("blind") or saved.get("memory") != spec.get("memory"):
             continue
@@ -160,7 +162,7 @@ def active_lessons(db, project, role):
 def summary(r):
     pending = r["rounds"][-1] if r["rounds"] else r["routing_attempt"]
     spec = r["spec"]
-    return dict(max_output_tokens=spec.get("max_output_tokens", 4096), memory=spec.get("memory"), blind=spec.get("blind", False), usage=usage_summary(r), cache=spec.get("cache", False), id=r["id"], mode=spec.get("mode", "manual"), routing=spec.get("routing"),
+    return dict(action=spec.get("action"), max_output_tokens=spec.get("max_output_tokens", 4096), memory=spec.get("memory"), blind=spec.get("blind", False), usage=usage_summary(r), cache=spec.get("cache", False), id=r["id"], mode=spec.get("mode", "manual"), routing=spec.get("routing"),
                 role=spec["role"], model=spec["model"],
                 round=len(r["rounds"]), status=pending["status"],
                 spent_usd=sum(x.get("cost", 0) for x in r["rounds"]) / UNIT,
@@ -172,6 +174,8 @@ def summary(r):
 
 def outcome_report(db, project, record):
     rounds = record["rounds"]
+    if record.get("spec", {}).get("role") == "develop" or (rounds and rounds[0].get("role") == "develop"):
+        raise ValueError("No review outcomes for development proposals")
     if not rounds or not rounds[0].get("result"):
         raise ValueError("A completed review is required")
     events = decision_history(record)
@@ -290,6 +294,10 @@ def operate(db, root, a, transport=None, *, project=None):
         model = a.model or router.select_model("standard" if mode == "intelligent" else mode)
         spec = dict(role=a.cmd, mode=mode, model=model,
                     task=a.task, files=a.files, answer=getattr(a, "answer", None))
+        if a.cmd == "develop":
+            if a.action not in e.ACTIONS:
+                raise ValueError("Choose a development action")
+            spec["action"] = a.action
         spec["cache"] = getattr(a, "cache", False)
         if spec["cache"]:
             spec["source_prefix"] = True
@@ -342,6 +350,8 @@ def operate(db, root, a, transport=None, *, project=None):
             r["rounds"][-1]["status"] = "incomplete"
             save()
         return result
+    if spec["role"] == "develop" and a.cmd in ("verify", "respond", "lesson"):
+        raise ValueError("Review decisions do not apply to development proposals")
     if shared and a.cmd == "verify":
         r["decision_history"] = cloud.show(shared, a.id)["decision_history"]
     events = decision_history(r)
@@ -449,8 +459,8 @@ def operate(db, root, a, transport=None, *, project=None):
         if cost > reserve:
             raise ValueError("Reconcile charge above reservation")
         accepted = {int(k) for k, v in responses.items() if v["status"] == "accepted"}
-        result = e.parse(response, sources, accepted)
-        for n in dict.fromkeys(result["verified"]):
+        result = e.parse(response, sources, accepted, spec.get("action"))
+        for n in dict.fromkeys(result.get("verified", [])):
             events.append(decision(n, "resolved", responses[str(n)]["reason"],
                                    datetime.now(timezone.utc).isoformat()))
         current.update(status="complete", result=result)

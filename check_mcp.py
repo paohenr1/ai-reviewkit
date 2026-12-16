@@ -118,6 +118,14 @@ async def check(base):
             assert preview.structuredContent["api_requests"] == 0
         denied = await first.call_tool("preview", {**args, "mode": "intelligent"})
         assert denied.isError
+        dev = dict(role="develop", task="Fix the sum", files=["example.py"], cache=True)
+        assert (await first.call_tool("preview", dev)).isError
+        for action in ("investigate", "design", "implement"):
+            draft = await first.call_tool("preview", {**dev, "action": action})
+            assert draft.structuredContent["api_requests"] == 0
+            request = await first.call_tool("payload", {"id":draft.structuredContent["id"]})
+            assert request.structuredContent["text"]["format"]["name"] == "proposal"
+            assert json.loads(request.structuredContent["input"][-1]["content"])["action"] == action
         cached = await first.call_tool("preview", {**args, "cache": True})
         body = await first.call_tool("payload", {"id":cached.structuredContent["id"]})
         assert body.structuredContent["input"][1]["content"][0]["prompt_cache_breakpoint"]["mode"] == "explicit"

@@ -50,15 +50,19 @@ The first command fetches the current main branch and displays the installed and
 
 Configure credentials on each device. Git does not synchronize API keys, device credentials, local history or review inputs. Keep private documents outside the checkout and use a separate device credential for each installation.
 
-## Choose a review
+## Choose a task
 
 | Command | Question | Default model alias |
 | --- | --- | --- |
 | `code` | Which inputs could break this implementation? | `sol` |
+| `develop` | What caused the problem, how should it be solved, or which edits would fix it? | `sol` |
 | `project` | What assumptions or dependencies could derail this plan? | `sol` |
 | `finance` | Which claims are unsupported by the supplied evidence? | `sol` |
 
 ```sh
+python review.py develop --action investigate --cache --task "Trace failed retries" review.py test_review.py
+python review.py develop --action design --cache --task "Compare retry strategies" review.py test_review.py
+python review.py develop --action implement --cache --task "Propose a retry fix and a regression test" review.py test_review.py
 python review.py code --task "Could a retry send the same request twice?" review.py
 python review.py project --task "Which setup steps could block a new contributor?" README.md
 ```
@@ -110,6 +114,10 @@ Call `payload` with the returned `id` to inspect the request. For real projects,
 ## Reuse and prompt costs
 
 An identical completed first-round review in the same local project returns `reused=true` with its original ID, findings, historical spending and zero new cost. The current payload including source contents, task, model, lessons and options must match. Intelligent mode checks the routing policy before reuse. Supply all relevant dependencies. Changed evidence requires another review. Use `--fresh` (MCP `fresh=true`) for a deliberately independent repeat. Shared usage and history do not copy the local result cache between machines.
+
+For development, use `develop --action investigate|design|implement` or MCP `preview` with `role="develop"` and the corresponding `action`. Inspect the preview and submit with the same approved CLI workflow. Each action is independent. Supply relevant prior conclusions in the task if needed. Only implementation can propose edits. Each replacement references a unique, non-overlapping fragment of a supplied file. Include the relevant test files. Inspect proposals locally before applying them and run your own checks. ReviewKit never writes or executes the proposed edits. Missing evidence can yield a proposal with no edits.
+
+Shared development requires the updated Worker. It records the action and accounting metadata. The proposal stays in local history. Development has no finding decisions or verification round. Use a separate code review for applied changes.
 
 For multiple questions about the same sources, add `--cache` (MCP `cache=true`) to each preview. New cached previews place one breakpoint after the instructions and sources. The question, lessons and prior findings follow it. Keep the model, role and source contents fixed across related requests. Changes to lessons still require a new preview. Existing previews retain their original layout. Leave caching off for one-off reviews. A write costs extra and a hit depends on provider eligibility, prefix length, timing and routing. Previews keep the full conservative reservation. Local history shows input, output, read and write tokens and estimated net savings against uncached input in `usage.cache_savings_usd`. Negative savings mean writes cost more than reads saved. Estimates use the default 30-minute write rate and exclude TypeSafe. See [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
 

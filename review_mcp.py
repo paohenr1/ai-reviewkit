@@ -33,21 +33,24 @@ def build_server(root: Path, project: str, shared=False):
             db.close()
 
     @server.tool()
-    def preview(role: Literal["code", "project", "finance"], task: str, files: list[str],
+    def preview(role: Literal["code", "project", "finance", "develop"], task: str, files: list[str],
                 answer: str | None = None, model: str | None = None,
                 mode: Literal["economy", "standard", "deep", "intelligent"] | None = None,
                 review_type: Literal["financial", "qualification", "architecture"] | None = None,
-                approve_jev: bool = False, cache: bool = False, fresh: bool = False, blind: bool = False) -> dict[str, Any]:
-        """Preview or reuse. Use blind for isolated benchmarks without prior lessons or reuse. Intelligent mode requires explicit user approval for one paid TypeSafe task classification via approve_jev. In intelligent mode use qualification for accounting or evidence decisions, architecture for system design, financial for other financial work. No OpenAI submission."""
+                approve_jev: bool = False, cache: bool = False, fresh: bool = False, blind: bool = False,
+                action: Literal["investigate", "design", "implement"] | None = None) -> dict[str, Any]:
+        """Preview or reuse. For develop supply an action. Proposed edits are never applied. Use blind for isolated benchmarks without prior lessons or reuse. Intelligent mode requires explicit user approval for one paid TypeSafe task classification via approve_jev. In intelligent mode use qualification for accounting or evidence decisions, architecture for system design, financial for other financial work. No OpenAI submission."""
         if not task.strip() or not files:
             raise ValueError("Supply a question and at least one source")
+        if (role == "develop") != (action is not None):
+            raise ValueError("Supply an action only for development")
         if (role == "finance") != (answer is not None):
             raise ValueError("Supply an answer path only for finance")
         if any(Path(name).anchor or ".." in Path(name).parts for name in files + ([answer] if answer else [])):
             raise ValueError("Use paths relative to the project")
         if model is not None and model not in router.MODELS:
             raise ValueError("Choose a model from " + ", ".join(router.MODELS))
-        return execute(role, task=task, files=files, answer=answer,
+        return execute(role, action=action, task=task, files=files, answer=answer,
                        model=model, mode=mode, review_type=review_type, approve_jev=approve_jev, cache=cache, fresh=fresh, blind=blind)
 
     @server.tool()

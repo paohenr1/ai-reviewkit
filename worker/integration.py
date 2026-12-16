@@ -103,6 +103,20 @@ with tempfile.TemporaryDirectory() as tmp:
     except ValueError as err: assert "confirmed usage" in str(err)
     else: raise AssertionError("Unknown charge settled")
     assert cli("budget") == held
+    proposal = cli("develop","example.py","--action","implement","--task","Fix sum")
+    def develop(self, payload):
+        response = reply(self, payload)
+        response["output"][0]["content"][0]["text"] = json.dumps(dict(
+            summary="Local proposal", assumptions=[], limitations="Not run",
+            edits=[dict(source="example.py",before="total = 6",after="total = 7")],
+            checks=["Assert total equals seven"]))
+        return response
+    with patch.object(ReviewTest, "reply", develop):
+        assert run(proposal)["result"]["edits"][0]["after"] == "total = 7"
+    cli("sync",proposal["id"])
+    assert cli("show",proposal["id"])["rounds"][0]["result"] == {"action":"implement"}
+    dev = next(row for row in cli("report") if row["role"] == "develop")
+    assert dev["completed"] == 1 and dev["findings"] == 0 and dev["spent_usd"] == .003
     note = folder / "note.json"
     lesson = "Check the calculation on a second input."
     note.write_text(json.dumps(dict(domain="engineering", summary="Arithmetic check",

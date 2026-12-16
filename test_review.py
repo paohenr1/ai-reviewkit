@@ -616,6 +616,35 @@ class ReviewTest(unittest.TestCase):
         self.execute(p)
         self.assertTrue(self.command(*args)["reused"])
 
+    def test_development_proposals(self):
+        args = ["develop", "example.py", "--cache", "--task", "Correct the sum", "--action"]
+        prefixes = []
+        for action in ("investigate", "design", "implement"):
+            p = self.command(*args, action)
+            payload = self.command("payload", p["id"])
+            prefixes.append(payload["input"][:-1])
+            self.assertEqual(json.loads(payload["input"][-1]["content"])["action"], action)
+            edit = dict(source="example.py", before="total = 5", after="total = 6")
+            proposal = dict(summary="Use the correct sum", assumptions=[], limitations="No execution",
+                            edits=[edit] if action == "implement" else [], checks=["Expect six"])
+            response = self.reply(payload)
+            response["output"][0]["content"][0]["text"] = encode(proposal)
+            result = self.execute(p, transport=lambda _: response)
+            self.assertEqual(result["result"], proposal)
+            self.assertEqual(self.file.read_text(), "total = 5")
+            self.assertTrue(self.command(*args, action)["reused"])
+            for command in ("verify", "outcomes"):
+                with self.assertRaisesRegex(ValueError, "development"):
+                    self.command(command, p["id"])
+        self.assertEqual(prefixes[0], prefixes[1])
+        self.assertEqual(prefixes[1], prefixes[2])
+        self.assertNotIn("reused", self.command("code", "example.py", "--cache", "--task", "Correct the sum"))
+        for edits in ([dict(edit, source="../other.py")], [dict(edit, before="missing")],
+                      [edit, edit], [dict(edit, after=edit["before"])]):
+            response["output"][0]["content"][0]["text"] = encode(dict(proposal, edits=edits))
+            with self.assertRaises(ValueError):
+                review.e.parse(response, {"example.py":"total = 5"}, set(), "implement")
+
     def test_prefix_accounting(self):
         def send(payload):
             response = self.reply(payload)

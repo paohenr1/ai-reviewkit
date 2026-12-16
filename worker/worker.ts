@@ -263,7 +263,8 @@ export default {
       const {model,role,ceiling,bytes}=body;
       const rate=model==="luna"?10:model==="terra"?100:model==="sol"?200:model==="astra"?800:0;
       if (!rate || !amount(version) || !amount(bytes) || !bytes || bytes+16384>260000
-          || !amount(ceiling) || !ceiling || typeof role!=="string" || !["code","finance","project"].includes(role))
+          || !amount(ceiling) || !ceiling || typeof role!=="string" || !["code","finance","project","develop"].includes(role)
+          || (role==="develop" && round!==1))
         return invalid();
       const reserve=rate*((bytes+16384)*2+10*output);
       const [,result]=await DB.batch([
@@ -275,11 +276,15 @@ export default {
     }
     if (action === "settle") {
       const incomplete=body.incomplete===true && !("result" in body);
-      const clean=incomplete ? null : outcome(body.result);
+      const proposal=object(body.result) && typeof body.result.action==="string"
+        && ["investigate","design","implement"].includes(body.result.action)
+        ? JSON.stringify({action:body.result.action}) : null;
+      const clean=incomplete ? null : proposal ?? outcome(body.result);
       if (!amount(body.actual) || !body.actual || (!clean && !incomplete)) return invalid();
       const updated=await DB.prepare(`UPDATE rounds SET actual=?1,outcome=?2,settled=COALESCE(settled,CURRENT_TIMESTAMP)
         WHERE project=?3 AND review_id=?4 AND round=?5 AND digest=?6 AND owner=?7
         AND EXISTS (SELECT 1 FROM grants WHERE project=?3 AND token_hash=?7)
+        AND (?2 IS NULL OR (role='develop')=(json_type(?2,'$.action') IS NOT NULL))
         AND ?1<=reserve AND (actual IS NULL OR (actual=?1 AND outcome IS ?2))`)
         .bind(body.actual,clean,project,id,round,digest,key).run();
       return updated.meta.changes===1 ? reply({settled:true}) : invalid(409);
