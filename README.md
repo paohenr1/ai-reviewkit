@@ -50,15 +50,19 @@ The first command fetches the current main branch and displays the installed and
 
 Configure credentials on each device. Git does not synchronize API keys, device credentials, local history or review inputs. Keep private documents outside the checkout and use a separate device credential for each installation.
 
-## Choose a review
+## Choose a task
 
 | Command | Question | Default model alias |
 | --- | --- | --- |
 | `code` | Which inputs could break this implementation? | `sol` |
+| `develop` | What caused the problem, how should it be solved, or which edits would fix it? | `sol` |
 | `project` | What assumptions or dependencies could derail this plan? | `sol` |
 | `finance` | Which claims are unsupported by the supplied evidence? | `sol` |
 
 ```sh
+python review.py develop --action investigate --cache --task "Trace failed retries" review.py test_review.py
+python review.py develop --action design --cache --task "Compare retry strategies" review.py test_review.py
+python review.py develop --action implement --cache --task "Propose a retry fix and a regression test" review.py test_review.py
 python review.py code --task "Could a retry send the same request twice?" review.py
 python review.py project --task "Which setup steps could block a new contributor?" README.md
 ```
@@ -74,7 +78,7 @@ For finance reviews, supply the answer separately from its sources. See [the sam
 | `economy` | Terra | None |
 | `standard` (default) | Sol | None |
 | `deep` | Astra | None |
-| `intelligent` (experimental) | Jev classifies the task. Direct lookups use Luna, single-function checks and bounded workflows use Sol and complex reviews use Astra. | One paid TypeSafe request with explicit approval |
+| `intelligent` (experimental) | Jev classifies the task. Simple development work can use Terra. Direct lookups use Luna, bounded work uses Sol and complex tasks use Astra. | One paid TypeSafe request with explicit approval |
 
 ```sh
 python review.py project --mode deep --task "Check the rollout plan for missing steps" README.md
@@ -86,7 +90,7 @@ Choose a mode or use `--model` to select an alias directly. Verification reuses 
 
 ## Preview through MCP
 
-The optional local MCP server supports three offline modes and opt-in intelligent routing. `preview` builds a request, `history` lists project summaries, and `payload` returns the full request to the connected client. Only use intelligent mode after approval for one paid TypeSafe classification of the task text. Set both `mode="intelligent"` and `approve_jev=true`. No MCP tool submits an OpenAI review. Only connect a trusted client. It can select supported files under the configured root and read their contents through `payload`.
+The optional local MCP server supports three offline modes and opt-in intelligent routing. `preview` builds a request, `history` lists project summaries, and `payload` returns the full request to the connected client. Only use intelligent mode after approval for one paid TypeSafe classification of the task text. Set both `mode="intelligent"` and `approve_jev=true`. By default the server cannot submit OpenAI requests. Only connect a trusted client. It can select supported files under the configured root and read their contents through `payload`.
 
 To try the bundled example, configure a stdio client to launch this command from the checkout with [uv](https://docs.astral.sh/uv/) installed. The first launch downloads the Python MCP SDK.
 
@@ -111,11 +115,21 @@ Call `payload` with the returned `id` to inspect the request. For real projects,
 
 An identical completed first-round review in the same local project returns `reused=true` with its original ID, findings, historical spending and zero new cost. The current payload including source contents, task, model, lessons and options must match. Intelligent mode checks the routing policy before reuse. Supply all relevant dependencies. Changed evidence requires another review. Use `--fresh` (MCP `fresh=true`) for a deliberately independent repeat. Shared usage and history do not copy the local result cache between machines.
 
-For multiple questions about the same sources, add `--cache` (MCP `cache=true`) to each preview. The stable instructions, lessons and sources precede a single explicit breakpoint. The question and prior findings follow it. Leave caching off for one-off reviews. A write costs extra and a hit depends on provider eligibility, prefix length, timing and routing. Previews keep the full conservative reservation. Local history shows input, output, read and write tokens and estimated net savings against uncached input in `usage.cache_savings_usd`. Negative savings mean writes cost more than reads saved. Estimates use the default 30-minute write rate and exclude TypeSafe. See [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
+For development, use `develop --action investigate|design|implement` or MCP `preview` with `role="develop"` and the corresponding `action`. Inspect the preview and submit through the CLI or the optional development tool. Each action is independent. Supply relevant prior conclusions in the task if needed. Only implementation can propose edits. Each replacement references a unique, non-overlapping fragment of a supplied file. Include the relevant test files. Inspect proposals locally before applying them and run your own checks. ReviewKit never writes or executes the proposed edits. Missing evidence can yield a proposal with no edits.
+
+Shared development requires the updated Worker. It records the action and accounting metadata. The proposal stays in local history. Development has no finding decisions or verification round. Use a separate code review for applied changes.
+
+For multiple questions about the same sources, add `--cache` (MCP `cache=true`) to each preview. New cached previews place one breakpoint after the instructions and sources. The question, lessons and prior findings follow it. Keep the model, role and source contents fixed across related requests. Changes to lessons still require a new preview. Existing previews retain their original layout. Leave caching off for one-off reviews. A write costs extra and a hit depends on provider eligibility, prefix length, timing and routing. Previews keep the full conservative reservation. Local history shows input, output, read and write tokens and estimated net savings against uncached input in `usage.cache_savings_usd`. Negative savings mean writes cost more than reads saved. Estimates use the default 30-minute write rate and exclude TypeSafe. See [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
 
 ## Send a paid request
 
-Only `run` contacts OpenAI. Inspect `payload ID` first. Remove credentials, personal data, and anything you lack permission to share. The file filters cannot catch every sensitive value.
+To enable paid development requests, start the trusted MCP server with `--allow-development`. This grants the connected client the ability to spend. Enable it only for clients that obtain your approval before submitting. With `--cloud`, use a Worker that supports development and the shared spending limit. Without `--cloud`, only the per-request limit applies.
+
+1. Call `preview` with `role="develop"` and the desired action. If it returns a saved proposal, no submission is needed.
+2. Inspect `payload` for that ID and approve the selected content and maximum spend.
+3. Call `run_development` with the preview's `id`, full `confirm` fingerprint and `approve_usd` as a decimal string such as `"1.00"`. The tool returns the local proposal. Changes to inputs require another preview. If settlement fails, use the CLI sync procedure instead of resubmitting.
+
+Only CLI `run` and the opt-in MCP `run_development` contact OpenAI. Inspect `payload ID` first. Remove credentials, personal data, and anything you lack permission to share. The file filters cannot catch every sensitive value.
 
 1. Check the model ID in the payload against your account's available models. To switch, create a new preview with `--model luna`, `--model terra`, `--model sol`, or `--model astra`. Check the configured rates in [reviewkit_router.py](reviewkit_router.py) against [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
 2. Create a private `.env.local` next to `review.py` containing one unquoted assignment, `OPENAI_API_KEY=your-key-here`. Replace the placeholder with your key. Blank lines and full lines starting with `#` are allowed. The CLI ignores shell credentials.
@@ -214,7 +228,7 @@ fit within 1,200 bytes of JSON, in addition to separately saved lessons.
 Only the check text enters the review request. Keep it free of private data
 and expected answers. No archive retrieval occurs during a preview.
 
-In intelligent mode, Jev still sees the task description only. After classification,
+In intelligent mode, Jev sees the task description and, for development, the action. After classification,
 a keyword match for a scope or architecture case raises the minimum to deep. Other keyword matches
 raise the minimum to bounded. The original classification and effective reason
 remain visible. Explicit model choices and fixed modes are unchanged. A change
@@ -236,6 +250,8 @@ preview. Reviewers must still confirm findings before writing reusable guidance
 with `lesson`. No model output is automatically promoted.
 
 ## Optional intelligent routing
+
+For `develop`, intelligent routing sends the task description and selected action to Jev. Source files and saved lessons stay out of that request. Documentation edits and lookups use Luna. Simple tests and explicit condition changes use Terra. Bug fixes and refactoring within a workflow use Sol. Financial qualification, conflicting evidence, irreversible storage changes and cross-system design call for Astra. Use a fixed model to bypass Jev. A preview never automatically escalates a failed submission or pays for a retry.
 
 Jev estimates the reasoning a task needs from its description. You can require a specific level of review. Set `--review-type qualification` for financial qualification or accounting logic and `--review-type architecture` for architectural or cross-system proof. Both select Astra even when Jev returns a simpler classification. For other financial work use `--review-type financial` (automatic for the finance command). Confidence below 0.50 then selects Astra. This is a provisional threshold. Routine tasks follow the classifier subject to any enabled historical minimum. Fixed modes and direct model choices stay unchanged.
 
@@ -469,7 +485,7 @@ Use the same device and project directory for preview, verification and submissi
 
 Cloudflare receives model and review metadata, a request fingerprint, costs, findings including quoted excerpts and source labels, and the decision timeline. Raw input files, the task, model credentials, unsent previews and lessons stay on the computer. Model-generated findings can still contain sensitive content. Keep exports private. JSONL exports contain one versioned record per submitted review. They exclude grants and are not database backups.
 
-Start the local MCP server with `--cloud --project-id sample` to add read-only `cloud_history`, `cloud_show` and `cloud_budget` tools. New shared previews use the CLI cloud project namespace in the local database. The paid OpenAI submission remains a separate CLI action. The Worker exposes an HTTP API for the CLI and local MCP server.
+Start the local MCP server with `--cloud --project-id sample` to add read-only `cloud_history`, `cloud_show` and `cloud_budget` tools. New shared previews use the CLI cloud project namespace in the local database. Paid development submissions require the CLI or explicit server opt-in. The Worker exposes an HTTP API for the CLI and local MCP server.
 
 ### Share a reviewed summary
 

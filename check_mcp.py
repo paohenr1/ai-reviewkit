@@ -13,10 +13,10 @@ from mcp.client.stdio import stdio_client
 
 
 @asynccontextmanager
-async def connect(root, project, state):
+async def connect(root, project, state, *, allow_development=False):
     params = StdioServerParameters(command=sys.executable,
         args=["-B", str(Path(__file__).with_name("review_mcp.py").resolve()),
-              "--root", str(root), "--project-id", project],
+              "--root", str(root), "--project-id", project] + (["--allow-development"] if allow_development else []),
         env={**{k: os.environ[k] for k in ("SYSTEMROOT", "PATH", "TEMP", "TMP") if k in os.environ},
              "REVIEW_HOME": str(state)})
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
@@ -45,7 +45,7 @@ async def check_route(root, state):
                 finally:
                     db.close()
         await server.call_tool("preview", args)
-        classify.assert_called_once_with("Trace interactions", api_key="fake")
+        classify.assert_called_once_with("Trace interactions", api_key="fake", action=None)
         db = review.db_open()
         try:
             row = db.execute("SELECT id FROM reviews WHERE project='cloud:shared'").fetchone()
@@ -53,11 +53,70 @@ async def check_route(root, state):
                 assert review.operate(db, root, review.cli())["model"] == "gpt-6.3-astra"
         finally:
             db.close()
+        classify.return_value = {"scope":"local", "confidence":0.98}
+        dev = await server.call_tool("preview", dict(args, role="develop", action="implement",
+                                     review_type=None, task="Add one test for trimming whitespace"))
+        assert dev[1]["model"] == "terra" and dev[1]["api_requests"] == 1
+        classify.assert_called_with("Add one test for trimming whitespace", api_key="fake", action="implement")
         task = dict(role="code", files=["example.py"], task="Verify closing price units")
         guided = await server.call_tool("preview", task)
         assert guided[1]["memory"]["ids"] == ["price"]
         blind = await server.call_tool("preview", dict(task, blind=True))
         assert blind[1]["memory"] is None and blind[1]["lessons"] == 0
+
+
+async def check_execution(root, state):
+    import review
+    import review_mcp
+    from mcp.server.fastmcp.exceptions import ToolError
+    with patch.dict(os.environ, REVIEW_HOME=str(state)), patch.object(
+            review.e, "reviewer_key", return_value="fake"), patch.object(review.e, "send") as send:
+        server = review_mcp.build_server(root, "billing", shared=True, allow_development=True)
+        args = dict(role="develop", action="implement", files=["example.py"], task="Fix the sum")
+        draft = (await server.call_tool("preview", args))[1]
+        request = dict(id=draft["id"], confirm=draft["confirm"], approve_usd="1")
+        async def reject(params, target=server):
+            try:
+                await target.call_tool("run_development", params)
+            except ToolError:
+                return
+            raise AssertionError("Unexpected submission")
+        await reject(request, review_mcp.build_server(root, "other", shared=True, allow_development=True))
+        await reject(request, review_mcp.build_server(root, "billing", allow_development=True))
+        await reject(dict(request, approve_usd="NaN"))
+        await reject(dict(request, approve_usd="0.01"))
+        file = root / "example.py"
+        original = file.read_bytes()
+        try:
+            file.write_text("total = 7")
+            await reject(request)
+        finally:
+            file.write_bytes(original)
+        with patch.object(review.cloud, "request", side_effect=ValueError("Insufficient budget")):
+            await reject(request)
+        await reject(dict(request, confirm="stale"))
+        review_draft = (await server.call_tool("preview", dict(args, role="code", action=None)))[1]
+        await reject(dict(request, id=review_draft["id"], confirm=review_draft["confirm"]))
+        send.assert_not_called()
+        proposal = dict(summary="Proposed fix", assumptions=[], limitations="Not run",
+                        checks=["Check total"], edits=[dict(source="example.py", before="5", after="6")])
+        send.return_value = dict(status="completed", model="gpt-6.2-sol",
+            usage=dict(input_tokens=1000, output_tokens=100),
+            output=[dict(type="message", content=[dict(type="output_text", text=json.dumps(proposal))])])
+        def ledger(project, path, body):
+            assert project == "billing"
+            if path == "reserve-output/" + draft["id"]:
+                assert body["ceiling"] == 100000000 and body["role"] == "develop"
+                return {"reserve": round(draft["pending_reserve_usd"] * 1e8)}
+            assert path == "settle/" + draft["id"]
+            assert body["result"] == {"action":"implement"} and body["actual"] == 300000
+            return {"settled":True}
+        with patch.object(review.cloud, "request", side_effect=ledger) as remote:
+            result = (await server.call_tool("run_development", request))[1]
+            assert result["result"] == proposal and result["spent_usd"] == .003
+            await reject(request)
+            assert remote.call_count == 2 and send.call_count == 1
+        assert (root / "example.py").read_text() == "total = 5"
 
 
 async def check(base):
@@ -66,6 +125,7 @@ async def check(base):
         folder.mkdir()
         (folder / "example.py").write_text("total = 5")
     await check_route(a, state)
+    await check_execution(a, state)
     async with connect(a, "sample", state) as first:
         assert {t.name for t in (await first.list_tools()).tools} == {"preview", "history", "payload", "memory_import", "memory_curate"}
         (a / "journal.md").write_text("## Crash\nP2. Missing row\n## Race\nP1. Stale value")
@@ -118,6 +178,14 @@ async def check(base):
             assert preview.structuredContent["api_requests"] == 0
         denied = await first.call_tool("preview", {**args, "mode": "intelligent"})
         assert denied.isError
+        dev = dict(role="develop", task="Fix the sum", files=["example.py"], cache=True)
+        assert (await first.call_tool("preview", dev)).isError
+        for action in ("investigate", "design", "implement"):
+            draft = await first.call_tool("preview", {**dev, "action": action})
+            assert draft.structuredContent["api_requests"] == 0
+            request = await first.call_tool("payload", {"id":draft.structuredContent["id"]})
+            assert request.structuredContent["text"]["format"]["name"] == "proposal"
+            assert json.loads(request.structuredContent["input"][-1]["content"])["action"] == action
         cached = await first.call_tool("preview", {**args, "cache": True})
         body = await first.call_tool("payload", {"id":cached.structuredContent["id"]})
         assert body.structuredContent["input"][1]["content"][0]["prompt_cache_breakpoint"]["mode"] == "explicit"
@@ -144,7 +212,7 @@ async def check(base):
         inputs = request.structuredContent["input"]
         assert "110 million" in json.loads(inputs[1]["content"])["sources"]["source-1"]
         assert "20%" in json.loads(inputs[2]["content"])["answer"]["answer_text"]
-    print("Passed: finance example, shared history, matching payload, changed input, project isolation, cache prefix, simulated Jev and CLI handoff")
+    print("Passed: development submissions, finance example, shared history, matching payload, changed input, project isolation, cache prefix, simulated Jev and CLI handoff")
 
 
 if __name__ == "__main__":

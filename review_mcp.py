@@ -1,5 +1,7 @@
 """Review previews for one trusted project directory. Jev routing requires approval."""
 import argparse
+from decimal import Decimal
+import re
 from pathlib import Path
 from typing import Any, Literal
 
@@ -11,7 +13,7 @@ import reviewkit_router as router
 import review
 
 
-def build_server(root: Path, project: str, shared=False):
+def build_server(root: Path, project: str, shared=False, *, allow_development=False):
     server = FastMCP("AI ReviewKit")
 
     def execute(command, **arguments):
@@ -33,22 +35,36 @@ def build_server(root: Path, project: str, shared=False):
             db.close()
 
     @server.tool()
-    def preview(role: Literal["code", "project", "finance"], task: str, files: list[str],
+    def preview(role: Literal["code", "project", "finance", "develop"], task: str, files: list[str],
                 answer: str | None = None, model: str | None = None,
                 mode: Literal["economy", "standard", "deep", "intelligent"] | None = None,
                 review_type: Literal["financial", "qualification", "architecture"] | None = None,
-                approve_jev: bool = False, cache: bool = False, fresh: bool = False, blind: bool = False) -> dict[str, Any]:
-        """Preview or reuse. Use blind for isolated benchmarks without prior lessons or reuse. Intelligent mode requires explicit user approval for one paid TypeSafe task classification via approve_jev. In intelligent mode use qualification for accounting or evidence decisions, architecture for system design, financial for other financial work. No OpenAI submission."""
+                approve_jev: bool = False, cache: bool = False, fresh: bool = False, blind: bool = False,
+                action: Literal["investigate", "design", "implement"] | None = None) -> dict[str, Any]:
+        """Preview or reuse. For develop supply an action. Proposed edits are never applied. Use blind for isolated benchmarks without prior lessons or reuse. Intelligent mode requires explicit user approval for one paid TypeSafe classification of the task and optional development action via approve_jev. In intelligent mode use qualification for accounting or evidence decisions, architecture for system design, financial for other financial work. No OpenAI submission."""
         if not task.strip() or not files:
             raise ValueError("Supply a question and at least one source")
+        if (role == "develop") != (action is not None):
+            raise ValueError("Supply an action only for development")
         if (role == "finance") != (answer is not None):
             raise ValueError("Supply an answer path only for finance")
         if any(Path(name).anchor or ".." in Path(name).parts for name in files + ([answer] if answer else [])):
             raise ValueError("Use paths relative to the project")
         if model is not None and model not in router.MODELS:
             raise ValueError("Choose a model from " + ", ".join(router.MODELS))
-        return execute(role, task=task, files=files, answer=answer,
+        return execute(role, action=action, task=task, files=files, answer=answer,
                        model=model, mode=mode, review_type=review_type, approve_jev=approve_jev, cache=cache, fresh=fresh, blind=blind)
+
+    if allow_development:
+        @server.tool()
+        def run_development(id: str, confirm: str, approve_usd: str) -> dict[str, Any]:
+            """Submit one approved develop preview to OpenAI. Requires explicit user approval
+            of the selected source contents and USD limit. Inspect payload first. Supply the
+            full preview fingerprint and a decimal USD string. Never applies proposed edits."""
+            if not re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8})?", approve_usd):
+                raise ValueError("Supply a decimal USD string with up to eight fractional digits")
+            return execute("run", id=id, confirm=confirm, approve_usd=Decimal(approve_usd),
+                           development_only=True, cloud=project if shared else None)
 
     @server.tool()
     def memory_import(file: str, history: str | None = None, offset: int = 0, limit: int = 10,
@@ -105,6 +121,7 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--project-id", required=True)
     parser.add_argument("--cloud", action="store_true", help="Enable read-only Cloudflare history tools")
+    parser.add_argument("--allow-development", action="store_true", help="Allow paid execution of approved development previews")
     args = parser.parse_args()
     if not args.root.is_dir() or not args.project_id.strip():
         parser.error("Choose an existing project directory and a nonempty project ID")
@@ -112,4 +129,5 @@ if __name__ == "__main__":
     if sys.platform == "win32":
         from memory_semantic import preload_before_stdio
         preload_before_stdio()
-    build_server(args.root.resolve(), args.project_id, args.cloud).run(transport="stdio")
+    build_server(args.root.resolve(), args.project_id, args.cloud,
+                 allow_development=args.allow_development).run(transport="stdio")

@@ -176,7 +176,7 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(p["routing"]["reason"], "historical_scope")
             self.execute(p, "5")
             self.assertTrue(self.command(*args)["reused"])
-            route.assert_called_once_with(task, api_key="fake")
+            route.assert_called_once_with(task, api_key="fake", action=None)
             pending = self.command(*args, "--fresh")
             self.enable_cases("numeric")
             with self.assertRaisesRegex(ValueError, "memory"):
@@ -580,6 +580,98 @@ class ReviewTest(unittest.TestCase):
             route.assert_called_once()
             self.assertEqual(self.command(*args, "--fresh")["api_requests"], 1)
             self.assertEqual(route.call_count, 2)
+
+    def test_cached_lessons_follow_sources(self):
+        args = ("code", "example.py", "--task", "Check addition", "--cache")
+        first = self.command(*args)
+        initial = self.command("payload", first["id"])
+        self.execute(first)
+        self.command("lesson", first["id"], "Compare both totals", "--basis", "test", "--evidence", "matched")
+        changed = self.command(*args)
+        second = self.command("payload", changed["id"])
+        self.assertEqual(initial["input"][:-1], second["input"][:-1])
+        self.assertEqual(json.loads(second["input"][-1]["content"])["lessons"], ["Compare both totals"])
+        self.assertNotEqual(first["confirm"], changed["confirm"])
+        self.file.write_text("total = 6")
+        third = self.command("payload", self.command(*args)["id"])
+        self.assertNotEqual(second["input"][1], third["input"][1])
+
+    def test_saved_cache_layout(self):
+        args = ("code", "example.py", "--task", "Check addition", "--cache")
+        p = self.command(*args)
+        db = review.db_open()
+        try:
+            record = json.loads(db.execute("SELECT body FROM reviews WHERE id=?", (p["id"],)).fetchone()[0])
+            record["spec"].pop("source_prefix", None)
+            payload, _, reserve = review.e.prepare(self.root.resolve(), record["spec"], [])
+            self.assertEqual(json.loads(payload["input"][1]["content"][0]["text"]),
+                             {"lessons": [], "sources": {"example.py": "total = 5"}})
+            p["confirm"] = review.e.fingerprint(payload)
+            record["rounds"][0].update(digest=p["confirm"], reserve=reserve)
+            db.execute("UPDATE reviews SET body=? WHERE id=?", (encode(record), p["id"]))
+            db.commit()
+        finally:
+            db.close()
+        self.assertEqual(self.command("payload", p["id"]), payload)
+        self.execute(p)
+        self.assertTrue(self.command(*args)["reused"])
+
+    def test_development_routing(self):
+        args = ("develop", "example.py", "--task", "Check addition", "--action", "implement")
+        with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
+                review.router, "classify", return_value={"scope":"local","confidence":.95}) as route:
+            self.assertEqual(self.command(*args, "--model", "astra")["model"], "astra")
+            with self.assertRaises(ValueError):
+                self.command(*args, "--mode", "intelligent")
+            route.assert_not_called()
+            intelligent = (*args, "--mode", "intelligent", "--approve-jev")
+            p = self.command(*intelligent)
+            self.assertEqual(p["model"], "terra")
+            route.assert_called_once_with("Check addition", api_key="fake", action="implement")
+            response = self.reply(self.command("payload", p["id"]))
+            response["output"][0]["content"][0]["text"] = encode(dict(
+                summary="Already correct", assumptions=[], limitations="No changes needed",
+                edits=[], checks=["Check sum"]))
+            self.execute(p, transport=lambda _: response)
+            self.assertTrue(self.command(*intelligent)["reused"])
+            self.assertEqual(route.call_count, 1)
+            with patch.object(review.router, "DEVELOPMENT_POLICY", review.router.ScopePolicy()):
+                rerouted = self.command(*intelligent)
+                self.assertEqual(rerouted["model"], "sol")
+                self.assertEqual(route.call_count, 2)
+            self.assertEqual(self.command(*intelligent, "--review-type", "qualification")["model"], "astra")
+            self.assertEqual(self.command(*intelligent, "--review-type", "architecture")["model"], "astra")
+            self.assertEqual(self.command("code", "example.py", "--task", "Check addition", "--mode", "intelligent",
+                                          "--approve-jev")["model"], "sol")
+
+    def test_development_proposals(self):
+        args = ["develop", "example.py", "--cache", "--task", "Correct the sum", "--action"]
+        prefixes = []
+        for action in ("investigate", "design", "implement"):
+            p = self.command(*args, action)
+            payload = self.command("payload", p["id"])
+            prefixes.append(payload["input"][:-1])
+            self.assertEqual(json.loads(payload["input"][-1]["content"])["action"], action)
+            edit = dict(source="example.py", before="total = 5", after="total = 6")
+            proposal = dict(summary="Use the correct sum", assumptions=[], limitations="No execution",
+                            edits=[edit] if action == "implement" else [], checks=["Expect six"])
+            response = self.reply(payload)
+            response["output"][0]["content"][0]["text"] = encode(proposal)
+            result = self.execute(p, transport=lambda _: response)
+            self.assertEqual(result["result"], proposal)
+            self.assertEqual(self.file.read_text(), "total = 5")
+            self.assertTrue(self.command(*args, action)["reused"])
+            for command in ("verify", "outcomes"):
+                with self.assertRaisesRegex(ValueError, "development"):
+                    self.command(command, p["id"])
+        self.assertEqual(prefixes[0], prefixes[1])
+        self.assertEqual(prefixes[1], prefixes[2])
+        self.assertNotIn("reused", self.command("code", "example.py", "--cache", "--task", "Correct the sum"))
+        for edits in ([dict(edit, source="../other.py")], [dict(edit, before="missing")],
+                      [edit, edit], [dict(edit, after=edit["before"])]):
+            response["output"][0]["content"][0]["text"] = encode(dict(proposal, edits=edits))
+            with self.assertRaises(ValueError):
+                review.e.parse(response, {"example.py":"total = 5"}, set(), "implement")
 
     def test_prefix_accounting(self):
         def send(payload):
