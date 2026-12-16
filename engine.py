@@ -74,13 +74,18 @@ def prepare(root, spec, lessons, prior=None):
         sources = {f"source-{i}": value for i, value in enumerate(sources.values(), 1)}
     if prior:
         task["prior"] = prior
+    context = {"sources": sources}
+    if spec.get("source_prefix"):
+        task["lessons"] = lessons
+    else:
+        context["lessons"] = lessons
     model = MODELS[spec["model"]]
     output = spec.get("max_output_tokens", 4096)
     payload = {"model": model.name, "store": False, "service_tier": "default",
                "max_output_tokens": output, "reasoning": {"effort": "medium"},
                "prompt_cache_options": {"mode": "explicit"},
                "input": [{"role": "developer", "content": COMMON + "\n" + ROLES[role]},
-                         {"role": "user", "content": encode({"sources": sources, "lessons": lessons})},
+                         {"role": "user", "content": encode(context)},
                          {"role": "user", "content": encode(task)}],
                "text": {"format": {"type": "json_schema", "name": "review", "strict": True, "schema": SCHEMA}}}
     if spec.get("cache"):

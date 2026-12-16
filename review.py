@@ -291,6 +291,8 @@ def operate(db, root, a, transport=None, *, project=None):
         spec = dict(role=a.cmd, mode=mode, model=model,
                     task=a.task, files=a.files, answer=getattr(a, "answer", None))
         spec["cache"] = getattr(a, "cache", False)
+        if spec["cache"]:
+            spec["source_prefix"] = True
         spec["blind"] = getattr(a, "blind", False)
         spec["memory"], checks = review_memory.select(db, project, spec)
         lessons = [] if spec["blind"] else active_lessons(db, project, a.cmd) + checks

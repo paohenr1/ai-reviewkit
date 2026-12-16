@@ -581,6 +581,41 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(self.command(*args, "--fresh")["api_requests"], 1)
             self.assertEqual(route.call_count, 2)
 
+    def test_cached_lessons_follow_sources(self):
+        args = ("code", "example.py", "--task", "Check addition", "--cache")
+        first = self.command(*args)
+        initial = self.command("payload", first["id"])
+        self.execute(first)
+        self.command("lesson", first["id"], "Compare both totals", "--basis", "test", "--evidence", "matched")
+        changed = self.command(*args)
+        second = self.command("payload", changed["id"])
+        self.assertEqual(initial["input"][:-1], second["input"][:-1])
+        self.assertEqual(json.loads(second["input"][-1]["content"])["lessons"], ["Compare both totals"])
+        self.assertNotEqual(first["confirm"], changed["confirm"])
+        self.file.write_text("total = 6")
+        third = self.command("payload", self.command(*args)["id"])
+        self.assertNotEqual(second["input"][1], third["input"][1])
+
+    def test_saved_cache_layout(self):
+        args = ("code", "example.py", "--task", "Check addition", "--cache")
+        p = self.command(*args)
+        db = review.db_open()
+        try:
+            record = json.loads(db.execute("SELECT body FROM reviews WHERE id=?", (p["id"],)).fetchone()[0])
+            record["spec"].pop("source_prefix", None)
+            payload, _, reserve = review.e.prepare(self.root.resolve(), record["spec"], [])
+            self.assertEqual(json.loads(payload["input"][1]["content"][0]["text"]),
+                             {"lessons": [], "sources": {"example.py": "total = 5"}})
+            p["confirm"] = review.e.fingerprint(payload)
+            record["rounds"][0].update(digest=p["confirm"], reserve=reserve)
+            db.execute("UPDATE reviews SET body=? WHERE id=?", (encode(record), p["id"]))
+            db.commit()
+        finally:
+            db.close()
+        self.assertEqual(self.command("payload", p["id"]), payload)
+        self.execute(p)
+        self.assertTrue(self.command(*args)["reused"])
+
     def test_prefix_accounting(self):
         def send(payload):
             response = self.reply(payload)
