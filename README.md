@@ -4,6 +4,8 @@ AI ReviewKit checks code, project plans and financial claims against files you s
 
 The CLI checks that each quote appears in the supplied text. You still need to verify the interpretation and run any suggested tests. ReviewKit leaves your source files unchanged.
 
+See the [project plan](PROJECT_PLAN.md) for current capabilities, next steps and open decisions.
+
 ## Try a review offline
 
 Use Python 3.10 or newer from the root of this checkout. The CLI uses the standard library. You can preview requests and run tests without an API key. Run the scripts directly. The package named `reviewkit` on PyPI is a different project.
@@ -49,6 +51,24 @@ Run these commands from the checkout. Compare the installed commit on each machi
 The first command fetches the current main branch and displays the installed and available commits. The second applies a fast-forward update, refreshes the local environment and repeats the checks. It stops on local changes or divergent history. If checks fail after the update, the new files remain on disk. Fix the reported issue and run `./install.ps1 -SkipCodex` before reconnecting.
 
 Configure credentials on each device. Git does not synchronize API keys, device credentials, local history or review inputs. Keep private documents outside the checkout and use a separate device credential for each installation.
+
+## Choose a model without a review
+
+Use `route` for a recommendation without source files, memory, history or
+OpenAI execution. The standard mode below returns Sol and an uncached
+estimate of $0.003. Omit both counts for a null estimate.
+
+```sh
+python review.py route --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
+```
+
+The MCP tool `route` takes the same arguments with underscores. Fixed modes
+use the selected model regardless of wording. Intelligent mode requires
+`--mode intelligent --approve-jev` for one paid TypeSafe classification.
+Supply `--action implement` for development or `--review-type financial` for
+a financial check. Estimates exclude Jev. Each intelligent route call is
+separate and unrecorded. Go straight to a preview when preparing a review
+to avoid classifying twice and to include enabled historical checks.
 
 ## Choose a task
 
@@ -120,6 +140,12 @@ For development, use `develop --action investigate|design|implement` or MCP `pre
 Shared development requires the updated Worker. It records the action and accounting metadata. The proposal stays in local history. Development has no finding decisions or verification round. Use a separate code review for applied changes.
 
 For multiple questions about the same sources, add `--cache` (MCP `cache=true`) to each preview. New cached previews place one breakpoint after the instructions and sources. The question, lessons and prior findings follow it. Keep the model, role and source contents fixed across related requests. Changes to lessons still require a new preview. Existing previews retain their original layout. Leave caching off for one-off reviews. A write costs extra and a hit depends on provider eligibility, prefix length, timing and routing. Previews keep the full conservative reservation. Local history shows input, output, read and write tokens and estimated net savings against uncached input in `usage.cache_savings_usd`. Negative savings mean writes cost more than reads saved. Estimates use the default 30-minute write rate and exclude TypeSafe. See [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
+
+When comparing cache costs, include the first write. Inspect
+`usage.cached_tokens` for actual hits and sum `usage.cache_savings_usd`
+over distinct paid runs. A locally reused result has no new API cost.
+Switching from development to code review changes instructions and schema,
+so plan for a new prefix. See [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching).
 
 ## Send a paid request
 
@@ -266,11 +292,10 @@ Read the task text before approving. The CLI sends it with a fixed classificatio
 Place [reviewkit_router.py](reviewkit_router.py) on your Python 3.10+ import path. This example runs offline with the standard library.
 
 ```python
-from reviewkit_router import MODELS, UNIT, ScopePolicy, select_model
+from reviewkit_router import route, ScopePolicy, select_model
 
-alias = select_model("intelligent", scope="deep")  # astra by default
-estimate_usd = MODELS[alias].cost_units(1000, 100) / UNIT
-print(MODELS[alias].name, estimate_usd)
+decision = route("Estimate a refactor", tokens=(1000, 100))
+print(decision["model"], decision["estimated_usd"])
 
 # An application can limit complex tasks to Sol.
 policy = ScopePolicy(deep="sol")

@@ -35,6 +35,17 @@ def build_server(root: Path, project: str, shared=False, *, allow_development=Fa
             db.close()
 
     @server.tool()
+    def route(task: str, mode: Literal["economy", "standard", "deep", "intelligent"] = "standard",
+              action: Literal["investigate", "design", "implement"] | None = None,
+              review_type: Literal["financial", "qualification", "architecture"] | None = None,
+              approve_jev: bool = False, input_tokens: int | None = None,
+              output_tokens: int | None = None) -> dict[str, Any]:
+        """Recommend a model without files, memory or execution. Supply both token counts
+        for an uncached USD estimate. Intelligent mode needs explicit approval for one
+        paid Jev classification of the task and optional action. Estimate excludes Jev."""
+        return review.route_task(task, mode, action, review_type, approve_jev, input_tokens, output_tokens)
+
+    @server.tool()
     def preview(role: Literal["code", "project", "finance", "develop"], task: str, files: list[str],
                 answer: str | None = None, model: str | None = None,
                 mode: Literal["economy", "standard", "deep", "intelligent"] | None = None,

@@ -1,7 +1,7 @@
 """Standalone model selection and pricing for Python 3.10+. No local configuration or storage."""
 from dataclasses import dataclass
 import json
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 import urllib.request
 
 UNIT = 100_000_000  # Integer accounting units per USD.
@@ -96,6 +96,45 @@ SCOPE = {
 
 
 DEVELOPMENT_POLICY = ScopePolicy(local="terra")
+ACTIONS = ("investigate", "design", "implement")
+
+
+def policy_for(action: str | None) -> ScopePolicy:
+    if action is None:
+        return ScopePolicy()
+    if action not in ACTIONS:
+        raise ValueError("Choose a development action")
+    return DEVELOPMENT_POLICY
+
+
+def route(task: str, *, mode: str = "standard", tokens: tuple[int, int] | None = None,
+          classifier: Callable[[str], dict] | None = None, action: str | None = None,
+          review_type: str | None = None) -> dict:
+    """Recommend a model without submitting the task or opening a project."""
+    if not task.strip():
+        raise ValueError("Supply a task")
+    if tokens is not None and (len(tokens) != 2 or any(type(n) is not int or n < 0 for n in tokens)):
+        raise ValueError("Supply both nonnegative input and output token counts")
+    if review_type is not None and (mode != "intelligent" or review_type not in REVIEW_TYPES):
+        raise ValueError("Choose a valid review type with intelligent mode")
+    policy = policy_for(action)
+    routing = None
+    if mode == "intelligent":
+        if classifier is None:
+            raise ValueError("Intelligent mode requires a classifier")
+        decision = classifier(task)
+        if not isinstance(decision, dict) or decision.get("scope") not in SCOPE["criteria"]:
+            raise ValueError("Invalid classifier scope")
+        confidence = decision.get("confidence")
+        if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
+            raise ValueError("Invalid classification confidence")
+        routing = review_route(decision, review_type, policy)
+        alias = routing["reviewer"]
+    else:
+        alias = select_model(mode)
+    model = MODELS[alias]
+    return dict(alias=alias, model=model.name, routing=routing,
+                estimated_usd=None if tokens is None else model.cost_units(*tokens) / UNIT)
 
 
 def development_scope(action: str) -> dict:

@@ -23,22 +23,29 @@ def cli():
     p.add_argument("--mcp-project", help="Local MCP project ID for follow-up commands")
     sub = p.add_subparsers(dest="cmd", required=True)
     review_memory.commands(sub)
-    for role in e.ROLES:
-        s = sub.add_parser(role, help="Prepare a local " + role + " review")
-        s.add_argument("files", nargs="+", help="Explicit files relative to the project root")
+    for role in ("route", *e.ROLES):
+        about = "Recommend a model without files or execution" if role == "route" else f"Prepare a local {role} review"
+        s = sub.add_parser(role, help=about)
         s.add_argument("--task", required=True)
         selection = s.add_mutually_exclusive_group()
-        selection.add_argument("--model", choices=router.MODELS)
         selection.add_argument("--mode", choices=[*router.MODES, "intelligent"], help="Default: standard")
         s.add_argument("--review-type", choices=router.REVIEW_TYPES,
                        help="Intelligent routing policy. Finance defaults to financial.")
         s.add_argument("--approve-jev", action="store_true",
                        help="Authorize one paid TypeSafe classification of the task and optional development action")
+        if role == "route":
+            s.set_defaults(mode="standard")
+            s.add_argument("--action", choices=router.ACTIONS)
+            s.add_argument("--input-tokens", type=int)
+            s.add_argument("--output-tokens", type=int)
+            continue
+        selection.add_argument("--model", choices=router.MODELS)
+        s.add_argument("files", nargs="+", help="Explicit files relative to the project root")
         s.add_argument("--cache", action="store_true", help="Cache the stable source prefix for repeated questions")
         s.add_argument("--blind", action="store_true", help="Omit historical context and bypass review reuse")
         s.add_argument("--fresh", action="store_true", help="Bypass completed first-round results")
         if role == "develop":
-            s.add_argument("--action", choices=e.ACTIONS, required=True)
+            s.add_argument("--action", choices=router.ACTIONS, required=True)
         if role == "finance":
             s.add_argument("--answer", required=True, help="Answer JSON, optionally wrapped in an answer field")
     sub.add_parser("check-jev", help="Check the local TypeSafe key format offline")
@@ -295,7 +302,7 @@ def operate(db, root, a, transport=None, *, project=None):
         spec = dict(role=a.cmd, mode=mode, model=model,
                     task=a.task, files=a.files, answer=getattr(a, "answer", None))
         if a.cmd == "develop":
-            if a.action not in e.ACTIONS:
+            if a.action not in router.ACTIONS:
                 raise ValueError("Choose a development action")
             spec["action"] = a.action
         spec["cache"] = getattr(a, "cache", False)
@@ -309,7 +316,7 @@ def operate(db, root, a, transport=None, *, project=None):
             if a.cmd == "finance" and not review_type:
                 review_type = "financial"
             action = spec.get("action")
-            policy = router.DEVELOPMENT_POLICY if action else router.ScopePolicy()
+            policy = router.policy_for(action)
             question = router.development_scope(action) if action else router.SCOPE
             spec["policy"] = e.fingerprint([router.JEV_MODEL, question, vars(policy), review_type])
         if not fresh:
@@ -490,8 +497,24 @@ def operate(db, root, a, transport=None, *, project=None):
     return dict(summary(r), result=result, responses=latest(events))
 
 
+def route_task(task, mode, action, review_type, approve_jev, input_tokens, output_tokens):
+    if (mode == "intelligent") != approve_jev:
+        raise ValueError("Approve Jev only for intelligent routing")
+    tokens = None if input_tokens is None and output_tokens is None else (input_tokens, output_tokens)
+
+    def jev(question):
+        return router.classify(question, api_key=e.typesafe_key(), action=action)
+
+    return router.route(task, mode=mode, action=action, review_type=review_type,
+                        tokens=tokens, classifier=jev if approve_jev else None)
+
+
 def main():
     a = cli()
+    if a.cmd == "route":
+        print(json.dumps(route_task(a.task, a.mode, a.action, a.review_type, a.approve_jev,
+                                    a.input_tokens, a.output_tokens), indent=2))
+        return
     if a.cmd == "memory" and a.action not in ("enable", "disable", "status"):
         print(json.dumps(review_memory.run(a), indent=2))
         return

@@ -8,6 +8,21 @@ from reviewkit_router import MODELS, UNIT, ScopePolicy, classify, select_model
 
 
 class RouterTests(unittest.TestCase):
+    def test_route_without_project(self):
+        from reviewkit_router import route
+        result = route("Estimate a task", tokens=(1000, 100))
+        self.assertEqual((result["alias"], result["model"], result["estimated_usd"]),
+                         ("sol", "gpt-6.2-sol", 0.003))
+        self.assertIsNone(route("No counts")["estimated_usd"])
+        classify_task = lambda task: dict(scope="local", confidence=.4)
+        self.assertEqual(route("Check sum", mode="intelligent", classifier=classify_task,
+                               action="implement")["alias"], "terra")
+        self.assertEqual(route("Check attribution", mode="intelligent", classifier=classify_task,
+                               review_type="financial")["alias"], "astra")
+        with self.assertRaises(ValueError):
+            route("Invalid", mode="intelligent", classifier=lambda _: self.fail("paid call"),
+                  tokens=(-1, 0))
+
     def test_fixed_and_classified_depth(self):
         self.assertEqual(select_model(), "sol")
         self.assertEqual([select_model(m) for m in ("economy", "standard", "deep")],

@@ -46,6 +46,9 @@ async def check_route(root, state):
                     db.close()
         await server.call_tool("preview", args)
         classify.assert_called_once_with("Trace interactions", api_key="fake", action=None)
+        quote = (await server.call_tool("route", dict(task="Check totals", mode="intelligent",
+                                                       approve_jev=True, review_type="financial")))[1]
+        assert quote["alias"] == "astra" and quote["routing"]["reason"] == "low_financial_confidence"
         db = review.db_open()
         try:
             row = db.execute("SELECT id FROM reviews WHERE project='cloud:shared'").fetchone()
@@ -127,7 +130,12 @@ async def check(base):
     await check_route(a, state)
     await check_execution(a, state)
     async with connect(a, "sample", state) as first:
-        assert {t.name for t in (await first.list_tools()).tools} == {"preview", "history", "payload", "memory_import", "memory_curate"}
+        assert {t.name for t in (await first.list_tools()).tools} == {"route", "preview", "history", "payload", "memory_import", "memory_curate"}
+        quote = await first.call_tool("route", {"task": "Estimate", "mode": "economy",
+                                                "input_tokens": 1000, "output_tokens": 100})
+        assert quote.structuredContent["estimated_usd"] == .0015
+        assert quote.structuredContent["alias"] == "terra"
+        assert (await first.call_tool("route", {"task": "Estimate", "mode": "intelligent"})).isError
         (a / "journal.md").write_text("## Crash\nP2. Missing row\n## Race\nP1. Stale value")
         plan = await first.call_tool("memory_import", {"file": "journal.md", "limit": 1})
         assert not plan.isError and plan.structuredContent["counts"] == {"candidate": 2}
