@@ -142,6 +142,10 @@ with tempfile.TemporaryDirectory() as tmp:
     sets = cli("memory", "list")
     assert len(sets) == 1 and not cli("memory", "list", project="two")
     case = json.loads((Path(__file__).resolve().parents[1]/"examples/cases.json").read_bytes())["cases"][0]
+    inventory = cli("activity", "--include-d1")
+    assert {lesson, case["check"]} <= {r["text"] for r in inventory["catalog"]}
+    assert [x["text"] for x in inventory["active"]] == [lesson]
+    assert cli("activity", "--include-d1", project="two")["catalog"] == []
     assert cli("memory", "enable", sets[0]["digest"])["enabled"]
 
     def prompt(*flags, project="one"):
@@ -150,6 +154,11 @@ with tempfile.TemporaryDirectory() as tmp:
 
     guided = prompt()
     assert lesson in guided and case["check"] in guided
+    imported = next(x for x in cli("activity")["active"] if x["text"] == case["check"])
+    cli("retire", str(imported["number"]))
+    assert case["check"] not in prompt()
+    cli("restore", str(imported["number"]))
+    assert case["check"] in prompt()
     for excluded in (prompt("--blind"), prompt(project="two")):
         assert lesson not in excluded and case["check"] not in excluded
     cli("memory", "disable")
@@ -180,5 +189,16 @@ with tempfile.TemporaryDirectory() as tmp:
     with closing(review.db_open()) as db:
         cloud.sync_lessons(db, "one")
     assert all(x["retired"] for x in cli("lessons") if x["text"] == "Check unit rounding")
+    def reconcile(name):
+        device(name)
+        with closing(review.db_open()) as db:
+            cloud.sync_lessons(db, "one")
+        return next(x for x in cli("lessons") if x["text"] == "Check unit rounding")
+    cli("restore", str(reconcile("A")["number"]))
+    assert not reconcile("A")["retired"] and not reconcile("B")["retired"]
+    cli("retire", str(synced[0]["number"]))
+    assert reconcile("B")["retired"] and reconcile("A")["retired"]
+    copies = [x for x in cli("activity", "--include-d1")["catalog"] if x["text"] == "Check unit rounding"]
+    assert len(copies) == 1 and copies[0]["status"] == "retired"
     print("Shared workflow passed")
     print("Verified D1 memory")

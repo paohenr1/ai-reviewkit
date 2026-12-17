@@ -261,6 +261,76 @@ def result(args, project, records, batch, write, pin):
     return results
 
 
+def index_collection(db, project, pin, cases):
+    """Store text once. The collection holds only search data and local lesson references."""
+    index = []
+    for case in cases:
+        origin = f"collection:{case.get('archive', pin)}:{case['id']}"
+        row = db.execute("SELECT id,basis,text FROM lessons WHERE project=? AND origin=?",
+                         (project, origin)).fetchone()
+        if row:
+            number, basis, text = row
+            if basis == "deleted":
+                continue
+            if text != case["check"]:
+                raise ValueError("Collection text changed under the same digest")
+        else:
+            number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
+                VALUES(?,'project',0,?,?,'collection',?)""",
+                (project, origin, case["check"], case["title"])).lastrowid
+        entry = dict(case, number=number)
+        entry["text_digest"] = digest(entry.pop("check").encode())
+        index.append(entry)
+    save_index(db, project, pin, index)
+
+
+def save_index(db, project, pin, index):
+    body = json.dumps(index, sort_keys=True)
+    db.execute("""INSERT INTO guidance VALUES(?,?,?,?)
+                  ON CONFLICT(project) DO UPDATE SET pin=excluded.pin,
+                  body=excluded.body, checksum=excluded.checksum""",
+               (project, pin, body, digest((pin + body).encode())))
+
+
+def change_lesson(db, project, args):
+    guidance(db, project)
+    key = (project, args.number)
+    row = db.execute("SELECT domain,text,basis,retired FROM project_lessons WHERE project=? AND id=?", key).fetchone()
+    if not row:
+        raise ValueError("Unknown lesson in this project")
+    domain, text, basis, retired = row
+    changing_status = (retired and args.cmd == "restore") or (not retired and args.cmd in ("retire", "supersede"))
+    if basis in ("feedback", "synced") and changing_status:
+        db.execute("""INSERT INTO lesson_versions VALUES(?,?)
+            ON CONFLICT(lesson_id) DO UPDATE SET revision=revision+1""", (args.number, 2 if retired else 1))
+    if args.cmd == "restore":
+        db.execute("UPDATE lessons SET retired=NULL WHERE project=? AND id=?", key)
+        db.execute("DELETE FROM replacements WHERE original=?", (args.number,))
+        return {"restored": args.number}
+    if args.cmd == "forget":
+        if not retired or args.confirm != text:
+            raise ValueError("Retire first and confirm the exact lesson text")
+        if basis == "collection":
+            pin, body = db.execute("SELECT pin,body FROM guidance WHERE project=?", (project,)).fetchone()
+            save_index(db, project, pin, [c for c in json.loads(body) if c["number"] != args.number])
+        if basis == "reviewed_note":
+            import engine
+            db.execute("UPDATE lessons SET origin=origin||':'||? WHERE id=?", (engine.fingerprint(text), args.number))
+        # Keep the source identity so refreshing a collection cannot revive a forgotten lesson.
+        db.execute("UPDATE lessons SET basis='deleted',text=NULL,evidence=NULL WHERE project=? AND id=?", key)
+        db.execute("DELETE FROM memory_events WHERE project=? AND lesson_id=?", key)
+        db.execute("DELETE FROM replacements WHERE original=? OR replacement=?", (args.number, args.number))
+        return {"forgotten_locally": args.number}
+    if args.cmd == "supersede":
+        if retired or args.number == args.replacement or not db.execute(
+                "SELECT 1 FROM project_lessons WHERE project=? AND id=? AND domain=? AND retired IS NULL",
+                (project, args.replacement, domain)).fetchone():
+            raise ValueError("Choose two distinct active lessons in this project and domain")
+        db.execute("INSERT INTO replacements VALUES(?,?)", (args.number, args.replacement))
+    db.execute("UPDATE lessons SET retired=coalesce(retired,CURRENT_TIMESTAMP) WHERE project=? AND id=?", key)
+    return {"retired": args.number}
+
+
 def activation(db, project, args):
     if args.action == "list":
         if not args.cloud:
@@ -306,15 +376,24 @@ def activation(db, project, args):
             from memory_semantic import encode_cases
             for item, vector in zip(cases, encode_cases(texts), strict=True):
                 item["vector"] = vector
-        body = json.dumps(cases, sort_keys=True)
+        db.execute("BEGIN IMMEDIATE")
         with db:
-            db.execute("""INSERT INTO guidance VALUES(?,?,?,?)
-                          ON CONFLICT(project) DO UPDATE SET pin=excluded.pin,
-                          body=excluded.body, checksum=excluded.checksum""",
-                       (project, pin, body, digest((pin + body).encode())))
+            index_collection(db, project, pin, cases)
     pin, cases, pins = guidance(db, project)
     return dict(project=project, enabled=bool(pin), sha256=pin, eligible=len(cases),
                 collections=pins, semantic=bool(cases and "vector" in cases[0]))
+
+
+def migrate_inline(db):
+    # Re-read inside the lock so concurrent startup cannot import twice.
+    legacy = """SELECT project,pin,body,checksum FROM guidance
+                WHERE instr(body,'"check":') AND json_valid(body) AND json_type(body,'$[0].check')='text'"""
+    if db.execute(legacy).fetchone():
+        db.execute("BEGIN IMMEDIATE")
+        with db:
+            for project, pin, body, checksum in db.execute(legacy).fetchall():
+                if digest((pin + body).encode()) == checksum:
+                    index_collection(db, project, pin, json.loads(body))
 
 
 def guidance(db, project):
@@ -324,8 +403,17 @@ def guidance(db, project):
     pin, body, checksum = row
     if digest((pin + body).encode()) != checksum:
         raise ValueError("Damaged review memory. Enable the verified collection again.")
-    cases = json.loads(body)
-    return pin, cases, sorted({c.get("archive", pin) for c in cases})
+    index = json.loads(body)
+    rows = {num: (text, retired) for num, text, retired in db.execute(
+        "SELECT id,text,retired FROM lessons WHERE project=? AND basis='collection'", (project,))}
+    cases = []
+    for item in index:
+        text, retired = rows.get(item["number"], (None, None))
+        if text is None or digest(text.encode()) != item["text_digest"]:
+            raise ValueError("Damaged collection lesson")
+        if retired is None:
+            cases.append(dict(item, check=text))
+    return pin, cases, sorted({c.get("archive", pin) for c in index})
 
 
 def terms(text):
@@ -339,10 +427,10 @@ def topic_terms(text):
 
 def select(db, project, spec):
     if spec.get("blind") or spec.get("learning") is False:
-        return None, []
+        return None, {}
     pin, cases, _ = guidance(db, project)
     if not cases:
-        return None, []
+        return None, {}
     topic = topic_terms(spec["task"])
     task = terms(spec["task"])
     paths = terms(" ".join(spec["files"]))
@@ -374,22 +462,22 @@ def select(db, project, spec):
         if similarity[best] >= 0.55 and (len(order) == 1 or similarity[best] - similarity[order[1]] >= 0.08):
             case = cases[best]
             ranked.append((-similarity[best], case["id"], case))
-    checks = []
+    checks = {}
     ids = []
     categories = []
     origins = set()
     for _, key, case in sorted(ranked):
         check = case["check"]
-        if check in checks or len(json.dumps(checks + [check]).encode()) > 1200:
+        if check in checks or len(json.dumps([*checks, check]).encode()) > 1200:
             continue
-        checks.append(check)
+        checks[check] = case["number"]
         ids.append(key)
         categories.append(case["category"])
         origins.add(case.get("archive", pin))
         if len(ids) == 3:
             break
     if not checks:
-        return None, []
+        return None, {}
     match = dict(sha256=next(iter(origins)) if len(origins) == 1 else pin, ids=ids, categories=categories)
     if semantic:
         match["method"] = "semantic"
