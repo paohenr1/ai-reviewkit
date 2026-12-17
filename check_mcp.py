@@ -143,9 +143,13 @@ async def check_execution(root, state):
         with patch.object(review.e, "poll", side_effect=[(None, "RemoteDisconnected"), (completed, None)]):
             waiting = (await server.call_tool("delegate", dict(args, model="sol")))[1]
             assert waiting["background"] and waiting["resume"] == waiting["id"]
-            server = review_mcp.build_server(root, "billing", limits=(100000000,)*3, memory=True)
+            vault = state / "vault"
+            server = review_mcp.build_server(root, "billing", limits=(100000000,)*3, memory=True, vault=vault)
+            note = vault / "ReviewKit-mcp-billing-memory.md"
+            assert "Unverified candidates (0)" in note.read_text(encoding="utf8")
             request = dict(view="resume", id=waiting["resume"])
             result = (await server.call_tool("history", request))[1]
+            assert "Unverified candidates (1)" in note.read_text(encoding="utf8")
             assert (await server.call_tool("history", request))[1]["result"] == result["result"]
         send.return_value = completed
         assert result["spent_usd"] == .003 and result["candidate"] == proposal["lesson"]
@@ -170,6 +174,10 @@ async def check_execution(root, state):
         after = await activity()
         assert after["week"]["verified"] == 1 and not after["pending"]
         assert after["active"][0]["evidence"] == evidence["verification"]
+        assert evidence["verification"] in note.read_text(encoding="utf8")
+        note.write_text("My notes", encoding="utf8")
+        assert "snapshot_warning" in await activity()
+        assert note.read_text(encoding="utf8") == "My notes"
         check = (await server.call_tool("inspect", dict(args, task="Review sum")))[1]
         assert check["lessons"] == 1
         plain = review_mcp.build_server(root, "billing")

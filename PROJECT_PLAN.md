@@ -30,7 +30,8 @@ token saved is only a financial saving when it changes the developer's bill.
 | Agent interface | PR #8 merged `delegate`, `inspect`, `route`, `feedback`, `history`. Historical preparation stays in the CLI. |
 | Spending | Local per-task, daily and monthly checks plus an optional shared Worker cap. TypeSafe usage is separate. |
 | Memory | Local SQLite by default when enabled. Candidates expire after 30 days. Verified feedback activates in the same project. D1 synchronization is opt-in. |
-| Memory reporting | `history(view="memory")` shows current lessons, pending candidates and seven days of local activity. The CLI can export a private Markdown snapshot for Obsidian. SQLite remains authoritative. Inclusion counts measure exposure only. |
+| Memory reporting | PR #9 added activity and Markdown export. Local follow-up adds retired lessons, opt-in automatic project notes and read-only D1 catalogs for Obsidian. Inclusion counts measure exposure only. |
+| Lesson lifecycle | Activated collections, notes and feedback use local lesson numbers and shared retirement, restore, replacement and local removal controls. Topic indexes reference the lesson text. D1 retains verified source bundles and append-only notes with different access grants. Only opted-in feedback synchronizes status across devices. |
 | Storage migration | Completed. Verified 64 compact lessons across two isolated projects. Rechecked retrieval after retiring R2 without a backup. Raw source evidence was not copied into D1. |
 | Retrieval | Active lessons use the ten most recent eligible entries by domain. Archive checks have separate topic matching and optional local semantic fallback. Direct embeddings and hybrid ranking remain experiments. |
 
