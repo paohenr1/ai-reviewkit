@@ -27,6 +27,31 @@ def dollars(value):
     return int(Decimal(value) * router.UNIT)
 
 
+def usage(db, project):
+    """Count each new submission once, including requests awaiting reconciliation."""
+    groups = {}
+    for model, lessons, status, cost, tokens, outcome in db.execute("""
+        SELECT json_extract(body,'$.spec.model'), json_extract(body,'$.rounds[0].delegation.lessons'),
+               json_extract(body,'$.rounds[0].status'), json_extract(body,'$.rounds[0].cost'),
+               coalesce(json_extract(body,'$.spec.routing.input_tokens'),0),
+               json_extract(body,'$.rounds[0].delegation.outcome')
+        FROM reviews WHERE project=? AND json_type(body,'$.rounds[0].delegation')='object'
+        AND datetime(json_extract(body,'$.rounds[0].started'))>=datetime('now','-7 days')""", (project,)):
+        key = model, bool(lessons)
+        group = groups.setdefault(key, dict(model=model, lessons_included=bool(lessons), submitted=0,
+            completed=0, accepted=0, reworked=0, discarded=0, unknown=0, unpriced=0, units=0, jev_tokens=0))
+        group["submitted"] += 1
+        group["units"] += cost or 0
+        group["unpriced"] += cost is None
+        group["jev_tokens"] += tokens
+        if status == "complete":
+            group["completed"] += 1
+            group[outcome or "unknown"] += 1
+    for group in groups.values():
+        group["openai_usd"] = group.pop("units") / router.UNIT
+    return dict(days=7, groups=list(groups.values()))
+
+
 def build_server(root: Path, project: str, shared=False, *, limits=None, memory=False, allow_jev=False,
                  sync_lessons=False, jev_lessons=False, vault=None):
     if jev_lessons and not (memory and allow_jev):
@@ -139,9 +164,21 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         return prepare(task, files, role, action, answer, model, mode, review_type, cache, fresh, blind, background)
 
     @server.tool()
-    def feedback(id: str, outcome: Literal["verified", "rejected"], verification: str = "") -> dict[str, Any]:
-        """Promote a candidate only with existing verification (test and observed result
+    def feedback(id: str, outcome: Literal["verified", "rejected", "accepted", "reworked", "discarded"],
+                 verification: str = "") -> dict[str, Any]:
+        """Record whether a fresh delegation was accepted, reworked or discarded.
+        Separately verify or reject a lesson only with existing evidence (test and observed result
         or user confirmation). Never interrupt the user or run extra tests for feedback."""
+        if outcome in ("accepted", "reworked", "discarded"):
+            with closing(review.db_open()) as db:
+                saved = db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[0].delegation.outcome',?)
+                    WHERE project=? AND id=? AND json_type(body,'$.rounds[0].delegation')='object'
+                    AND json_extract(body,'$.rounds[0].status')='complete'
+                    AND coalesce(json_extract(body,'$.rounds[0].delegation.outcome'),?)=?""",
+                    (outcome, namespace, id, outcome, outcome))
+                if not saved.rowcount:
+                    raise ValueError("No completed delegation in this project or outcome already recorded")
+                return dict(status=outcome)
         if not memory:
             return dict(status="disabled")
         with closing(review.db_open()) as db:
@@ -156,10 +193,14 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
             return result
 
     @server.tool()
-    def history(view: Literal["local", "shared", "budget", "show", "resume", "memory"] = "local",
+    def history(view: Literal["local", "shared", "budget", "show", "resume", "memory", "usage"] = "local",
                 id: str | None = None) -> dict[str, Any]:
         """List records, resume a response, or read shared history or budget.
+        Use usage for seven days of delegation costs and outcomes by model and lesson inclusion.
         Use memory for active lessons, unverified candidates and seven days of local activity."""
+        if view == "usage":
+            with closing(review.db_open()) as db:
+                return usage(db, namespace)
         if view == "memory":
             return execute("activity") if memory else dict(status="disabled")
         if view == "resume":

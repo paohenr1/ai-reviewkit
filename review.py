@@ -243,38 +243,58 @@ def memory_activity(db, project):
                 note="Proposals, rejections and inclusions are counted only since this device started tracking them.")
 
 
-def activity_markdown(report):
+def activity_markdown(report, wording=None):
     def plain(value):
         # Render model and user text literally, including Obsidian links and embeds.
         return "".join(c if c.isalnum() or c in " .,:;()-_/'" else f"&#{ord(c)};" for c in " ".join((value or "").split()))
 
-    week = report["week"]
-    lines = ["# ReviewKit memory", "", f"**{plain(report['project'])}** · {report['as_of_utc']} UTC",
-             "", "## Last seven days", "",
-             f"{week['proposed']} proposed · {week['verified']} verified · {week['rejected']} rejected · "
-             f"{week['retired']} retired · {week['inclusions']} lesson inclusions in completed requests",
-             "", report["note"], "", f"## Active lessons ({len(report['active'])})"]
-    for item in report["active"]:
-        lines.extend(["", f"### Lesson {item['number']} · {plain(item['domain'])}", "", plain(item["text"]), "",
-                      f"**Evidence** — {plain(item['evidence'])}", "",
-                      f"{item['created']} UTC · {plain(item['basis'])} · {plain(item['origin'])} · "
-                      f"{item['inclusions']} inclusions in the last seven days"])
-    lines.extend(["", f"## Unverified candidates ({len(report['pending'])})", ""])
-    for item in report["pending"]:
-        lines.append(f"- {plain(item['text'])} (expires {item['expires']} UTC)")
-    lines.extend(["", f"## Retired lessons ({len(report['retired'])})", ""])
-    for item in report["retired"]:
-        successor = f" → lesson {item['replacement']}" if item["replacement"] else ""
-        lines.append(f"- Lesson {item['number']}{successor} · {plain(item['text'])}")
+    wording = wording or {}
+    project = report["project"].removeprefix("cloud:").removeprefix("mcp:")
+    title = " ".join(w.capitalize() for w in project.split("-")).replace("Marketdata", "Market Data").replace("Reviewkit", "ReviewKit")
+    lines = [f"# {plain(title)}", ""]
+    stamp = f"Updated {report['as_of_utc']} UTC"
     if "catalog" in report:
-        lines.extend(["", f"## D1 sources ({len(report['catalog'])})", "",
-                      "Inventory only. Local activation is shown above.", ""])
+        groups = {}
         for item in report["catalog"]:
-            origin = item["origin"]
-            if origin.startswith("collection:"):
-                origin = origin.split(":", 2)[2]
-            lines.extend([f"### {plain(item['title'])}", "", plain(item["text"]), "",
-                          f"{item['status']} · {plain(origin)}", ""])
+            groups.setdefault(item["status"], []).append(item)
+        lines.extend([f"{len(report['catalog'])} checks · {stamp}", ""])
+        refs = ["> [!info]- Sources and original wording"]
+        for state, items in sorted(groups.items()):
+            label = plain(state.capitalize())
+            lines.extend([f"## {label} ({len(items)})", ""])
+            for n, item in enumerate(sorted(items, key=lambda x: x["title"].casefold()), 1):
+                text = item["text"]
+                name = plain(item["title"])
+                lines.extend([f"{n}. **{name}**  ", f"    {plain(wording.get(text, text))}", ""])
+                refs.append(f"> - **{label} {n}** · {name} · {plain(item['origin'])}")
+                if text in wording:
+                    refs.append(f">   - {plain(text)}")
+        return "\n".join(lines + refs)
+
+    lines.extend([stamp, "", f"## Active lessons ({len(report['active'])})"])
+    for item in report["active"]:
+        text = item["text"]
+        lines.extend(["", f"**{plain(item['domain'].capitalize())} · Lesson {item['number']}**", "",
+                      plain(wording.get(text, text)), "", "> [!example]- Evidence and source"])
+        if text in wording:
+            lines.extend([f"> **Original lesson** · {plain(text)}", ">"])
+        lines.extend([f"> {plain(item['evidence'])}", ">",
+                      f"> {item['created']} UTC · {plain(item['basis'])} · {plain(item['origin'])}",
+                      f"> Included in {item['inclusions']} completed requests in the last seven days."])
+    for key, label in (("pending", "Unverified candidates"), ("retired", "Retired lessons")):
+        if report[key]:
+            lines.extend(["", f"## {label} ({len(report[key])})", ""])
+        for item in report[key]:
+            if key == "pending":
+                lines.append(f"- {plain(item['text'])} (expires {item['expires']} UTC)")
+            else:
+                successor = f" → lesson {item['replacement']}" if item["replacement"] else ""
+                lines.append(f"- Lesson {item['number']}{successor} · {plain(item['text'])}")
+    lines.extend(["", "> [!info]- Activity over the last seven days", ">",
+                  "> | Activity | Count |", "> | --- | ---: |"])
+    for key, value in report["week"].items():
+        lines.append(f"> | {key.capitalize()} | {value} |")
+    lines.extend([">", "> " + report["note"]])
     return "\n".join(lines)
 
 
@@ -286,13 +306,21 @@ def write_snapshot(report, vault):
     target = vault / f"ReviewKit-{slug}-{kind}.md"
     prefix = f"<!-- ReviewKit {e.fingerprint(project)} "
     if target.exists():
-        marker, _, saved = target.read_text(encoding="utf8").partition("\n")
+        previous = target.read_text(encoding="utf8")
+        if previous.startswith(prefix):
+            marker, _, saved = previous.partition("\n")
+        else:
+            saved, _, marker = previous.removesuffix("\n").rpartition("\n")
         if marker != prefix + e.fingerprint(saved) + " -->":
             raise ValueError("Snapshot was edited. Move the existing note before refreshing.")
-    body = activity_markdown(report) + "\n"
+    edits = vault / ".reviewkit-wording.json"
+    wording = json.loads(edits.read_text(encoding="utf8")) if edits.exists() else {}
+    if not isinstance(wording, dict) or not all(isinstance(v, str) and v.strip() for v in wording.values()):
+        raise ValueError("Expected a mapping of original text to display text")
+    body = activity_markdown(report, wording) + "\n"
     temporary = target.with_suffix(f".{uuid.uuid4().hex}.tmp")
     try:
-        temporary.write_text(prefix + e.fingerprint(body) + " -->\n" + body, encoding="utf8", newline="\n")
+        temporary.write_text(body + "\n" + prefix + e.fingerprint(body) + " -->\n", encoding="utf8", newline="\n")
         temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)
@@ -710,6 +738,8 @@ def operate(db, root, a, transport=None, *, project=None):
                 raise ValueError("Cloud pricing changed. Review the reservation before continuing.")
         current.update(status="in_flight", client_request_id=uuid.uuid4().hex,
                        started=datetime.now(timezone.utc).isoformat())
+        if getattr(a, "limits", None):
+            current["delegation"] = {"lessons": len(lessons)}
         save()
     try:
         if a.cmd != "resume":

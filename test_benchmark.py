@@ -6,6 +6,19 @@ from benchmark import routing_report, score
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_cost_pilot_requires_matched_trials(self):
+        from cost_pilot import report
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            report([])
+
+    def test_cost_pilot_includes_correction_and_classifier(self):
+        from cost_pilot import summarize
+        first = dict(passed=False, openai_usd=.01, jev_tokens=1000, inputs=240, outputs=10, elapsed=1)
+        retry = dict(passed=True, openai_usd=.02, jev_tokens=0, inputs=290, outputs=20, elapsed=4)
+        self.assertEqual(summarize([[first, retry]]),
+                         dict(first=0, final=1, rework=1, usd=.030042, jev_tokens=1000,
+                              inputs=530, outputs=30, median_seconds=4))
+
     def test_shortlist_keeps_separate_routing_independent(self):
         from shortlist_pilot import MODES, payload, tasks, decisions, report
         rows = []

@@ -2,6 +2,7 @@
 /*
 !/*.py
 !/*.md
+/AGENTS.override.md
 !/*.ps1
 !/LICENSE
 !/requirements.txt
@@ -40,6 +41,7 @@
 !/examples/shortlist.jsonl
 !/examples/shortlist-work.jsonl
 !/examples/shortlist-mixed.jsonl
+!/examples/delegation-cost.jsonl
 *.pem
 *.key
 cloudflare.json
