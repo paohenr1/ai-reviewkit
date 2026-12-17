@@ -159,13 +159,21 @@ async def check_execution(root, state):
                 raise AssertionError("Resumed spend missing from budget")
         again = (await server.call_tool("delegate", dict(args, model="sol")))[1]
         assert again["reused"] and send.call_count == 1
+        async def activity():
+            return (await server.call_tool("history", {"view": "memory"}))[1]
+        before = await activity()
+        assert before["week"]["proposed"] == 1 and before["pending"][0]["text"] == proposal["lesson"]
         evidence = dict(id=result["id"], outcome="verified", verification="test_sum passed with expected 6")
         feedback = (await server.call_tool("feedback", evidence))[1]
         assert feedback["status"] == "activated"
         assert (await server.call_tool("feedback", evidence))[1] == feedback
+        after = await activity()
+        assert after["week"]["verified"] == 1 and not after["pending"]
+        assert after["active"][0]["evidence"] == evidence["verification"]
         check = (await server.call_tool("inspect", dict(args, task="Review sum")))[1]
         assert check["lessons"] == 1
         plain = review_mcp.build_server(root, "billing")
+        assert (await plain.call_tool("history", {"view": "memory"}))[1]["status"] == "disabled"
         assert (await plain.call_tool("inspect", args))[1]["lessons"] == 0
         for limits in [(1,100000000,100000000),(100000000,1,100000000),(100000000,100000000,1)]:
             limited = review_mcp.build_server(root, "billing", limits=limits)

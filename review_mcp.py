@@ -133,9 +133,12 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
             return result
 
     @server.tool()
-    def history(view: Literal["local", "shared", "budget", "show", "resume"] = "local",
+    def history(view: Literal["local", "shared", "budget", "show", "resume", "memory"] = "local",
                 id: str | None = None) -> dict[str, Any]:
-        """List records, resume a saved response by id without resubmitting, or read a shared budget or shared review by id."""
+        """List records, resume a response, or read shared history or budget.
+        Use memory for active lessons, unverified candidates and seven days of local activity."""
+        if view == "memory":
+            return execute("activity") if memory else dict(status="disabled")
         if view == "resume":
             if not id or not limits:
                 raise ValueError("Resume requires a review ID and delegation enabled")

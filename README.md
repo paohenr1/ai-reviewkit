@@ -128,7 +128,7 @@ python -B review_mcp.py --root examples --project-id demo
 | `route` | Recommend a model without loading history, evidence or project memory. |
 | `inspect` | Preview a task or pass just its `id` to inspect the outgoing request. |
 | `feedback` | Accept or discard a pending lesson using evidence already available. |
-| `history` | List local summaries or retrieve a pending response with `view="resume"` and its ID. Cloud clients can select `view` of `shared`, `budget` or `show` with an ID. |
+| `history` | List local summaries, inspect project learning with `view="memory"` or retrieve a pending response with `view="resume"` and its ID. Cloud clients can select `view` of `shared`, `budget` or `show` with an ID. |
 
 Example arguments for `inspect` or `delegate` on the example project
 
@@ -300,6 +300,34 @@ AI ReviewKit stores history in `~/.local-review/history.sqlite3`. Set `REVIEW_HO
 After a completed review, save a rule you have verified with `python review.py lesson ID "Rule" --basis test --evidence "Test and observed result"`. Choose `test`, `independent`, or `user` according to how you checked the rule. AI ReviewKit records your evidence without running the test.
 
 The next request includes up to ten recent active lessons in its domain. Code and project reviews share the engineering domain. Finance is separate. Use `--shared` only for lessons safe to include in other projects' requests. Inspect lessons with `python review.py lessons` and retire one from its original project with `python review.py retire NUMBER`.
+
+### Read memory activity or export a note
+
+With MCP memory enabled, call `history(view="memory")`. The report lists
+active project lessons with evidence and source IDs, then unverified
+candidates. The seven-day counts cover local proposals, verified feedback,
+rejections, retirements and lesson inclusions in completed requests.
+Previews and cached replays add no inclusions. One request can include
+several lessons. Frequency alone cannot establish quality or savings.
+
+Use the same `REVIEW_HOME` as the server. For a local MCP project named
+`billing`, run the following from a private directory with the path to
+`review.py` adjusted as needed.
+
+```sh
+python review.py --mcp-project billing activity
+python review.py --mcp-project billing activity --markdown > ReviewKit-billing.md
+```
+
+Use `--cloud billing` instead for that device's local copy of a cloud
+project. Omit both flags for the current CLI project. The report makes
+no network requests. New event counts start at upgrade. Older verified
+lessons remain visible.
+
+Open the Markdown snapshot in Obsidian or any text editor. Keep it private.
+It can contain project details, evidence and pending candidates, even after
+they expire in SQLite. Regenerating the file overwrites edits. Keep personal
+annotations in a separate note. Changes to Markdown never activate lessons.
 
 ## Use verified checks in a review
 
