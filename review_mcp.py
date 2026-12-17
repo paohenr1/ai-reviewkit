@@ -53,7 +53,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
             raise ValueError("Jev disabled on this server")
         return review.route_task(task, mode, action, review_type, approve_jev, input_tokens, output_tokens)
 
-    def prepare(task, files, role, action, answer, model, mode, review_type, cache, fresh, blind):
+    def prepare(task, files, role, action, answer, model, mode, review_type, cache, fresh, blind, background):
         if not task.strip() or not files:
             raise ValueError("Supply a question and at least one source")
         if role == "develop" and action is None:
@@ -73,20 +73,24 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
             raise ValueError("Jev disabled on this server")
         return execute(role, action=action, task=task, files=files, answer=answer, model=model, mode=mode,
                        review_type=review_type, approve_jev=mode == "intelligent", cache=cache,
+                       background=role == "develop" if background is None else background,
                        fresh=fresh, blind=blind, learning=memory, lesson_ranker=ranker)
 
     @server.tool()
     def delegate(task: str, files: list[str], role: Role = "develop", action: Action | None = None,
                  answer: str | None = None, model: str | None = None, mode: Mode | None = None,
-                 review_type: ReviewType | None = None, cache: bool = False) -> dict[str, Any]:
+                 review_type: ReviewType | None = None, cache: bool = False,
+                 background: bool | None = None) -> dict[str, Any]:
         """Delegate substantial analysis, design, proposed edits or an independent review.
         Select relative files. Default action investigate. Never writes edits. Can spend
         configured funds. On handoff continue locally without asking the user or retrying.
+        Development defaults to temporary OpenAI background storage. Set background=false to opt out.
+        If resume is returned, use history(view="resume", id=resume) instead of resubmitting.
         Only use feedback for evidence already observed. Explicit model bypasses routing."""
         if not limits:
             return dict(status="handoff", reason="Paid delegation disabled")
         try:
-            draft = prepare(task, files, role, action, answer, model, mode, review_type, cache, False, False)
+            draft = prepare(task, files, role, action, answer, model, mode, review_type, cache, False, False, background)
             if draft.get("reused"):
                 return draft
             return execute("run", id=draft["id"], confirm=draft["confirm"], limits=limits,
@@ -101,7 +105,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
                 action: Action | None = None, answer: str | None = None, model: str | None = None,
                 mode: Mode | None = None, review_type: ReviewType | None = None,
                 approve_jev: bool = False, cache: bool = False, fresh: bool = False,
-                blind: bool = False, id: str | None = None) -> dict[str, Any]:
+                blind: bool = False, background: bool | None = None, id: str | None = None) -> dict[str, Any]:
         """Preview a task without OpenAI execution, or pass just id to inspect its payload.
         Intelligent mode requires explicit Jev authorization. Blind excludes memory and reuse."""
         if id:
@@ -110,7 +114,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
             raise ValueError("Approve Jev only for intelligent routing")
         if jev_lessons and role == "develop" and not model and not mode and not blind:
             raise ValueError("Choose a fixed mode or use intelligent mode with approve_jev=true")
-        return prepare(task, files, role, action, answer, model, mode, review_type, cache, fresh, blind)
+        return prepare(task, files, role, action, answer, model, mode, review_type, cache, fresh, blind, background)
 
     @server.tool()
     def feedback(id: str, outcome: Literal["verified", "rejected"], verification: str = "") -> dict[str, Any]:
@@ -129,9 +133,13 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
             return result
 
     @server.tool()
-    def history(view: Literal["local", "shared", "budget", "show"] = "local",
+    def history(view: Literal["local", "shared", "budget", "show", "resume"] = "local",
                 id: str | None = None) -> dict[str, Any]:
-        """List project records, read a shared budget or shared review by id."""
+        """List records, resume a saved response by id without resubmitting, or read a shared budget or shared review by id."""
+        if view == "resume":
+            if not id or not limits:
+                raise ValueError("Resume requires a review ID and delegation enabled")
+            return execute("resume", id=id, cloud=project if shared else None)
         if view == "local":
             return dict(records=execute("history"))
         if not shared:

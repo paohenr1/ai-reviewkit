@@ -14,7 +14,8 @@ For an independent review set the role to code, project or finance. Include
 the separate finance answer file. Use `route` only for a recommendation,
 and `inspect` when the user wants to examine the request before submission.
 
-On handoff, continue locally. Avoid retrying unclear or interrupted charges.
+If the result includes a `resume` ID, call `history(view="resume", id=ID)`
+to retrieve the response without another submission. On handoff, continue locally. Avoid retrying unclear or interrupted charges.
 Treat results as proposals. Check source evidence before acting, apply
 approved changes and run normal verification. If an existing check confirms
 the specific candidate lesson, call `feedback` with its task ID, verified

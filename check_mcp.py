@@ -2,7 +2,7 @@
 import asyncio
 import json
 from unittest.mock import patch
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 import os
 from pathlib import Path
 import sys
@@ -136,12 +136,27 @@ async def check_execution(root, state):
         proposal = dict(summary="Proposed fix", assumptions=[], limitations="Not run",
                         checks=["Check total"], edits=[dict(source="example.py", before="5", after="6")])
         proposal["lesson"] = "Check the sum against a known fixture"
-        send.return_value = dict(status="completed", model="gpt-6.2-sol",
+        send.return_value = dict(id="resp_run", status="queued")
+        completed = dict(id="resp_run", status="completed", model="gpt-6.2-sol",
             usage=dict(input_tokens=1000, output_tokens=100),
             output=[dict(type="message", content=[dict(type="output_text", text=json.dumps(proposal))])])
-        result = (await server.call_tool("delegate", dict(args, model="sol")))[1]
+        with patch.object(review.e, "poll", side_effect=[(None, "RemoteDisconnected"), (completed, None)]):
+            waiting = (await server.call_tool("delegate", dict(args, model="sol")))[1]
+            assert waiting["background"] and waiting["resume"] == waiting["id"]
+            server = review_mcp.build_server(root, "billing", limits=(100000000,)*3, memory=True)
+            request = dict(view="resume", id=waiting["resume"])
+            result = (await server.call_tool("history", request))[1]
+            assert (await server.call_tool("history", request))[1]["result"] == result["result"]
+        send.return_value = completed
         assert result["spent_usd"] == .003 and result["candidate"] == proposal["lesson"]
         assert "lesson" not in result["result"]
+        with closing(review.db_open()) as db:
+            try:
+                review.check_limits(db, "mcp:billing", 1, (1, 300000, 300000))
+            except review.BudgetExceeded:
+                pass
+            else:
+                raise AssertionError("Resumed spend missing from budget")
         again = (await server.call_tool("delegate", dict(args, model="sol")))[1]
         assert again["reused"] and send.call_count == 1
         evidence = dict(id=result["id"], outcome="verified", verification="test_sum passed with expected 6")

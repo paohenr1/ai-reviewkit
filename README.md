@@ -128,7 +128,7 @@ python -B review_mcp.py --root examples --project-id demo
 | `route` | Recommend a model without loading history, evidence or project memory. |
 | `inspect` | Preview a task or pass just its `id` to inspect the outgoing request. |
 | `feedback` | Accept or discard a pending lesson using evidence already available. |
-| `history` | List local summaries. Cloud clients can select `view` of `shared`, `budget` or `show` with an ID. |
+| `history` | List local summaries or retrieve a pending response with `view="resume"` and its ID. Cloud clients can select `view` of `shared`, `budget` or `show` with an ID. |
 
 Example arguments for `inspect` or `delegate` on the example project
 
@@ -163,7 +163,8 @@ proposals. The calling agent applies edits and runs tests. Use `role` of
   classification separately from the OpenAI budget. For intelligent `route`
   and `inspect`, also supply `approve_jev=true`.
 - Existing clients must replace `preview` and `payload` with `inspect`,
-  and `run_development` with `delegate`. Remove `--allow-development` and
+  `run_development` with `delegate` and `resume_development` with
+  `history(view="resume", id=ID)`. Remove `--allow-development` and
   `--curate`. Historical imports and curation are CLI utilities. Restart
   the MCP server after updating. No skill installation is required.
   The [optional delegation instructions](examples/delegate/SKILL.md) show
@@ -243,7 +244,33 @@ python review.py run ID --confirm FINGERPRINT --approve-usd LIMIT
 
 The CLI compares estimated spending plus the next reservation to your limit for this ID. Actual charges depend on provider pricing and usage. The limit applies separately to each review. If inputs change, inspect a fresh preview before spending.
 
-If a request remains `in_flight` or becomes `needs_reconciliation`, inspect `python review.py show ID` and check provider usage before sending another request. AI ReviewKit blocks identical unresolved requests in the same project. Unknown charges require manual reconciliation. If usage is unknown after an error, `history` shows the original OpenAI reservation under `uncertain_usd`. This amount is an estimate of exposure. When usage is known, the estimated charge appears once in `spent_usd`.
+### Recover a disconnected request
+
+New development previews use background mode. Other reviews can opt in with
+`--background`. Check `background` in the preview before approval. ReviewKit keeps
+`store: false`, but [OpenAI temporarily stores background data](https://developers.openai.com/api/docs/guides/your-data)
+for roughly ten minutes with the default completion window. Use `--no-background`
+or set `background=false` in MCP `inspect` or `delegate` to use foreground mode. Existing
+previews keep their original settings.
+
+ReviewKit saves the response ID before polling. It retries interrupted reads,
+never the submission. If the result is still pending after a short polling window,
+use the review ID in the returned `resume` field promptly. Use the original device,
+project, files and options, including `--cloud PROJECT` for shared work.
+
+```sh
+python review.py resume ID
+```
+
+For MCP use `history(view="resume", id=ID)`. A completed result can be
+read again without a new charge. If shared settlement fails after completion,
+use `sync ID` on the submitting device.
+
+If the initial submission disconnects before a response ID arrives, the
+`client_request_id` in local history can help OpenAI support trace the request.
+It cannot retrieve the response or prove a charge. Check provider usage before
+resubmitting. Expired responses also need manual reconciliation. The local
+`uncertain_usd` amount represents possible exposure.
 
 ## Check a fix
 
