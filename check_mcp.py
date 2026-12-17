@@ -114,6 +114,9 @@ async def check_jev_lessons(root, state):
             assert result["routing"]["lesson_index"] == 1
             assert json.loads(send.call_args.args[0]["input"][1]["content"])["lessons"] == ["A"]
             assert (await server.call_tool("delegate",args))[1]["reused"]
+            measured, = (await server.call_tool("history", {"view":"usage"}))[1]["groups"]
+            assert measured["lessons_included"] and measured["jev_tokens"] == 600
+            assert measured["model"] == result["model"] and measured["submitted"] == 1
             assert post.call_count == send.call_count == rank.call_count == 1
         with closing(review.db_open()) as db:
             db.execute("UPDATE lessons SET retired='today' WHERE project='mcp:pilot' AND text='A'")
@@ -163,6 +166,17 @@ async def check_execution(root, state):
                 raise AssertionError("Resumed spend missing from budget")
         again = (await server.call_tool("delegate", dict(args, model="sol")))[1]
         assert again["reused"] and send.call_count == 1
+        async def usage(server):
+            return (await server.call_tool("history", {"view": "usage"}))[1]["groups"]
+        group, = await usage(server)
+        assert group["unknown"] == 1 and group["submitted"] == group["completed"] == 1
+        assert group["openai_usd"] == .003 and not group["lessons_included"]
+        assert not await usage(review_mcp.build_server(root, "other-project"))
+        for _ in range(2):
+            recorded = await server.call_tool("feedback", dict(id=result["id"], outcome="reworked"))
+            assert recorded[1]["status"] == "reworked"
+        group, = await usage(server)
+        assert group["reworked"] == 1 and group["unknown"] == 0
         async def activity():
             return (await server.call_tool("history", {"view": "memory"}))[1]
         before = await activity()

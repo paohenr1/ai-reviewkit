@@ -127,7 +127,7 @@ python -B review_mcp.py --root examples --project-id demo
 | `delegate` | Prepare, reuse or submit a task within configured limits. |
 | `route` | Recommend a model without loading history, evidence or project memory. |
 | `inspect` | Preview a task or pass just its `id` to inspect the outgoing request. |
-| `feedback` | Accept or discard a pending lesson using evidence already available. |
+| `feedback` | Record the outcome of a delegation or verify a candidate lesson independently. |
 | `history` | List local summaries, inspect project learning with `view="memory"` or retrieve a pending response with `view="resume"` and its ID. Cloud clients can select `view` of `shared`, `budget` or `show` with an ID. |
 
 Example arguments for `inspect` or `delegate` on the example project
@@ -294,6 +294,20 @@ Verification sends the latest decision for each finding. Superseded explanations
 Older records show the last surviving explanation with an unknown time (`null`). A legacy resolution implies prior acceptance. Earlier overwritten explanations cannot be reconstructed.
 
 ## History and lessons
+
+Call `history(view="usage")` for the last seven days of new MCP submissions
+on this device. Each model has separate rows for requests with and without
+lesson text. The report counts a resumed request once. Previews, handoffs
+before submission and cached replays add no submissions. Tracking starts
+at upgrade. OpenAI costs exclude unpriced requests and TypeSafe charges.
+Jev input tokens cover only the classifications attached to these submissions.
+
+When ordinary work establishes the outcome, call `feedback` with the original
+request ID and `accepted` for a usable result, `reworked` for a result needing
+substantive corrections, or `discarded` for an unusable result. The first
+outcome stands. Missing reports stay unknown. These labels work without
+memory and never activate lessons. The report cannot measure subscription
+usage avoided or establish whether a lesson caused a better result.
 
 AI ReviewKit stores history in `~/.local-review/history.sqlite3`. Set `REVIEW_HOME` to choose another directory. Projects are grouped by resolved directory path. Keep the database private. It can include filenames, questions, decisions, and source excerpts.
 
