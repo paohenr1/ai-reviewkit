@@ -146,7 +146,7 @@ async def check_execution(root, state):
             vault = state / "vault"
             server = review_mcp.build_server(root, "billing", limits=(100000000,)*3, memory=True, vault=vault)
             note = vault / "ReviewKit-mcp-billing-memory.md"
-            assert "Unverified candidates (0)" in note.read_text(encoding="utf8")
+            assert "Unverified candidates" not in note.read_text(encoding="utf8")
             request = dict(view="resume", id=waiting["resume"])
             result = (await server.call_tool("history", request))[1]
             assert "Unverified candidates (1)" in note.read_text(encoding="utf8")

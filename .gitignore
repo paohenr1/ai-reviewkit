@@ -2,6 +2,7 @@
 /*
 !/*.py
 !/*.md
+/AGENTS.override.md
 !/*.ps1
 !/LICENSE
 !/requirements.txt
