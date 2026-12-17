@@ -2,6 +2,8 @@
 param(
     [string]$Python = 'python',
     [ValidatePattern('^[a-z0-9-]{1,64}$')][string]$ProjectId = 'ai-reviewkit',
+    [string]$ProjectRoot = $PSScriptRoot,
+    [switch]$Hooks,
     [switch]$Cloud,
     [switch]$Memory,
     [switch]$JevLessons,
@@ -10,6 +12,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$ProjectRoot = (Resolve-Path -LiteralPath $ProjectRoot).Path
+if (-not (Test-Path -LiteralPath $ProjectRoot -PathType Container)) { throw 'Choose a project folder.' }
+if ($Hooks -and $SkipCodex) { throw 'Hooks require Codex registration.' }
+if ($ProjectRoot -ne $PSScriptRoot -and !$PSBoundParameters.ContainsKey('ProjectId')) {
+    throw 'Specify a unique -ProjectId for your project.'
+}
+if ($Hooks) { $Memory = $true }
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $runtime = Join-Path $PSScriptRoot '.venv/Scripts/python.exe'
@@ -39,15 +48,15 @@ try {
     $existing = $servers | ConvertFrom-Json | Where-Object { $_.name -eq $ProjectId }
     $server = Join-Path $PSScriptRoot 'review_mcp.py'
     if ($existing) {
-        if ($existing.transport.args -notcontains $server) {
+        if ($existing.transport.args -notcontains $server -or $existing.transport.args -notcontains $ProjectRoot) {
             throw "The name $ProjectId is already in use. Choose a different -ProjectId."
         }
-        if ($existing.transport.args -contains '--allow-development' -or $LimitsUSD -or $Memory -or $JevLessons) {
+        if ($existing.transport.args -contains '--allow-development' -or $LimitsUSD -or ($Memory -and $existing.transport.args -notcontains '--memory') -or $JevLessons -or ($Cloud -and $existing.transport.args -notcontains '--cloud')) {
             throw "Existing connection unchanged. Update the registered server arguments directly."
         }
         Write-Output "Kept the existing $ProjectId connection and its settings."
     } else {
-        $options = @('-B', $server, '--root', $PSScriptRoot, '--project-id', $ProjectId)
+        $options = @('-B', $server, '--root', $ProjectRoot, '--project-id', $ProjectId)
         if ($Cloud) { $options += '--cloud' }
         if ($Memory -or $JevLessons) { $options += '--memory' }
         if ($JevLessons) { $options += @('--allow-jev', '--jev-lessons') }
@@ -61,6 +70,10 @@ try {
         & codex mcp add $ProjectId -- $runtime @options
         if ($LASTEXITCODE) { throw 'Codex registration failed.' }
         Write-Output "Registered $ProjectId. Start a new Codex session to load it."
+    }
+    if ($Hooks) {
+        & $runtime -B review_hooks.py --install
+        if ($LASTEXITCODE) { throw 'Hook installation failed.' }
     }
 } finally {
     Pop-Location

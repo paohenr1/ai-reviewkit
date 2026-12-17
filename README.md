@@ -1,5 +1,9 @@
 # AI ReviewKit
 
+[Install the local Codex plugin](PLUGIN.md) to add guided memory and review
+workflows. Reuse existing ReviewKit connections or build a local setup with
+one shared listener and paid execution disabled.
+
 ReviewKit helps coding assistants delegate investigations, design work,
 proposed edits and independent reviews. Choose a model directly or let
 ReviewKit route the task. Inspect costs before spending, reuse completed
@@ -39,7 +43,7 @@ Set-Location ai-reviewkit
 ./install.ps1
 ```
 
-The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `ai-reviewkit`. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. For other projects you can use the CLI with `--project` or configure a separate MCP root.
+The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `ai-reviewkit`. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. To use your own project instead, run `./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks` from the ReviewKit checkout. Choose your own directory and project ID. Local reminders work without an API key.
 
 Use `./install.ps1 -SkipCodex` for tests without registration. To register a shared project, first follow the [shared ledger setup](worker/README.md), then run `./install.ps1 -ProjectId sample -Cloud` with your authorized project name. Existing connections keep their settings. Use a different project ID for a second connection.
 
@@ -127,6 +131,8 @@ python -B review_mcp.py --root examples --project-id demo
 | `delegate` | Prepare, reuse or submit a task within configured limits. |
 | `route` | Recommend a model without loading history, evidence or project memory. |
 | `inspect` | Preview a task or pass just its `id` to inspect the outgoing request. |
+| `learn` | Propose a reusable lesson without delegating work. |
+| `recall` | Retrieve relevant project lessons locally. |
 | `feedback` | Record the outcome of a delegation or verify a candidate lesson independently. |
 | `history` | List local summaries, inspect project learning with `view="memory"` or retrieve a pending response with `view="resume"` and its ID. Cloud clients can select `view` of `shared`, `budget` or `show` with an ID. |
 
@@ -208,9 +214,90 @@ an existing test and its observed result or explicit confirmation. Use
 `outcome="rejected"` to discard it. Never interrupt users or run tests
 solely for feedback. The agent attests to the evidence. ReviewKit does
 not execute tests. Verified lessons become active only in that project.
-Candidates stay local, do not enter prompts and expire after 30 days.
+Candidates stay local, do not enter prompts and expire after seven days.
 The lesson stores a verification summary and source ID. Review history
 may separately contain excerpts and answers.
+
+### Learn from ordinary work
+
+Start the project MCP with `--memory`. A lesson can come from a verified fix,
+a correction or a design decision even if you never delegated the work.
+
+1. Call `learn(lesson="For collector reuse, invalidate on source input changes because unrelated edits leave the cached result valid.")`.
+   The default domain is `engineering`. Use `domain="finance"` for financial guidance.
+2. Inspect the returned ID and related lessons. Repeating a pending suggestion
+   returns its existing ID. An exact duplicate of an active or retired lesson
+   does not create a candidate. Resolve conflicting advice before verification.
+3. Call `feedback(id=ID, outcome="verified", verification="An unrelated edit preserved the cache. A changed source triggered a new read.")`
+   only after observing that result. Reject incorrect proposals. Leave
+   uncertain ones to expire. The server never runs a check on your behalf.
+4. Use `recall(task="Investigate collector cache invalidation")` for up to
+   three matches. Engineering recall includes active project regression
+   checks. Both domains search their own project guidance by topic words
+   first, then try local MiniLM if available when no words qualify.
+   The query is not stored. No model service or spending limit is required.
+
+Keep the scope, decision and known reason together. Describe the observed
+result separately in feedback. ReviewKit rejects a verbatim restatement
+as verification and treats a copied collection check as a duplicate.
+The caller still has to judge whether the observation supports the rule.
+
+Keep lessons and verification summaries at most 600 characters each. Remove
+private data first. Pattern checks catch only some secrets. Verified guidance
+may be included in later model requests. With lesson synchronization enabled,
+verification also shares the lesson and evidence with the project.
+
+### Optional Codex reminders
+
+Install the optional listener once per Codex user. For example, after the
+Windows installation, register a local project with memory enabled.
+
+```powershell
+./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks
+```
+
+For an existing connection, run the following with the Python environment
+that has ReviewKit installed.
+
+```sh
+python -B review_hooks.py --install
+```
+
+Restart Codex and review the three user hooks under Settings > Hooks.
+[Codex requires trust](https://developers.openai.com/codex/hooks/) for each
+definition. Repeating setup preserves existing entries. If upgrading from
+project command hooks, remove just the old ReviewKit entries once the new
+listener is verified. Disable the user hooks to stop reminders.
+
+The listener reads enabled local ReviewKit registrations in the user
+`config.toml` on startup. Each needs an absolute path to this checkout's
+`review_mcp.py`, an absolute `--root`, a unique `--project-id` and
+`--memory`. For a wrapper, pass `--adapter /absolute/path/to/launcher.py`
+at installation. Add another project with its own root and ID and restart
+Codex. The hook definitions stay the same. Ambiguous roots are skipped.
+A cloud registration uses the local cache of the corresponding project.
+
+These are user-wide hooks. Codex sends prompts, matching tool inputs and
+results, and final messages to the local listener, including in unregistered
+folders. It checks the working directory before opening project memory.
+No hook event is sent to a provider or stored as a transcript. The listener
+requires a connected MCP server. If unavailable, Codex can continue without
+reminders.
+
+- Prompt submission looks up engineering lessons by topic locally and can
+  suggest checking a correction. Treat recalled text as reference material.
+- After a delegation or history lookup, the hook can flag pending feedback.
+  A failed test command followed by the same successful command can prompt
+  a lesson when the client supplies a numeric exit code.
+- A final message mentioning a root cause or regression can leave one reminder
+  for the next substantive prompt. The hook never blocks completion.
+
+The hooks ignore other roots and nested Git projects. They retain no prompts,
+commands, responses or transcripts. Up to 512 short-lived hashes per project
+suppress repeats for up to seven days. Expiry or eviction can allow another
+reminder. The activity report reads completed work from the local review ledger
+even when hooks were never installed. Its recall count measures requests that
+returned guidance, not whether the guidance proved useful.
 
 ## Reuse and prompt costs
 
@@ -296,7 +383,7 @@ Older records show the last surviving explanation with an unknown time (`null`).
 ## History and lessons
 
 Call `history(view="usage")` for the last seven days of new MCP submissions
-on this device. Each model has separate rows for requests with and without
+on this device. Each role and model has separate rows for requests with and without
 lesson text. The report counts a resumed request once. Previews, handoffs
 before submission and cached replays add no submissions. Tracking starts
 at upgrade. OpenAI costs exclude unpriced requests and TypeSafe charges.
@@ -313,16 +400,55 @@ AI ReviewKit stores history in `~/.local-review/history.sqlite3`. Set `REVIEW_HO
 
 After a completed review, save a rule you have verified with `python review.py lesson ID "Rule" --basis test --evidence "Test and observed result"`. Choose `test`, `independent`, or `user` according to how you checked the rule. AI ReviewKit records your evidence without running the test.
 
-The next request includes up to ten recent active lessons in its domain. Code and project reviews share the engineering domain. Finance is separate. Use `--shared` only for lessons safe to include in other projects' requests. Inspect lessons with `python review.py lessons` and retire one from its original project with `python review.py retire NUMBER`.
+Ordinary memory-enabled MCP requests include up to three matches, giving
+eligible archive checks priority over guidance. Hooks and explicit recall
+use the same limit. File context can affect check ranking during delegation.
+Only delegation can include explicitly shared guidance from another project.
+The opt-in Jev selector has its own policy. Standalone CLI reviews retain
+up to ten recent lessons plus matching archive checks. Code and project
+reviews share the engineering domain. Finance guidance is separate.
+Use `--shared` only for lessons safe to include in other projects' requests.
+Inspect lessons with `python review.py lessons` and retire one from its
+original project with `python review.py retire NUMBER`.
 
 ### Read memory activity or export a note
 
-With MCP memory enabled, call `history(view="memory")`. The report lists
-active project lessons with evidence and source IDs, then unverified
-candidates. The seven-day counts cover local proposals, verified feedback,
+With MCP memory enabled, call `history(view="memory")`. Each active and
+retired item has a `kind`. The Markdown report groups active items by kind.
+
+- **Project guidance** (`guidance`) describes a decision and when it applies.
+  Keep the principle and its project limits together in the lesson. Record
+  the observed result separately as evidence. For example, “For the billing
+  export, round after summing because individual lines can contain fractional
+  cents.” A test showing two half cents produce one cent supports that rule.
+- **Regression checks** (`check`) describe a test to perform. For example,
+  “Compare rounding before and after adding two half cents.” The title and
+  source identify the case. A check alone cannot establish the result.
+  Active checks include the component. Retired checks have a null component.
+  The legacy `evidence` field on a check repeats its title.
+
+Candidates stay separate until verified. The seven-day counts cover local proposals, verified feedback,
 rejections, retirements and lesson inclusions in completed requests.
 Previews and cached replays add no inclusions. One request can include
 several lessons. Frequency alone cannot establish quality or savings.
+
+### Evaluate recall during ordinary work
+
+The prompt hook names the project feedback tool. Explicit `recall` returns
+a `lookup` ID and `lesson_numbers` in the same order as `lessons`. When the
+outcome is known, call `feedback(id=lookup, lesson_number=number, outcome="useful")`
+if a suggestion changed a decision, or use `ignored` if you deliberately set
+it aside. Leave uncertain suggestions unrated. Use `missed` for an omitted
+active lesson identified later from the same project and domain. An empty
+explicit recall also provides a lookup ID. Empty prompt hooks stay silent.
+
+The first rating for each lookup and lesson stands. Ratings stay local for
+seven days and do not change ranking or activate lessons. The ledger keeps
+project, domain, lookup ID, lesson number, time and outcome without prompt
+text. The memory report shows counts per lesson and totals by outcome.
+`useful_learned_rules` counts distinct feedback or synced lessons reported
+useful at least once during that window. A rating is the caller's assessment.
+It cannot establish transfer across projects or prove an unreported miss.
 
 Use the same `REVIEW_HOME` as the server. For a local MCP project named
 `billing`, run the following from a private directory with the path to
@@ -684,7 +810,7 @@ startup and after successful activation. It includes prior verified feedback
 for that project. Candidates and source files stay local. All project members
 can read these notes and supply verification. Only enable this in a trusted
 group. A failed upload reports `sync=pending` and retries at the next startup.
-Restart other clients to refresh their local copy. Feedback retirements
+Use `history(view="sync")` on an enabled client to retry or refresh its local copy. Feedback retirements
 and restores use increasing revisions so older copies cannot undo a newer
 decision. Update both clients before using restore. Published notes remain
 in D1. Collection and manually imported note decisions are device-local.

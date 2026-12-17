@@ -30,15 +30,16 @@ def dollars(value):
 def usage(db, project):
     """Count each new submission once, including requests awaiting reconciliation."""
     groups = {}
-    for model, lessons, status, cost, tokens, outcome in db.execute("""
-        SELECT json_extract(body,'$.spec.model'), json_extract(body,'$.rounds[0].delegation.lessons'),
+    for role, model, lessons, status, cost, tokens, outcome in db.execute("""
+        SELECT json_extract(body,'$.spec.role'), json_extract(body,'$.spec.model'),
+               json_extract(body,'$.rounds[0].delegation.lessons'),
                json_extract(body,'$.rounds[0].status'), json_extract(body,'$.rounds[0].cost'),
                coalesce(json_extract(body,'$.spec.routing.input_tokens'),0),
                json_extract(body,'$.rounds[0].delegation.outcome')
         FROM reviews WHERE project=? AND json_type(body,'$.rounds[0].delegation')='object'
         AND datetime(json_extract(body,'$.rounds[0].started'))>=datetime('now','-7 days')""", (project,)):
-        key = model, bool(lessons)
-        group = groups.setdefault(key, dict(model=model, lessons_included=bool(lessons), submitted=0,
+        key = role, model, bool(lessons)
+        group = groups.setdefault(key, dict(role=role, model=model, lessons_included=bool(lessons), submitted=0,
             completed=0, accepted=0, reworked=0, discarded=0, unknown=0, unpriced=0, units=0, jev_tokens=0))
         group["submitted"] += 1
         group["units"] += cost or 0
@@ -57,7 +58,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
     if jev_lessons and not (memory and allow_jev):
         raise ValueError("--jev-lessons requires --memory and --allow-jev")
     server = FastMCP("AI ReviewKit")
-    ranker = LessonRanker() if jev_lessons else None
+    ranker = LessonRanker() if memory else None
     namespace = ("cloud:" if shared else "mcp:") + project
 
     if sync_lessons:
@@ -121,7 +122,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         return execute(role, action=action, task=task, files=files, answer=answer, model=model, mode=mode,
                        review_type=review_type, approve_jev=mode == "intelligent", cache=cache,
                        background=role == "develop" if background is None else background,
-                       fresh=fresh, blind=blind, learning=memory, lesson_ranker=ranker)
+                       fresh=fresh, blind=blind, learning=memory, lesson_ranker=ranker if jev_lessons else None)
 
     @server.tool()
     def delegate(task: str, files: list[str], role: Role = "develop", action: Action | None = None,
@@ -164,9 +165,39 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         return prepare(task, files, role, action, answer, model, mode, review_type, cache, fresh, blind, background)
 
     @server.tool()
-    def feedback(id: str, outcome: Literal["verified", "rejected", "accepted", "reworked", "discarded"],
-                 verification: str = "") -> dict[str, Any]:
+    def learn(lesson: str, domain: Literal["engineering", "finance"] = "engineering") -> dict[str, Any]:
+        """Propose one reusable rule from ordinary work. State when it applies, the decision and why
+        if known. Preserve exceptions. Skip test instructions, guesses, generic advice and private data.
+        Verify the rule separately with feedback using an observed outcome."""
+        if not memory:
+            return dict(status="disabled")
+        with closing(review.db_open()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            with db:
+                result = review.propose(db, namespace, domain, lesson)
+            if result["status"] == "proposed":
+                result["related"] = review.recall(db, namespace, lesson, domain, track=False)
+                refresh(db, result)
+            return result
+
+    @server.tool()
+    def recall(task: str, domain: Literal["engineering", "finance"] = "engineering") -> dict[str, Any]:
+        """Find local lessons. lesson_numbers align with lessons. Rate known outcomes via feedback
+        with id=lookup and lesson_number. For missed use an omitted number from history(memory)."""
+        if not memory:
+            return dict(status="disabled")
+        with closing(review.db_open()) as db:
+            receipt = {}
+            lessons = review.recall(db, namespace, task, domain, ranker, receipt=receipt)
+            return dict(lessons=lessons, **receipt)
+
+    @server.tool()
+    def feedback(id: str, outcome: Literal["verified", "rejected", "accepted", "reworked", "discarded",
+                                            "useful", "ignored", "missed"],
+                 verification: str = "", lesson_number: int | None = None) -> dict[str, Any]:
         """Record whether a fresh delegation was accepted, reworked or discarded.
+        For recall use id=lookup and lesson_number. Useful changed a decision, ignored was
+        consciously set aside, missed was an omitted lesson discovered later. Skip unknowns.
         Separately verify or reject a lesson only with existing evidence (test and observed result
         or user confirmation). Never interrupt the user or run extra tests for feedback."""
         if outcome in ("accepted", "reworked", "discarded"):
@@ -182,6 +213,10 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         if not memory:
             return dict(status="disabled")
         with closing(review.db_open()) as db:
+            if outcome in ("useful", "ignored", "missed"):
+                result = review.rate_recall(db, namespace, id, lesson_number, outcome)
+                refresh(db, result)
+                return result
             result = review.feedback(db, namespace, id, outcome, verification)
             if sync_lessons and result["status"] == "activated":
                 try:
@@ -193,11 +228,20 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
             return result
 
     @server.tool()
-    def history(view: Literal["local", "shared", "budget", "show", "resume", "memory", "usage"] = "local",
+    def history(view: Literal["local", "shared", "budget", "show", "resume", "memory", "usage", "sync"] = "local",
                 id: str | None = None) -> dict[str, Any]:
         """List records, resume a response, or read shared history or budget.
         Use usage for seven days of delegation costs and outcomes by model and lesson inclusion.
-        Use memory for active lessons, unverified candidates and seven days of local activity."""
+        Use memory for active lessons, unverified candidates and seven days of local activity.
+        Use sync only to exchange verified feedback and retirements with an enabled cloud project."""
+        if view == "sync":
+            if not sync_lessons:
+                return dict(status="disabled")
+            with closing(review.db_open()) as db:
+                cloud.sync_lessons(db, project)
+                result = dict(status="synced")
+                refresh(db, result)
+                return result
         if view == "usage":
             with closing(review.db_open()) as db:
                 return usage(db, namespace)

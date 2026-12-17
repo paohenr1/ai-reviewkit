@@ -170,6 +170,31 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(self.command(*cmd, *args, "Indirect issue", "--blind")["checks"], [])
             self.assertEqual(len(self.command(*cmd, *args, "Check closing price")["checks"]), 2)
 
+    def test_activity_distinguishes_guidance_from_regression_checks(self):
+        self.enable_cases()
+        draft = self.preview()
+        self.execute(draft)
+        self.command("lesson", draft["id"], "For invoice totals, round only after summing.",
+                     "--basis", "test", "--evidence", "Two half cents produced one cent.")
+        report = self.command("activity")
+        rule, check = report["active"]
+        self.assertEqual(rule["kind"], "guidance")
+        self.assertEqual(check["kind"], "check")
+        self.assertEqual(check["component"], "quotes")
+        self.assertEqual(check["title"], "Closing price units")
+        rendered = review.activity_markdown(report)
+        guidance, checks = rendered.split("## Regression checks (1)")
+        self.assertIn("## Project guidance (1)", guidance)
+        self.assertIn("Two half cents produced one cent.", guidance)
+        self.assertNotIn("Compare price units", guidance)
+        self.assertIn("quotes · Closing price units", checks)
+        self.assertIn("Compare price units 0", checks)
+        self.assertNotIn("HIDDEN ANSWER", rendered)
+        self.command("retire", str(check["number"]))
+        retired = self.command("activity")
+        self.assertEqual(retired["retired"][0]["kind"], "check")
+        self.assertNotIn("## Regression checks (1)", review.activity_markdown(retired))
+
     def test_collection_lifecycle_and_replay(self):
         self.enable_cases()
         args = ("code", "example.py", "--task", "Check closing price units")

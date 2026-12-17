@@ -7,6 +7,19 @@ Check whether the connected ReviewKit server serves this project. Follow
 the developer's scope, sharing and spending instructions. Leave routine
 work local. Consider delegation before doing the same investigation yourself.
 
+When memory is enabled, use `recall` for prior project guidance if the current
+task needs it. For a reusable discovery made without delegation, use `learn`
+once. State when the rule applies, what to do and why if known. Preserve
+exceptions. Verify it through `feedback` with the observed result. A test
+instruction alone cannot establish the result. Omit private details and
+routine successes.
+
+When a hook or recall returns a lookup ID, use the matching project's
+`feedback` with that ID and lesson number if the lesson changed a decision
+(`useful`) or was deliberately set aside (`ignored`). Report `missed` only
+when ordinary work reveals an omitted applicable lesson. Leave unknowns
+unrated. Never interrupt work to collect ratings.
+
 Call `delegate` with a concrete task and the smallest relevant set of safe,
 project-relative files. Respect an explicit model choice. Default to
 `investigate`, use `design` for tradeoffs and `implement` for proposed edits.

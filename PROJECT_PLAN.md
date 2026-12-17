@@ -1,6 +1,6 @@
 # ReviewKit project plan
 
-Updated December 16, 2026
+Updated December 17, 2026
 
 ## Goal
 
@@ -24,20 +24,25 @@ token saved is only a financial saving when it changes the developer's bill.
 
 ## Delivery status
 
+The local [Codex plugin](PLUGIN.md) supports existing registrations and
+new local projects. The standalone build binds the checkout and Python
+runtime on the target computer. Marketplace publication and transferring
+an installed runtime between computers remain outside this build.
+
 | Area | State |
 | --- | --- |
 | Router | Published in commit `1a4dc59`. Fixed choices run offline. Jev requires opt-in. |
 | Agent interface | PR #8 merged `delegate`, `inspect`, `route`, `feedback`, `history`. Historical preparation stays in the CLI. |
 | Spending | Local per-task, daily and monthly checks plus an optional shared Worker cap. TypeSafe usage is separate. |
-| Memory | Local SQLite by default when enabled. Candidates expire after 30 days. Verified feedback activates in the same project. D1 synchronization is opt-in. |
+| Memory | Local SQLite by default when enabled. Candidates expire after seven days. Verified feedback activates in the same project. D1 synchronization is opt-in. |
 | Memory reporting | PR #9 added activity and Markdown export. Local follow-up adds retired lessons, opt-in automatic project notes and read-only D1 catalogs for Obsidian. Inclusion counts measure exposure only. |
 | Lesson lifecycle | Activated collections, notes and feedback use local lesson numbers and shared retirement, restore, replacement and local removal controls. Topic indexes reference the lesson text. D1 retains verified source bundles and append-only notes with different access grants. Only opted-in feedback synchronizes status across devices. |
 | Storage migration | Completed. Verified 64 compact lessons across two isolated projects. Rechecked retrieval after retiring R2 without a backup. Raw source evidence was not copied into D1. |
-| Retrieval | Active lessons use the ten most recent eligible entries by domain. Archive checks have separate topic matching and optional local semantic fallback. Direct embeddings and hybrid ranking remain experiments. |
+| Retrieval | Ordinary MCP requests, prompt hooks and local recall prioritize matching checks and fill remaining slots with relevant guidance, up to three items. CLI reviews retain recent lessons. Direct embeddings remain experimental. |
 
 ## General-purpose learning design
 
-Proposed for evaluation. The goal is to avoid repeated investigation,
+The goal is to avoid repeated investigation,
 clarifications and corrections when earlier work established a fact that
 changes a later decision. Router-only operation stays independent. Nexus is
 one evaluation project. Its conventions and reviewer workflow belong there.
@@ -50,11 +55,23 @@ one evaluation project. Its conventions and reviewer workflow belong there.
 | Fixed component, setting, units and limit | Easy to check for configuration changes | Poor fit for design decisions, workflows and exceptions |
 | Short statement of context, lesson and reason | Explains when a fact applies across kinds of work | Requires judgment about relevance and supporting evidence |
 
-Try the third design inside the existing optional lesson string. Keep the
+Use the third design inside the existing optional lesson string. Keep the
 600-character limit. Context, lesson and reason are writing guidance.
 Omit an unknown reason. Include identifiers, units, versions or exceptions
 only when they change the decision. Keep project, origin, verification
 and retirement in existing metadata. Existing lessons remain readable.
+
+The activity report distinguishes project guidance from regression checks
+using the existing collection origin. Keep a principle and its application
+in one scoped statement so they share verification, retirement and project
+permissions. Separate linked records would require coordinating those
+decisions. Relabeling every check as guidance would promote test instructions
+without an observed result. Neither approach is needed for reporting.
+
+For an existing check, consult its source and verify the actual outcome
+before proposing a scoped rule. Keep the original check and its source ID.
+The title identifies the topic and cannot serve as proof. This distinction
+does not change retrieval, sharing, stored records or request fingerprints.
 
 Suggested instruction for the memory-enabled model
 
@@ -673,6 +690,14 @@ before making a savings claim or changing the routing default.
 
 ## Remaining acceptance checks
 
+### Continuous evaluation
+
+Local recall feedback records explicit outcomes separately from exposure.
+Count distinct learned rules marked useful alongside per-lookup outcomes.
+Check the seven-day memory report on each client after reconnecting.
+Keep unknowns separate from deliberate rejections. Investigate repeated
+misses against held-out prompts before changing selection or ranking.
+
 ### 1. Measure the actual cost of delegation
 
 Run matched tasks on a primary agent alone and through delegated execution.
@@ -693,7 +718,7 @@ requires evidence of a speed, scale or cost benefit.
 
 ### 3. Roll out and verify
 
-Update the second client with the five-tool interface. Reconnect each
+Update the second client with the seven-tool interface. Reconnect each
 project under its own ID. Verify approved lessons, project isolation,
 retirement and offline operation on separate physical devices. Confirm
 the chosen spending policy before enabling execution on a new client.

@@ -147,7 +147,8 @@ def sync_lessons(db, project):
             pending.append(dict(domain=domain, summary=f"reviewkit/{state}/{origin}{suffix}",
                                 evidence=evidence, lessons=[text]))
         for origin, (revision, note) in remote.items():
-            if origin in local or revision % 2:
+            db.execute("DELETE FROM candidates WHERE project=? AND origin=?", (namespace, origin))
+            if origin in local:
                 continue
             added = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
                 SELECT ?,?,0,?,?,'synced',? WHERE NOT EXISTS
@@ -156,6 +157,8 @@ def sync_lessons(db, project):
                  namespace,note["domain"],note["lessons"][0]))
             if added.rowcount and revision:
                 db.execute("INSERT INTO lesson_versions VALUES(?,?)", (added.lastrowid, revision))
+                if revision % 2:
+                    db.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP WHERE id=?", (added.lastrowid,))
     for note in pending:
         request(project, "notes/" + engine.fingerprint(note)[:16], note)
 
