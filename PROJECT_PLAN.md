@@ -27,9 +27,10 @@ token saved is only a financial saving when it changes the developer's bill.
 | Area | State |
 | --- | --- |
 | Router | Published in commit `1a4dc59`. Fixed choices run offline. Jev requires opt-in. |
-| Agent interface | Local implementation of `delegate`, `inspect`, `route`, `feedback`, `history`. Historical preparation stays in the CLI. |
+| Agent interface | PR #8 merged `delegate`, `inspect`, `route`, `feedback`, `history`. Historical preparation stays in the CLI. |
 | Spending | Local per-task, daily and monthly checks plus an optional shared Worker cap. TypeSafe usage is separate. |
 | Memory | Local SQLite by default when enabled. Candidates expire after 30 days. Verified feedback activates in the same project. D1 synchronization is opt-in. |
+| Memory reporting | `history(view="memory")` shows current lessons, pending candidates and seven days of local activity. The CLI can export a private Markdown snapshot for Obsidian. SQLite remains authoritative. Inclusion counts measure exposure only. |
 | Storage migration | Completed. Verified 64 compact lessons across two isolated projects. Rechecked retrieval after retiring R2 without a backup. Raw source evidence was not copied into D1. |
 | Retrieval | Active lessons use the ten most recent eligible entries by domain. Archive checks have separate topic matching and optional local semantic fallback. Direct embeddings and hybrid ranking remain experiments. |
 

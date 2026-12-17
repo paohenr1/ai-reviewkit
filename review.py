@@ -63,6 +63,8 @@ def cli():
     s.add_argument("id")
     s.add_argument("--confirm", required=True, help="Full fingerprint from notes")
     sub.add_parser("lessons")
+    sub.add_parser("activity", help="Show local project memory and seven days of activity").add_argument(
+        "--markdown", action="store_true", help="Print a Markdown snapshot for a private notebook")
     for name in ("show", "payload", "resume", "run", "respond", "verify", "lesson", "outcomes"):
         s = sub.add_parser(name)
         s.add_argument("id")
@@ -98,6 +100,9 @@ def db_open():
         CREATE TABLE IF NOT EXISTS lessons(
           id INTEGER PRIMARY KEY, project TEXT, domain TEXT, shared INTEGER, origin TEXT,
           text TEXT, basis TEXT, evidence TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP, retired TEXT);
+        CREATE TABLE IF NOT EXISTS memory_events(
+          project TEXT, kind TEXT, lesson_id INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP);
+        DELETE FROM memory_events WHERE created < datetime('now','-7 days');
     """)
     db.execute("DELETE FROM candidates WHERE expires<=CURRENT_TIMESTAMP")
     return db
@@ -186,9 +191,55 @@ def feedback(db, project, origin, outcome, verification):
             number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
                 VALUES(?,?,0,?,?,'feedback',?)""",(project,domain,origin,lesson,verification)).lastrowid
             result = dict(status="activated", lesson=number)
+    else:
+        db.execute("INSERT INTO memory_events(project,kind) VALUES(?,'rejected')", (project,))
     db.execute("DELETE FROM candidates WHERE project=? AND origin=?", (project,origin))
     db.commit()
     return result
+
+
+def memory_activity(db, project):
+    now, since = db.execute("SELECT CURRENT_TIMESTAMP, datetime('now','-7 days')").fetchone()
+    proposed, rejected = db.execute("""SELECT count(*) FILTER(WHERE kind='proposed'),
+        count(*) FILTER(WHERE kind='rejected') FROM memory_events
+        WHERE project=? AND created>=?""", (project, since)).fetchone()
+    uses = dict(db.execute("""SELECT lesson_id,count(*) FROM memory_events
+        WHERE project=? AND created>=? AND kind='included' GROUP BY lesson_id""", (project, since)))
+    verified, retired = db.execute("""SELECT count(*) FILTER(WHERE basis='feedback' AND created>=?),
+        count(*) FILTER(WHERE retired>=?) FROM lessons WHERE project=?""", (since, since, project)).fetchone()
+    active = [dict(number=num, domain=domain, text=text, basis=basis, origin=origin, evidence=evidence,
+                   created=created, inclusions=uses.get(num, 0))
+              for num, domain, text, basis, origin, evidence, created in db.execute("""
+                  SELECT id,domain,text,basis,origin,evidence,created FROM lessons
+                  WHERE project=? AND retired IS NULL ORDER BY id DESC""", (project,))]
+    pending = [dict(origin=origin, text=text, expires=expires) for origin, text, expires in db.execute(
+        "SELECT origin,lesson,expires FROM candidates WHERE project=? AND expires>? ORDER BY expires", (project, now))]
+    return dict(project=project, as_of_utc=now, active=active, pending=pending,
+                week=dict(proposed=proposed, verified=verified, rejected=rejected,
+                          retired=retired, inclusions=sum(uses.values())),
+                note="Proposals, rejections and inclusions are counted only since this device started tracking them.")
+
+
+def activity_markdown(report):
+    def plain(value):
+        # Render model and user text literally, including Obsidian links and embeds.
+        return "".join(c if c.isalnum() or c in " .,:;()-_/'" else f"&#{ord(c)};" for c in " ".join(value.split()))
+
+    week = report["week"]
+    lines = ["# ReviewKit memory", "", f"**{plain(report['project'])}** · {report['as_of_utc']} UTC",
+             "", "## Last seven days", "",
+             f"{week['proposed']} proposed · {week['verified']} verified · {week['rejected']} rejected · "
+             f"{week['retired']} retired · {week['inclusions']} lesson inclusions in completed requests",
+             "", report["note"], "", f"## Active lessons ({len(report['active'])})"]
+    for item in report["active"]:
+        lines.extend(["", f"### Lesson {item['number']} · {plain(item['domain'])}", "", plain(item["text"]), "",
+                      f"**Evidence** — {plain(item['evidence'])}", "",
+                      f"{item['created']} UTC · {plain(item['basis'])} · {plain(item['origin'])} · "
+                      f"{item['inclusions']} inclusions in the last seven days"])
+    lines.extend(["", f"## Unverified candidates ({len(report['pending'])})", ""])
+    for item in report["pending"]:
+        lines.append(f"- {plain(item['text'])} (expires {item['expires']} UTC)")
+    return "\n".join(lines)
 
 
 class LessonRoutingError(Exception):
@@ -222,7 +273,7 @@ def matching_review(db, project, root, spec, checks):
             continue
         if saved.get("routing", {}).get("retrieval") == "unavailable":
             continue
-        context = active_lessons(db, project, saved, checks)
+        context, _ = active_lessons(db, project, saved, checks)
         payload, _, _ = e.prepare(root, saved, context)
         item = old["rounds"][0]
         if item["digest"] == e.fingerprint(payload):
@@ -234,17 +285,21 @@ def matching_review(db, project, root, spec, checks):
 
 def active_lessons(db, project, spec, checks):
     if spec.get("blind") or spec.get("learning") is False:
-        return []
+        return [], []
     if "lesson_pool" in spec:
         pool = project_lessons(db, project)
         if e.fingerprint(pool) != spec["lesson_pool"]:
             raise LessonRoutingError("Project lessons changed. Prepare a new request.")
         selected = spec.get("selected_lesson")
-        return [text for text in pool if e.fingerprint(text) == selected] + checks
-    role = spec["role"]
-    domain = "finance" if role == "finance" else "engineering"
-    return [text for text, in db.execute("""SELECT text FROM lessons WHERE domain=? AND retired IS NULL
-                                            AND (shared=1 OR project=?) ORDER BY id DESC LIMIT 10""", (domain, project))] + checks
+        choice = next((text for text in pool if e.fingerprint(text) == selected), None)
+        rows = db.execute("""SELECT id,text FROM lessons WHERE project=? AND domain='engineering'
+                             AND retired IS NULL AND text=? ORDER BY id DESC LIMIT 1""", (project, choice)).fetchall()
+    else:
+        domain = "finance" if spec["role"] == "finance" else "engineering"
+        rows = db.execute("""SELECT CASE WHEN project=? THEN id END,text FROM lessons
+            WHERE domain=? AND retired IS NULL AND (shared=1 OR project=?) ORDER BY id DESC LIMIT 10""",
+            (project, domain, project)).fetchall()
+    return [text for _, text in rows] + checks, [num for num, _ in rows if num is not None]
 
 
 def summary(r):
@@ -346,6 +401,8 @@ def operate(db, root, a, transport=None, *, project=None):
                    (r["id"], project, e.encode(r)))
         db.commit()
 
+    if a.cmd == "activity":
+        return memory_activity(db, project)
     if a.cmd == "history":
         return [dict(summary(json.loads(body)), created=stamp) for body, stamp in db.execute(
             "SELECT body,created FROM reviews WHERE project=? ORDER BY rowid DESC", (project,))]
@@ -396,7 +453,7 @@ def operate(db, root, a, transport=None, *, project=None):
             spec["lesson_pool"] = e.fingerprint(pool)
             lessons = checks
         else:
-            lessons = active_lessons(db, project, spec, checks)
+            lessons, _ = active_lessons(db, project, spec, checks)
         fresh = spec["blind"] or getattr(a, "fresh", False)
         if mode == "intelligent":
             if a.cmd == "finance" and not review_type:
@@ -528,7 +585,7 @@ def operate(db, root, a, transport=None, *, project=None):
         memory, checks = review_memory.select(db, project, spec)
         if spec.get("memory") != memory:
             raise ValueError("Review memory changed. Prepare a new review.")
-        lessons = active_lessons(db, project, spec, checks)
+        lessons, lesson_ids = active_lessons(db, project, spec, checks)
     payload, sources, reserve = e.prepare(root, spec, lessons, prior)
     digest = e.fingerprint(payload)
     if creating:
@@ -616,19 +673,22 @@ def operate(db, root, a, transport=None, *, project=None):
             raise ValueError("Reconcile charge above reservation")
         accepted = {int(k) for k, v in responses.items() if v["status"] == "accepted"}
         result = e.parse(response, sources, accepted, spec.get("action"), learning=spec.get("learning"))
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
         candidate = None
         if "learning" in spec:
             text = result.pop("lesson", None)
             if (spec["learning"] and isinstance(text, str) and text.strip() and len(text) <= 600
                     and not e.sensitive(text) and not prior):
-                if not db.in_transaction:
-                    db.execute("BEGIN IMMEDIATE")
                 db.execute("INSERT INTO candidates(project,origin,domain,lesson) VALUES(?,?,?,?)",
                            (project,r["id"],domain,text.strip()))
+                db.execute("INSERT INTO memory_events(project,kind) VALUES(?,'proposed')", (project,))
                 candidate = text.strip()
         for n in dict.fromkeys(result.get("verified", [])):
             events.append(decision(n, "resolved", responses[str(n)]["reason"],
                                    datetime.now(timezone.utc).isoformat()))
+        for number in lesson_ids:
+            db.execute("INSERT INTO memory_events(project,kind,lesson_id) VALUES(?,'included',?)", (project, number))
         current.update(status="complete", result=result)
     except Exception as exc:
         current.update(status="needs_reconciliation", error=type(exc).__name__)
@@ -682,7 +742,12 @@ def main():
         return
     db = db_open()
     try:
-        print(json.dumps(operate(db, a.project.resolve(strict=True), a), ensure_ascii=not sys.stdout.isatty(), indent=2))
+        result = operate(db, a.project.resolve(strict=True), a)
+        if a.cmd == "activity" and a.markdown:
+            sys.stdout.reconfigure(encoding="utf-8")
+            print(activity_markdown(result))
+        else:
+            print(json.dumps(result, ensure_ascii=not sys.stdout.isatty(), indent=2))
     finally:
         db.close()
 

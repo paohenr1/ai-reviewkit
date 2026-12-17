@@ -74,6 +74,7 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM lessons").fetchone()[0], 0)
             self.assertEqual(review.feedback(db, "a", "valid", "verified", "sum test passed")["status"], "activated")
             self.assertEqual(db.execute("SELECT text FROM lessons").fetchall(), [("Check sum",)])
+            self.assertEqual(review.memory_activity(db, "a")["week"]["rejected"], 1)
 
     def test_period_limits_count_usage_and_outstanding_attempts(self):
         from contextlib import closing
@@ -643,6 +644,28 @@ class ReviewTest(unittest.TestCase):
         self.assertIn("Test amount", text)
         self.assertNotIn("hidden-", text)
         self.assertNotIn("private-name", text)
+
+    def test_activity_counts_completed_inclusions_only(self):
+        p = self.preview()
+        self.execute(p)
+        number = self.command("lesson", p["id"], "Check [[totals]]", "--basis", "test",
+                              "--evidence", "Fixture passed")["lesson"]
+        second = self.preview()
+        self.assertEqual(self.command("activity")["week"]["inclusions"], 0)
+        self.execute(second)
+        self.assertTrue(self.preview()["reused"])
+        report = self.command("activity")
+        self.assertEqual(report["week"]["inclusions"], 1)
+        self.assertEqual(report["active"][0]["inclusions"], 1)
+        self.assertEqual(report["active"][0]["origin"], p["id"])
+        self.assertNotIn("[[totals]]", review.activity_markdown(report))
+        self.assertEqual(self.command("--mcp-project", "other", "activity")["active"], [])
+        from contextlib import closing
+        with closing(review.db_open()) as db:
+            db.execute("UPDATE memory_events SET created=datetime('now','-8 days')")
+        self.assertEqual(self.command("activity")["week"]["inclusions"], 0)
+        self.command("retire", str(number))
+        self.assertEqual(self.command("activity")["active"], [])
 
     def test_scoped_lessons(self):
         p = self.preview()
