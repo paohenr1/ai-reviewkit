@@ -1,3 +1,4 @@
+import { compact } from "./migrate.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { test } from "node:test";
@@ -9,7 +10,7 @@ import { Miniflare } from "miniflare";
 
 test("two devices share holds across projects and honor revocation", async t => {
   const runtime = new Miniflare({ modules: true, compatibilityDate: "2026-01-01",
-    d1Databases: ["DB"], r2Buckets: ["ARCHIVE"], script: stripTypeScriptTypes(readFileSync("worker.ts","utf8")) });
+    d1Databases: ["DB"], script: stripTypeScriptTypes(readFileSync("worker.ts","utf8")) });
   t.after(() => runtime.dispose());
   const db = await runtime.getD1Database("DB");
   const schema = readFileSync("schema.sql","utf8").replace(/^--.*$/gm,"").split(";").filter(x=>x.trim());
@@ -73,35 +74,28 @@ test("two devices share holds across projects and honor revocation", async t => 
   assert.equal((await call(b,costPath,{...partial,actual:1})).status,409);
   assert.equal((await call(b,costPath,{...finish,digest:partial.digest,actual:partial.actual})).status,409);
   const collection=JSON.parse(readFileSync("../examples/cases.json","utf8"));
-  const pin=hash(JSON.stringify(collection));
-  const endpointMemory="one/memory/"+pin;
-  assert.equal((await call(a,endpointMemory,collection)).status,403);
+  collection.cases=collection.cases.filter(c=>["confirmed","corrected"].includes(c.status));
+  const raw=JSON.stringify(collection);
+  const {digest,source,body}=await compact(raw,hash(raw),collection.cases);
+  assert.equal(JSON.parse(body).cases[0].check,collection.cases[0].check);
+  assert.equal("evidence" in JSON.parse(body).cases[0],false);
+  await assert.rejects(compact(raw,hash("wrong"),collection.cases));
+  collection.cases[0].evidence[0].text="altered";
+  const damaged=JSON.stringify(collection);
+  await assert.rejects(compact(damaged,hash(damaged),collection.cases));
+  await sql("INSERT INTO lesson_sets VALUES ('one',?,?,?)",digest,source,body);
+  const lessonPath="one/memory/"+digest;
+  assert.equal((await call(a,lessonPath)).status,403);
   await sql("INSERT INTO memory_grants VALUES (?, 'one'), (?, 'one'), (?, 'two')",hash(a),hash(b),hash(b));
-  assert.equal((await call(a,"one/memory/"+hash("wrong"),collection)).status,400);
-  const damaged=structuredClone(collection);
-  damaged.cases[0].evidence[0].text="altered";
-  assert.equal((await call(a,"one/memory/"+hash(JSON.stringify(damaged)),damaged)).status,400);
-  const bucket=await runtime.getR2Bucket("ARCHIVE");
-  assert.equal((await bucket.list()).objects.length,0);
-  const path="projects/one/memory/"+pin+".json";
-  await bucket.put(path,JSON.stringify(collection));
-  assert.equal((await call(b,endpointMemory)).status,404);
-  assert.equal((await call(a,endpointMemory,collection)).status,200);
-  assert.equal((await call(b,endpointMemory,collection)).status,200);
-  assert.equal((await (await call(b,"one/memory")).json()).length,1);
-  assert.equal((await call(b,"two/memory/"+pin)).status,404);
-  await bucket.put(path,"damaged");
-  assert.equal((await call(b,endpointMemory)).status,503);
-  assert.equal((await call(a,endpointMemory,collection)).status,503);
-  await bucket.delete(path);
-  assert.equal((await call(b,endpointMemory)).status,503);
-  assert.equal((await call(a,endpointMemory,collection)).status,200);
-  assert.equal((await (await call(b,endpointMemory)).json()).content,JSON.stringify(collection));
+  assert.equal((await call(b,"two/memory/"+digest)).status,404);
+  assert.equal((await call(b,lessonPath,collection)).status,405);
+  assert.equal((await (await call(b,lessonPath)).json()).content,body);
+  assert.equal((await (await call(b,"one/memory")).json())[0].digest,digest);
   const url=await runtime.ready;
   url.hostname="127.0.0.1";
   const {stdout}=await promisify(execFile)("python",["-B","integration.py"],{
     env:{...process.env,TEST_ORIGIN:url.origin,TEST_A:a,TEST_B:b}});
   assert.match(stdout,/Shared workflow passed/);
-  assert.match(stdout,/Verified local archive/);
+  assert.match(stdout,/Verified D1 memory/);
   console.log(stdout);
 });
