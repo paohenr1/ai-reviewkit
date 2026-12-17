@@ -127,6 +127,8 @@ python -B review_mcp.py --root examples --project-id demo
 | `delegate` | Prepare, reuse or submit a task within configured limits. |
 | `route` | Recommend a model without loading history, evidence or project memory. |
 | `inspect` | Preview a task or pass just its `id` to inspect the outgoing request. |
+| `learn` | Propose a reusable lesson without delegating work. |
+| `recall` | Retrieve relevant project lessons locally. |
 | `feedback` | Record the outcome of a delegation or verify a candidate lesson independently. |
 | `history` | List local summaries, inspect project learning with `view="memory"` or retrieve a pending response with `view="resume"` and its ID. Cloud clients can select `view` of `shared`, `budget` or `show` with an ID. |
 
@@ -208,9 +210,61 @@ an existing test and its observed result or explicit confirmation. Use
 `outcome="rejected"` to discard it. Never interrupt users or run tests
 solely for feedback. The agent attests to the evidence. ReviewKit does
 not execute tests. Verified lessons become active only in that project.
-Candidates stay local, do not enter prompts and expire after 30 days.
+Candidates stay local, do not enter prompts and expire after seven days.
 The lesson stores a verification summary and source ID. Review history
 may separately contain excerpts and answers.
+
+### Learn from ordinary work
+
+Start the project MCP with `--memory`. A lesson can come from a verified fix,
+a correction or a design decision even if you never delegated the work.
+
+1. Call `learn(lesson="Invalidate the collector cache when its source inputs change.")`.
+   The default domain is `engineering`. Use `domain="finance"` for financial guidance.
+2. Inspect the returned ID and related lessons. Repeating a pending suggestion
+   returns its existing ID. An exact duplicate of an active or retired lesson
+   does not create a candidate. Resolve conflicting advice before verification.
+3. Call `feedback(id=ID, outcome="verified", verification="An unrelated edit preserved the cache. A changed source triggered a new read.")`
+   only after observing that result. Reject incorrect proposals. Leave
+   uncertain ones to expire. The server never runs a check on your behalf.
+4. Use `recall(task="Investigate collector cache invalidation")` for up to
+   three active lessons from the same project and domain. Retrieval uses
+   local MiniLM when available and falls back to matching topic words.
+   The query is not stored. No model service or spending limit is required.
+
+Keep lessons and verification summaries at most 600 characters each. Remove
+private data first. Pattern checks catch only some secrets. Verified guidance
+may be included in later model requests. With lesson synchronization enabled,
+verification also shares the lesson and evidence with the project.
+
+### Optional Codex reminders
+
+Use the same project ID and root as your MCP. Include `--cloud` only for
+a cloud project. This selects its local cache. The hooks work offline.
+
+```sh
+python -B review_hooks.py --config --root /path/to/project --project-id example
+```
+
+Merge the printed entries into the project's `.codex/hooks.json`. Keep local
+paths private. Remove any previous counter hook for this project after checking
+the replacement. Review and trust the hooks using `/hooks` in Codex.
+See [Codex hooks](https://developers.openai.com/codex/hooks/) for configuration.
+
+- Prompt submission looks up engineering lessons by topic locally and can
+  suggest checking a correction. Treat recalled text as reference material.
+- After a delegation or history lookup, the hook can flag pending feedback.
+  A failed test command followed by the same successful command can prompt
+  a lesson when the client supplies a numeric exit code.
+- A final message mentioning a root cause or regression can leave one reminder
+  for the next substantive prompt. The hook never blocks completion.
+
+The hooks ignore other roots and nested Git projects. They retain no prompts,
+commands, responses or transcripts. Up to 512 short-lived hashes per project
+suppress repeats for up to seven days. Expiry or eviction can allow another
+reminder. The activity report reads completed work from the local review ledger
+even when hooks were never installed. Its recall count measures requests that
+returned guidance, not whether the guidance proved useful.
 
 ## Reuse and prompt costs
 
@@ -296,7 +350,7 @@ Older records show the last surviving explanation with an unknown time (`null`).
 ## History and lessons
 
 Call `history(view="usage")` for the last seven days of new MCP submissions
-on this device. Each model has separate rows for requests with and without
+on this device. Each role and model has separate rows for requests with and without
 lesson text. The report counts a resumed request once. Previews, handoffs
 before submission and cached replays add no submissions. Tracking starts
 at upgrade. OpenAI costs exclude unpriced requests and TypeSafe charges.
@@ -684,7 +738,7 @@ startup and after successful activation. It includes prior verified feedback
 for that project. Candidates and source files stay local. All project members
 can read these notes and supply verification. Only enable this in a trusted
 group. A failed upload reports `sync=pending` and retries at the next startup.
-Restart other clients to refresh their local copy. Feedback retirements
+Use `history(view="sync")` on an enabled client to retry or refresh its local copy. Feedback retirements
 and restores use increasing revisions so older copies cannot undo a newer
 decision. Update both clients before using restore. Published notes remain
 in D1. Collection and manually imported note decisions are device-local.

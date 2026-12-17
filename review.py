@@ -104,7 +104,7 @@ def db_open():
           project TEXT PRIMARY KEY, pin TEXT NOT NULL, body TEXT NOT NULL, checksum TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS candidates(
           project TEXT, origin TEXT PRIMARY KEY, domain TEXT, lesson TEXT,
-          expires TEXT DEFAULT (datetime('now','+30 days')));
+          expires TEXT DEFAULT (datetime('now','+7 days')));
         CREATE TABLE IF NOT EXISTS lessons(
           id INTEGER PRIMARY KEY, project TEXT, domain TEXT, shared INTEGER, origin TEXT,
           text TEXT, basis TEXT, evidence TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP, retired TEXT);
@@ -116,11 +116,15 @@ def db_open():
           SELECT * FROM lessons l WHERE basis!='deleted' AND (basis!='collection' OR EXISTS (
             SELECT 1 FROM guidance g, json_each(g.body) item
             WHERE g.project=l.project AND json_extract(item.value,'$.number')=l.id));
+        CREATE TABLE IF NOT EXISTS recall_seen(
+          token TEXT PRIMARY KEY, project TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS memory_events(
           project TEXT, kind TEXT, lesson_id INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP);
         DELETE FROM memory_events WHERE created < datetime('now','-7 days');
     """)
+    db.execute("DELETE FROM recall_seen WHERE created < datetime('now','-7 days')")
     review_memory.migrate_inline(db)
+    db.execute("UPDATE candidates SET expires=datetime('now','+7 days') WHERE expires>datetime('now','+7 days')")
     db.execute("DELETE FROM candidates WHERE expires<=CURRENT_TIMESTAMP")
     return db
 
@@ -183,13 +187,41 @@ def check_limits(db, project, reserve, limits):
         raise BudgetExceeded("Reservation exceeds the remaining project budget")
 
 
+def private_note(text):
+    return e.sensitive(text) or re.search(
+        r"\b(?:bearer\s+\S+|(?:api[_-]?key|password|secret|token)\s*[:=]\s*\S+|gh[pousr]_[A-Za-z0-9]{20,})",
+        text, re.I)
+
+
+def propose(db, project, domain, text, origin=None):
+    text = " ".join(text.split())
+    if not text or len(text) > 600 or private_note(text):
+        raise ValueError("Supply a short lesson without private data")
+    identity = e.fingerprint(["ordinary", project, domain, text])[:16]
+    saved = db.execute("""SELECT id,retired,basis FROM lessons
+        WHERE project=? AND domain=? AND (text=? OR origin=?)""",
+        (project, domain, text, identity)).fetchone()
+    if saved:
+        return dict(status="retired" if saved[1] or saved[2] == "deleted" else "duplicate", lesson=saved[0])
+    pending = db.execute("SELECT origin FROM candidates WHERE project=? AND domain=? AND lesson=?",
+                         (project, domain, text)).fetchone()
+    if pending:
+        return dict(status="pending", id=pending[0])
+    key = origin or identity
+    db.execute("""INSERT INTO candidates(project,origin,domain,lesson,expires)
+                  VALUES(?,?,?,?,datetime('now','+7 days'))""", (project, key, domain, text))
+    db.execute("INSERT INTO memory_events(project,kind) VALUES(?,'proposed')", (project,))
+    return dict(status="proposed", id=key)
+
+
 def feedback(db, project, origin, outcome, verification):
     db.execute("BEGIN IMMEDIATE")
-    prior = db.execute("SELECT id,retired FROM lessons WHERE project=? AND origin=? AND basis='feedback'",
-                       (project, origin)).fetchone()
+    prior = db.execute("""SELECT id, retired FROM lessons WHERE project=? AND origin=?
+                          AND basis IN ('feedback','synced','deleted')""", (project, origin)).fetchone()
     if prior:
+        db.execute("DELETE FROM candidates WHERE project=? AND origin=?", (project, origin))
         db.commit()
-        return dict(status="retired" if prior[1] else "activated", lesson=prior[0])
+        return dict(status="retired" if prior[1] else "unchanged", lesson=prior[0])
     row = db.execute("SELECT domain,lesson FROM candidates WHERE project=? AND origin=? AND expires>CURRENT_TIMESTAMP",
                      (project,origin)).fetchone()
     if not row:
@@ -197,7 +229,7 @@ def feedback(db, project, origin, outcome, verification):
         return dict(status="no_candidate")
     result = dict(status="discarded")
     if outcome == "verified":
-        if not verification.strip() or len(verification) > 600 or e.sensitive(verification):
+        if not verification.strip() or len(verification) > 600 or private_note(verification):
             raise ValueError("Supply a short verification summary without private data")
         domain, lesson = row
         duplicate = db.execute("SELECT id FROM lessons WHERE project=? AND domain=? AND text=?",
@@ -218,8 +250,8 @@ def feedback(db, project, origin, outcome, verification):
 def memory_activity(db, project):
     review_memory.guidance(db, project)
     now, since = db.execute("SELECT CURRENT_TIMESTAMP, datetime('now','-7 days')").fetchone()
-    proposed, rejected = db.execute("""SELECT count(*) FILTER(WHERE kind='proposed'),
-        count(*) FILTER(WHERE kind='rejected') FROM memory_events
+    proposed, rejected, recalls = db.execute("""SELECT count(*) FILTER(WHERE kind='proposed'),
+        count(*) FILTER(WHERE kind='rejected'), count(*) FILTER(WHERE kind='recall') FROM memory_events
         WHERE project=? AND created>=?""", (project, since)).fetchone()
     uses = dict(db.execute("""SELECT lesson_id,count(*) FROM memory_events
         WHERE project=? AND created>=? AND kind='included' GROUP BY lesson_id""", (project, since)))
@@ -237,8 +269,13 @@ def memory_activity(db, project):
             active.append(item)
     pending = [dict(origin=origin, text=text, expires=expires) for origin, text, expires in db.execute(
         "SELECT origin,lesson,expires FROM candidates WHERE project=? AND expires>? ORDER BY expires", (project, now))]
+    completed = dict(db.execute("""SELECT json_extract(body,'$.spec.role'),
+        count(DISTINCT coalesce(json_extract(body,'$.rounds[0].response_id'), id))
+        FROM reviews WHERE project=? AND json_extract(body,'$.rounds[0].status')='complete'
+        AND datetime(json_extract(body,'$.rounds[0].started'))>=? GROUP BY 1""", (project, since)))
     return dict(project=project, as_of_utc=now, active=active, retired=inactive, pending=pending,
-                week=dict(proposed=proposed, verified=verified, rejected=rejected,
+                completed_by_role=completed,
+                week=dict(proposed=proposed, verified=verified, rejected=rejected, recalls=recalls,
                           retired=retired, inclusions=sum(uses.values())),
                 note="Proposals, rejections and inclusions are counted only since this device started tracking them.")
 
@@ -292,6 +329,8 @@ def activity_markdown(report, wording=None):
                 lines.append(f"- Lesson {item['number']}{successor} · {plain(item['text'])}")
     lines.extend(["", "> [!info]- Activity over the last seven days", ">",
                   "> | Activity | Count |", "> | --- | ---: |"])
+    for role, count in report.get("completed_by_role", {}).items():
+        lines.append(f"> | Completed {plain(role)} | {count} |")
     for key, value in report["week"].items():
         lines.append(f"> | {key.capitalize()} | {value} |")
     lines.extend([">", "> " + report["note"]])
@@ -331,11 +370,51 @@ class LessonRoutingError(Exception):
     """The prototype cannot safely proceed with this delegation."""
 
 
-def project_lessons(db, project):
-    rows = db.execute("""SELECT DISTINCT text FROM lessons
-                         WHERE project=? AND domain='engineering' AND retired IS NULL
-                         AND length(text) BETWEEN 1 AND 600 ORDER BY text""", (project,))
+def project_lessons(db, project, domain='engineering'):
+    rows = db.execute("""SELECT DISTINCT text FROM project_lessons
+                         WHERE project=? AND domain=? AND retired IS NULL
+                         AND length(text) BETWEEN 1 AND 600 ORDER BY text""", (project, domain))
     return [text for text, in rows if text.strip() and not e.sensitive(text)]
+
+
+def first_notice(db, project, session, value):
+    token = e.fingerprint([project, session, value])
+    if not db.execute("INSERT OR IGNORE INTO recall_seen(token,project) VALUES(?,?)", (token, project)).rowcount:
+        return False
+    db.execute("""DELETE FROM recall_seen WHERE rowid IN
+                  (SELECT rowid FROM recall_seen WHERE project=? ORDER BY rowid DESC LIMIT -1 OFFSET 512)""",
+               (project,))
+    return True
+
+
+def recall(db, project, task, domain, ranker=None, session=None, *, track=True):
+    task = task.strip()[:4000]
+    query = review_memory.terms(task) - set("please can you fix implement continue thanks okay now just help".split())
+    if len(query) < 2:
+        return []
+    review_memory.guidance(db, project)
+    pool = project_lessons(db, project, domain)
+    chosen, method = [], "unavailable"
+    if ranker and pool:
+        chosen, method = ranker.shortlist(task, pool, e.fingerprint(pool), min_score=.45)
+    if method == "unavailable":
+        def overlap(text):
+            words = review_memory.terms(text)
+            matches = len(query & words)
+            return matches / (len(query) * len(words)) ** .5 if matches >= 2 else 0
+
+        ranked = sorted(((overlap(text), text) for text in pool), reverse=True)
+        chosen = [text for score, text in ranked if score >= .20][:3]
+    if not chosen:
+        return []
+    db.execute("BEGIN IMMEDIATE")
+    with db:
+        active = set(project_lessons(db, project, domain))
+        selected = [text for text in chosen if text in active and
+                    (not session or first_notice(db, project, session, text))]
+        if selected and track:
+            db.execute("INSERT INTO memory_events(project,kind) VALUES(?,'recall')", (project,))
+        return selected
 
 
 def matching_review(db, project, root, spec, checks):
@@ -780,11 +859,9 @@ def operate(db, root, a, transport=None, *, project=None):
         if "learning" in spec:
             text = result.pop("lesson", None)
             if (spec["learning"] and isinstance(text, str) and text.strip() and len(text) <= 600
-                    and not e.sensitive(text) and not prior):
-                db.execute("INSERT INTO candidates(project,origin,domain,lesson) VALUES(?,?,?,?)",
-                           (project,r["id"],domain,text.strip()))
-                db.execute("INSERT INTO memory_events(project,kind) VALUES(?,'proposed')", (project,))
-                candidate = text.strip()
+                    and not private_note(text) and not prior):
+                if propose(db, project, domain, text, r["id"])["status"] == "proposed":
+                    candidate = text.strip()
         for n in dict.fromkeys(result.get("verified", [])):
             events.append(decision(n, "resolved", responses[str(n)]["reason"],
                                    datetime.now(timezone.utc).isoformat()))

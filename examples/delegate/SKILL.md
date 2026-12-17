@@ -7,6 +7,11 @@ Check whether the connected ReviewKit server serves this project. Follow
 the developer's scope, sharing and spending instructions. Leave routine
 work local. Consider delegation before doing the same investigation yourself.
 
+When memory is enabled, use `recall` for prior project guidance if the current
+task needs it. For a reusable discovery made without delegation, use `learn`
+once and verify the returned candidate through `feedback` only when existing
+evidence supports it. Omit private details and routine successes.
+
 Call `delegate` with a concrete task and the smallest relevant set of safe,
 project-relative files. Respect an explicit model choice. Default to
 `investigate`, use `design` for tradeoffs and `implement` for proposed edits.

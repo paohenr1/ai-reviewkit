@@ -169,7 +169,7 @@ async def check_execution(root, state):
         async def usage(server):
             return (await server.call_tool("history", {"view": "usage"}))[1]["groups"]
         group, = await usage(server)
-        assert group["unknown"] == 1 and group["submitted"] == group["completed"] == 1
+        assert group["role"] == "develop" and group["unknown"] == 1 and group["submitted"] == group["completed"] == 1
         assert group["openai_usd"] == .003 and not group["lessons_included"]
         assert not await usage(review_mcp.build_server(root, "other-project"))
         for _ in range(2):
@@ -180,11 +180,12 @@ async def check_execution(root, state):
         async def activity():
             return (await server.call_tool("history", {"view": "memory"}))[1]
         before = await activity()
+        assert before["completed_by_role"] == {"develop": 1}
         assert before["week"]["proposed"] == 1 and before["pending"][0]["text"] == proposal["lesson"]
         evidence = dict(id=result["id"], outcome="verified", verification="test_sum passed with expected 6")
         feedback = (await server.call_tool("feedback", evidence))[1]
         assert feedback["status"] == "activated"
-        assert (await server.call_tool("feedback", evidence))[1] == feedback
+        assert (await server.call_tool("feedback", evidence))[1] == dict(feedback, status="unchanged")
         after = await activity()
         assert after["week"]["verified"] == 1 and not after["pending"]
         assert after["active"][0]["evidence"] == evidence["verification"]
@@ -219,7 +220,58 @@ async def check_execution(root, state):
             result = (await shared.call_tool("delegate", dict(role="code", files=["example.py"],task="Check sum")))[1]
             assert result["result"] == clean and result["candidate"] is None
             assert remote.call_count == 2 and send.call_count == 2
+        code, = await usage(shared)
+        assert code["role"] == "code" and code["completed"] == 1
         assert (root / "example.py").read_text() == "total = 5"
+
+
+async def check_sync(root, state):
+    import review_mcp
+
+    text = "Check fiscal dates against the printed quarterly heading."
+    with patch.dict(os.environ, REVIEW_HOME=str(state)), patch("cloud.split_notes", return_value=({}, [])), \
+            patch("cloud.request", side_effect=OSError("offline")) as send:
+        server = review_mcp.build_server(root, "publish", shared=True, memory=True, sync_lessons=True,
+                                         vault=state / "vault")
+        proposal = (await server.call_tool("learn", dict(lesson=text, domain="finance")))[1]
+        assert not send.called
+        proof = dict(id=proposal["id"], outcome="verified", verification="Crossed quarter was withheld.")
+        result = (await server.call_tool("feedback", proof))[1]
+        assert result["sync"] == "pending"
+        assert (await server.call_tool("feedback", proof))[1]["status"] == "unchanged"
+        assert send.call_count == 1
+        send.side_effect = None
+        assert (await server.call_tool("history", dict(view="sync")))[1]["status"] == "synced"
+        assert send.call_count == 2
+        assert send.call_args.args[2] == dict(domain="finance", lessons=[text], evidence=proof["verification"],
+                                              summary="reviewkit/verified/" + proposal["id"])
+        assert text in (state / "vault" / "ReviewKit-cloud-publish-memory.md").read_text(encoding="utf8")
+        with patch("memory_semantic.embeddings", side_effect=FileNotFoundError):
+            args = dict(task="quarterly heading fiscal dates")
+            assert not (await server.call_tool("recall", args))[1]["lessons"]
+            assert (await server.call_tool("recall", dict(args, domain="finance")))[1]["lessons"] == [text]
+
+
+async def check_ordinary(a, b, state):
+    text = "Check cache invalidation against changed inputs before clearing entries."
+    async with connect(a, "ordinary", state, "--memory") as client:
+        async def propose():
+            return (await client.call_tool("learn", {"lesson": text})).structuredContent
+
+        item = await propose()
+        assert item["status"] == "proposed"
+        assert (await propose())["id"] == item["id"]
+        task = {"task": "Debug cache invalidation with changed inputs"}
+        assert not (await client.call_tool("recall", task)).structuredContent["lessons"]
+        proof = {"id": item["id"], "outcome": "verified", "verification": "Only changed inputs refreshed."}
+        assert (await client.call_tool("feedback", proof)).structuredContent["status"] == "activated"
+        assert (await propose())["status"] == "duplicate"
+    async with connect(a, "ordinary", state, "--memory") as client:
+        assert (await client.call_tool("recall", task)).structuredContent["lessons"] == [text]
+        assert (await client.call_tool("history", {"view": "usage"})).structuredContent["groups"] == []
+    async with connect(b, "elsewhere", state, "--memory") as client:
+        assert not (await client.call_tool("recall", task)).structuredContent["lessons"]
+        assert (await client.call_tool("feedback", proof)).structuredContent["status"] == "no_candidate"
 
 
 async def check(base):
@@ -227,11 +279,13 @@ async def check(base):
     for folder in (a, b):
         folder.mkdir()
         (folder / "example.py").write_text("total = 5")
+    await check_sync(a, state)
+    await check_ordinary(a, b, state)
     await check_route(a, state)
     await check_execution(a, state)
     await check_jev_lessons(a, state)
     async with connect(a, "sample", state) as first:
-        assert {t.name for t in (await first.list_tools()).tools} == {"delegate", "inspect", "history", "route", "feedback"}
+        assert {t.name for t in (await first.list_tools()).tools} == {"delegate", "inspect", "history", "route", "feedback", "learn", "recall"}
         quote = await first.call_tool("route", {"task":"Estimate", "mode":"economy",
                                                  "input_tokens":1000,"output_tokens":100})
         assert quote.structuredContent["estimated_usd"] == .0015

@@ -69,7 +69,7 @@ class LessonRanker:
         self._lock = Lock()
         self._snapshot = None
 
-    def shortlist(self, task, pool, digest):
+    def shortlist(self, task, pool, digest, *, min_score=None):
         # Quantized MiniLM vectors depend on batch neighbors. Preserve the
         # original [task, *pool] grouping even when the query changes.
         split = _BATCH_SIZE - 1
@@ -89,7 +89,8 @@ class LessonRanker:
         except (ImportError, OSError, ValueError):
             return [], "unavailable"
         scores = matrix[1:] @ matrix[0]
-        return [pool[i] for i in scores.argsort()[::-1][:3]], "minilm"
+        return [pool[i] for i in scores.argsort()[::-1][:3]
+                if min_score is None or scores[i] >= min_score], "minilm"
 
 
 def encode_cases(texts):
