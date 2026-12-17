@@ -1,0 +1,45 @@
+{"name": "mix-garden-0", "mode": "route", "ids": [2, 0, 6], "answers": {"scope": "lookup"}, "seconds": 0.1790317000122741, "tokens": 455}
+{"name": "mix-garden-0", "mode": "repeat", "ids": [2, 0, 6], "answers": {"scope": "lookup"}, "seconds": 0.11542980000376701, "tokens": 455}
+{"name": "mix-garden-0", "mode": "combined1", "ids": [2, 0, 6], "answers": {"scope": "lookup", "lesson_0": "unrelated"}, "seconds": 0.1344704999937676, "tokens": 553}
+{"name": "mix-garden-0", "mode": "combined3", "ids": [2, 0, 6], "answers": {"scope": "lookup", "lesson_0": "unrelated", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.2072764000040479, "tokens": 744}
+{"name": "mix-garden-0", "mode": "separate3", "ids": [2, 0, 6], "answers": {"lesson_0": "unrelated", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.13306720001855865, "tokens": 565}
+{"name": "mix-garden-1", "mode": "repeat", "ids": [1, 3, 13], "answers": {"scope": "bounded"}, "seconds": 0.14695409999694675, "tokens": 459}
+{"name": "mix-garden-1", "mode": "combined1", "ids": [1, 3, 13], "answers": {"scope": "bounded", "lesson_0": "unrelated"}, "seconds": 0.14035770000191405, "tokens": 556}
+{"name": "mix-garden-1", "mode": "combined3", "ids": [1, 3, 13], "answers": {"scope": "bounded", "lesson_0": "answers", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.15956800000276417, "tokens": 748}
+{"name": "mix-garden-1", "mode": "separate3", "ids": [1, 3, 13], "answers": {"lesson_0": "answers", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.1408118999679573, "tokens": 569}
+{"name": "mix-garden-1", "mode": "route", "ids": [1, 3, 13], "answers": {"scope": "bounded"}, "seconds": 0.14813109999522567, "tokens": 459}
+{"name": "mix-garden-2", "mode": "combined1", "ids": [3, 1, 0], "answers": {"scope": "deep", "lesson_0": "unrelated"}, "seconds": 0.13282719999551773, "tokens": 558}
+{"name": "mix-garden-2", "mode": "combined3", "ids": [3, 1, 0], "answers": {"scope": "deep", "lesson_0": "unrelated", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.17516829998930916, "tokens": 752}
+{"name": "mix-garden-2", "mode": "separate3", "ids": [3, 1, 0], "answers": {"lesson_0": "unrelated", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.15563730004942045, "tokens": 573}
+{"name": "mix-garden-2", "mode": "route", "ids": [3, 1, 0], "answers": {"scope": "deep"}, "seconds": 0.13966520002577454, "tokens": 462}
+{"name": "mix-garden-2", "mode": "repeat", "ids": [3, 1, 0], "answers": {"scope": "deep"}, "seconds": 0.12984289997257292, "tokens": 462}
+{"name": "mix-cinema-0", "mode": "combined3", "ids": [0, 2, 3], "answers": {"scope": "local", "lesson_0": "answers", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.1298164000036195, "tokens": 750}
+{"name": "mix-cinema-0", "mode": "separate3", "ids": [0, 2, 3], "answers": {"lesson_0": "answers", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.13980040000751615, "tokens": 571}
+{"name": "mix-cinema-0", "mode": "route", "ids": [0, 2, 3], "answers": {"scope": "local"}, "seconds": 0.16113000002223998, "tokens": 461}
+{"name": "mix-cinema-0", "mode": "repeat", "ids": [0, 2, 3], "answers": {"scope": "local"}, "seconds": 0.1407111000153236, "tokens": 461}
+{"name": "mix-cinema-0", "mode": "combined1", "ids": [0, 2, 3], "answers": {"scope": "local", "lesson_0": "answers"}, "seconds": 0.13783510000212118, "tokens": 559}
+{"name": "mix-cinema-1", "mode": "separate3", "ids": [1, 3, 26], "answers": {"lesson_0": "answers", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.1499828000087291, "tokens": 565}
+{"name": "mix-cinema-1", "mode": "route", "ids": [1, 3, 26], "answers": {"scope": "bounded"}, "seconds": 0.1251750999945216, "tokens": 457}
+{"name": "mix-cinema-1", "mode": "repeat", "ids": [1, 3, 26], "answers": {"scope": "bounded"}, "seconds": 0.2879363000392914, "tokens": 457}
+{"name": "mix-cinema-1", "mode": "combined1", "ids": [1, 3, 26], "answers": {"scope": "bounded", "lesson_0": "answers"}, "seconds": 0.14652639999985695, "tokens": 558}
+{"name": "mix-cinema-1", "mode": "combined3", "ids": [1, 3, 26], "answers": {"scope": "bounded", "lesson_0": "answers", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.18023579998407513, "tokens": 744}
+{"name": "mix-cinema-2", "mode": "route", "ids": [1, 3, 22], "answers": {"scope": "deep"}, "seconds": 0.14320310001494363, "tokens": 463}
+{"name": "mix-cinema-2", "mode": "repeat", "ids": [1, 3, 22], "answers": {"scope": "deep"}, "seconds": 0.126923399977386, "tokens": 463}
+{"name": "mix-cinema-2", "mode": "combined1", "ids": [1, 3, 22], "answers": {"scope": "deep", "lesson_0": "unrelated"}, "seconds": 0.16524619999108836, "tokens": 564}
+{"name": "mix-cinema-2", "mode": "combined3", "ids": [1, 3, 22], "answers": {"scope": "deep", "lesson_0": "unrelated", "lesson_1": "unrelated", "lesson_2": "answers"}, "seconds": 0.14823269995395094, "tokens": 754}
+{"name": "mix-cinema-2", "mode": "separate3", "ids": [1, 3, 22], "answers": {"lesson_0": "unrelated", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.20582490001106635, "tokens": 575}
+{"name": "mix-trail-0", "mode": "repeat", "ids": [3, 1, 0], "answers": {"scope": "lookup"}, "seconds": 0.13921289995778352, "tokens": 457}
+{"name": "mix-trail-0", "mode": "combined1", "ids": [3, 1, 0], "answers": {"scope": "lookup", "lesson_0": "unrelated"}, "seconds": 0.13847209996310994, "tokens": 554}
+{"name": "mix-trail-0", "mode": "combined3", "ids": [3, 1, 0], "answers": {"scope": "lookup", "lesson_0": "unrelated", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.1445588000351563, "tokens": 750}
+{"name": "mix-trail-0", "mode": "separate3", "ids": [3, 1, 0], "answers": {"lesson_0": "unrelated", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.14105919998837635, "tokens": 571}
+{"name": "mix-trail-0", "mode": "route", "ids": [3, 1, 0], "answers": {"scope": "lookup"}, "seconds": 0.13584420003462583, "tokens": 457}
+{"name": "mix-trail-1", "mode": "combined1", "ids": [0, 2, 8], "answers": {"scope": "bounded", "lesson_0": "answers"}, "seconds": 0.13731870002811775, "tokens": 553}
+{"name": "mix-trail-1", "mode": "combined3", "ids": [0, 2, 8], "answers": {"scope": "bounded", "lesson_0": "answers", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.17294700001366436, "tokens": 743}
+{"name": "mix-trail-1", "mode": "separate3", "ids": [0, 2, 8], "answers": {"lesson_0": "answers", "lesson_1": "unrelated", "lesson_2": "unrelated"}, "seconds": 0.1446414000238292, "tokens": 564}
+{"name": "mix-trail-1", "mode": "route", "ids": [0, 2, 8], "answers": {"scope": "bounded"}, "seconds": 0.14651140000205487, "tokens": 456}
+{"name": "mix-trail-1", "mode": "repeat", "ids": [0, 2, 8], "answers": {"scope": "bounded"}, "seconds": 0.1782989000203088, "tokens": 456}
+{"name": "mix-trail-2", "mode": "combined3", "ids": [3, 1, 13], "answers": {"scope": "deep", "lesson_0": "unrelated", "lesson_1": "answers", "lesson_2": "answers"}, "seconds": 0.15889180003432557, "tokens": 751}
+{"name": "mix-trail-2", "mode": "separate3", "ids": [3, 1, 13], "answers": {"lesson_0": "unrelated", "lesson_1": "answers", "lesson_2": "answers"}, "seconds": 0.15485829999670386, "tokens": 572}
+{"name": "mix-trail-2", "mode": "route", "ids": [3, 1, 13], "answers": {"scope": "deep"}, "seconds": 0.15564329997869208, "tokens": 459}
+{"name": "mix-trail-2", "mode": "repeat", "ids": [3, 1, 13], "answers": {"scope": "deep"}, "seconds": 0.14410690002841875, "tokens": 459}
+{"name": "mix-trail-2", "mode": "combined1", "ids": [3, 1, 13], "answers": {"scope": "deep", "lesson_0": "unrelated"}, "seconds": 0.15087699994910508, "tokens": 556}

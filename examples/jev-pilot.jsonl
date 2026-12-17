@@ -1,0 +1,63 @@
+{"project": "orchard", "task": 0, "mode": "scope", "answers": {"scope": "local"}, "tokens": 467, "seconds": 0.19804649997968227}
+{"project": "orchard", "task": 0, "mode": "intent", "answers": {"scope": "local", "need": "missing", "focus": "main"}, "tokens": 612, "seconds": 0.15729179995832965}
+{"project": "orchard", "task": 0, "mode": "candidate", "answers": {"scope": "local", "match": "answers"}, "tokens": 560, "seconds": 0.14108100003795698}
+{"project": "orchard", "task": 1, "mode": "intent", "answers": {"scope": "local", "need": "missing", "focus": "main"}, "tokens": 610, "seconds": 0.14976870000828058}
+{"project": "orchard", "task": 1, "mode": "candidate", "answers": {"scope": "lookup", "match": "answers"}, "tokens": 555, "seconds": 0.15944929997203872}
+{"project": "orchard", "task": 1, "mode": "scope", "answers": {"scope": "local"}, "tokens": 465, "seconds": 0.1434599999920465}
+{"project": "orchard", "task": 2, "mode": "candidate", "answers": {"scope": "lookup", "match": "unrelated"}, "tokens": 561, "seconds": 0.15065280004637316}
+{"project": "orchard", "task": 2, "mode": "scope", "answers": {"scope": "local"}, "tokens": 468, "seconds": 0.1257186000002548}
+{"project": "orchard", "task": 2, "mode": "intent", "answers": {"scope": "local", "need": "supplied", "focus": "main"}, "tokens": 613, "seconds": 0.20926309999777004}
+{"project": "audio", "task": 0, "mode": "scope", "answers": {"scope": "bounded"}, "tokens": 465, "seconds": 0.16817610000725836}
+{"project": "audio", "task": 0, "mode": "intent", "answers": {"scope": "bounded", "need": "missing", "focus": "main"}, "tokens": 610, "seconds": 0.10419680003542453}
+{"project": "audio", "task": 0, "mode": "candidate", "answers": {"scope": "lookup", "match": "answers"}, "tokens": 555, "seconds": 0.15112620004219934}
+{"project": "audio", "task": 1, "mode": "intent", "answers": {"scope": "lookup", "need": "missing", "focus": "main"}, "tokens": 616, "seconds": 0.131063400011044}
+{"project": "audio", "task": 1, "mode": "candidate", "answers": {"scope": "lookup", "match": "answers"}, "tokens": 562, "seconds": 0.19693060003919527}
+{"project": "audio", "task": 1, "mode": "scope", "answers": {"scope": "bounded"}, "tokens": 471, "seconds": 0.1242428999976255}
+{"project": "audio", "task": 2, "mode": "candidate", "answers": {"scope": "local", "match": "unrelated"}, "tokens": 558, "seconds": 0.15099160000681877}
+{"project": "audio", "task": 2, "mode": "scope", "answers": {"scope": "lookup"}, "tokens": 468, "seconds": 0.14484239998273551}
+{"project": "audio", "task": 2, "mode": "intent", "answers": {"scope": "lookup", "need": "supplied", "focus": "main"}, "tokens": 613, "seconds": 0.15807629999471828}
+{"project": "arena", "task": 0, "mode": "scope", "answers": {"scope": "bounded"}, "tokens": 466, "seconds": 0.12628520000725985}
+{"project": "arena", "task": 0, "mode": "intent", "answers": {"scope": "bounded", "need": "missing", "focus": "main"}, "tokens": 611, "seconds": 0.11604569997871295}
+{"project": "arena", "task": 0, "mode": "candidate", "answers": {"scope": "bounded", "match": "answers"}, "tokens": 560, "seconds": 0.1468726000166498}
+{"project": "arena", "task": 1, "mode": "intent", "answers": {"scope": "local", "need": "missing", "focus": "main"}, "tokens": 612, "seconds": 0.13743370003066957}
+{"project": "arena", "task": 1, "mode": "candidate", "answers": {"scope": "local", "match": "answers"}, "tokens": 558, "seconds": 0.17377759999362752}
+{"project": "arena", "task": 1, "mode": "scope", "answers": {"scope": "local"}, "tokens": 467, "seconds": 0.1343137000221759}
+{"project": "arena", "task": 2, "mode": "candidate", "answers": {"scope": "local", "match": "unrelated"}, "tokens": 562, "seconds": 1.1516962999594398}
+{"project": "arena", "task": 2, "mode": "scope", "answers": {"scope": "local"}, "tokens": 468, "seconds": 0.15374479995807633}
+{"project": "arena", "task": 2, "mode": "intent", "answers": {"scope": "local", "need": "supplied", "focus": "main"}, "tokens": 613, "seconds": 0.13033159996848553}
+{"project": "gallery", "task": 0, "mode": "scope", "answers": {"scope": "lookup"}, "tokens": 453, "seconds": 0.13283179997233674}
+{"project": "gallery", "task": 0, "mode": "intent", "answers": {"scope": "lookup", "need": "missing"}, "tokens": 526, "seconds": 0.12849830003688112}
+{"project": "gallery", "task": 0, "mode": "candidate", "answers": {"scope": "lookup", "match": "answers"}, "tokens": 545, "seconds": 1.1503055000212044}
+{"project": "gallery", "task": 1, "mode": "intent", "answers": {"scope": "lookup", "need": "missing"}, "tokens": 527, "seconds": 0.12252619996434078}
+{"project": "gallery", "task": 1, "mode": "candidate", "answers": {"scope": "lookup", "match": "unrelated"}, "tokens": 546, "seconds": 0.2609375999891199}
+{"project": "gallery", "task": 1, "mode": "scope", "answers": {"scope": "lookup"}, "tokens": 454, "seconds": 0.1347300000488758}
+{"project": "gallery", "task": 2, "mode": "candidate", "answers": {"scope": "lookup", "match": "unrelated"}, "tokens": 543, "seconds": 0.1317022999865003}
+{"project": "gallery", "task": 2, "mode": "scope", "answers": {"scope": "lookup"}, "tokens": 451, "seconds": 1.1324080000049435}
+{"project": "gallery", "task": 2, "mode": "intent", "answers": {"scope": "lookup", "need": "missing"}, "tokens": 524, "seconds": 0.1497022999683395}
+{"project": "gallery", "task": 3, "mode": "scope", "answers": {"scope": "lookup"}, "tokens": 456, "seconds": 0.14122910000151023}
+{"project": "gallery", "task": 3, "mode": "intent", "answers": {"scope": "lookup", "need": "missing"}, "tokens": 529, "seconds": 0.1287226999993436}
+{"project": "gallery", "task": 3, "mode": "candidate", "answers": {"scope": "lookup", "match": "unrelated"}, "tokens": 546, "seconds": 0.1391592000145465}
+{"project": "warehouse", "task": 0, "mode": "intent", "answers": {"scope": "lookup", "need": "missing"}, "tokens": 525, "seconds": 0.14657520002219826}
+{"project": "warehouse", "task": 0, "mode": "candidate", "answers": {"scope": "lookup", "match": "answers"}, "tokens": 539, "seconds": 0.14452900004107505}
+{"project": "warehouse", "task": 0, "mode": "scope", "answers": {"scope": "lookup"}, "tokens": 452, "seconds": 0.13928250002209097}
+{"project": "warehouse", "task": 1, "mode": "candidate", "answers": {"scope": "lookup", "match": "answers"}, "tokens": 544, "seconds": 0.14263810002012178}
+{"project": "warehouse", "task": 1, "mode": "scope", "answers": {"scope": "lookup"}, "tokens": 456, "seconds": 0.1312995000043884}
+{"project": "warehouse", "task": 1, "mode": "intent", "answers": {"scope": "lookup", "need": "missing"}, "tokens": 529, "seconds": 0.12980459997197613}
+{"project": "warehouse", "task": 2, "mode": "scope", "answers": {"scope": "deep"}, "tokens": 453, "seconds": 0.16359000001102686}
+{"project": "warehouse", "task": 2, "mode": "intent", "answers": {"scope": "deep", "need": "missing"}, "tokens": 526, "seconds": 0.13372699997853488}
+{"project": "warehouse", "task": 2, "mode": "candidate", "answers": {"scope": "deep", "match": "unrelated"}, "tokens": 543, "seconds": 0.1030824999907054}
+{"project": "warehouse", "task": 3, "mode": "intent", "answers": {"scope": "lookup", "need": "missing"}, "tokens": 523, "seconds": 0.12385939998785034}
+{"project": "warehouse", "task": 3, "mode": "candidate", "answers": {"scope": "lookup", "match": "unrelated"}, "tokens": 538, "seconds": 0.1386147000011988}
+{"project": "warehouse", "task": 3, "mode": "scope", "answers": {"scope": "lookup"}, "tokens": 450, "seconds": 0.1209839999792166}
+{"project": "translation", "task": 0, "mode": "candidate", "answers": {"scope": "lookup", "match": "answers"}, "tokens": 540, "seconds": 0.13899220002349466}
+{"project": "translation", "task": 0, "mode": "scope", "answers": {"scope": "lookup"}, "tokens": 451, "seconds": 0.10995850001927465}
+{"project": "translation", "task": 0, "mode": "intent", "answers": {"scope": "lookup", "need": "missing"}, "tokens": 524, "seconds": 0.13707950001116842}
+{"project": "translation", "task": 1, "mode": "scope", "answers": {"scope": "lookup"}, "tokens": 455, "seconds": 0.16625230002682656}
+{"project": "translation", "task": 1, "mode": "intent", "answers": {"scope": "lookup", "need": "missing"}, "tokens": 528, "seconds": 0.1458390000043437}
+{"project": "translation", "task": 1, "mode": "candidate", "answers": {"scope": "lookup", "match": "answers"}, "tokens": 542, "seconds": 0.1523602000088431}
+{"project": "translation", "task": 2, "mode": "intent", "answers": {"scope": "lookup", "need": "missing"}, "tokens": 524, "seconds": 0.13785310002276674}
+{"project": "translation", "task": 2, "mode": "candidate", "answers": {"scope": "bounded", "match": "unrelated"}, "tokens": 540, "seconds": 0.13623500004177913}
+{"project": "translation", "task": 2, "mode": "scope", "answers": {"scope": "lookup"}, "tokens": 451, "seconds": 0.14248260000022128}
+{"project": "translation", "task": 3, "mode": "candidate", "answers": {"scope": "bounded", "match": "unrelated"}, "tokens": 540, "seconds": 0.13793530000839382}
+{"project": "translation", "task": 3, "mode": "scope", "answers": {"scope": "lookup"}, "tokens": 451, "seconds": 0.1695470999693498}
+{"project": "translation", "task": 3, "mode": "intent", "answers": {"scope": "lookup", "need": "missing"}, "tokens": 524, "seconds": 0.13793260004604235}
