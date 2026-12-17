@@ -29,6 +29,17 @@ class Learning(unittest.TestCase):
         self.db = review.db_open()
         self.addCleanup(self.db.close)
 
+    def test_existing_hook_cache(self):
+        self.db.execute("DROP TABLE recall_seen")
+        self.db.execute("CREATE TABLE recall_seen(token TEXT PRIMARY KEY, created TEXT DEFAULT CURRENT_TIMESTAMP)")
+        self.db.execute("INSERT INTO recall_seen(token) VALUES('existing')")
+        event = dict(hook_event_name="UserPromptSubmit", session_id="one", prompt="You missed the regression")
+        with closing(review.db_open()) as db:
+            self.assertIn("correction", str(review_hooks.handle(db, self.project, event)))
+            self.assertEqual(db.execute("SELECT count(*) FROM recall_seen WHERE token='existing'").fetchone()[0], 1)
+        with closing(review.db_open()) as db:
+            self.assertEqual(review_hooks.handle(db, self.project, event), {})
+
     def propose(self):
         with self.db:
             return review.propose(self.db, self.project, "engineering", self.lesson)
