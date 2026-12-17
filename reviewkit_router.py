@@ -99,6 +99,13 @@ DEVELOPMENT_POLICY = ScopePolicy(local="terra")
 ACTIONS = ("investigate", "design", "implement")
 
 
+def automatic_mode(role: str, action: str | None, file_count: int) -> str:
+    """Conservative baseline for the delegation benchmark."""
+    if role in ("finance", "project") or action == "design" or file_count >= 5:
+        return "deep"
+    return "standard"
+
+
 def policy_for(action: str | None) -> ScopePolicy:
     if action is None:
         return ScopePolicy()
@@ -150,13 +157,32 @@ def development_scope(action: str) -> dict:
     }
 
 
+LESSON_MATCH = {
+    "type": "choice",
+    "criteria": {"answers": "It supplies a missing fact needed for this exact decision.",
+                 "unrelated": "It concerns a different decision or adds nothing needed."},
+}
+
+
+def classification_body(task, question, lessons=()):
+    if len(lessons) > 3:
+        raise ValueError("At most three lesson candidates")
+    questions = {"scope": question}
+    state = {"task": task}
+    for i, text in enumerate(lessons):
+        key = f"lesson_{i}"
+        state[key] = text
+        questions[key] = dict(LESSON_MATCH, instructions=f"What does `{key}` establish for `task`?")
+    return {"model": JEV_MODEL, "state": state if lessons else task, "questions": questions}
+
+
 def classify(task: str, *, api_key: str, instructions: str = SCOPE["instructions"],
-             action: str | None = None) -> dict:
-    """Send the task and classification criteria without project files."""
+             action: str | None = None, lessons=()) -> dict:
+    """Classify scope and, when supplied, judge the ranked lessons in the same request."""
     if not task.strip() or not api_key.strip() or not instructions.strip():
         raise ValueError("Supply a task, classification instructions and a TypeSafe key")
     question = development_scope(action) if action else dict(SCOPE, instructions=instructions)
-    body = {"model": JEV_MODEL, "state": task, "questions": {"scope": question}}
+    body = classification_body(task, question, lessons)
     request = urllib.request.Request("https://api.typesafe.ai/v1/systemone", data=json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(),
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + api_key})
     with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
@@ -169,6 +195,12 @@ def classify(task: str, *, api_key: str, instructions: str = SCOPE["instructions
                 or type(confidence) not in (int, float) or not 0 <= confidence <= 1
                 or type(tokens) is not int or tokens <= 0):
             raise ValueError("Invalid TypeSafe decision")
+        decision = dict(scope=choice, confidence=confidence, model=JEV_MODEL, input_tokens=tokens)
+        if lessons:
+            matches = [data["answers"][f"lesson_{i}"]["choice"] for i in range(len(lessons))]
+            if any(value not in LESSON_MATCH["criteria"] for value in matches):
+                raise ValueError("Invalid lesson decision")
+            decision["lesson_index"] = matches.index("answers") if "answers" in matches else None
     except (KeyError, TypeError):
         raise ValueError("Incomplete TypeSafe decision") from None
-    return dict(scope=choice, confidence=confidence, model=JEV_MODEL, input_tokens=tokens)
+    return decision

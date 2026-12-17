@@ -11,7 +11,7 @@ npm ci
 npm test
 ```
 
-The test runs the TypeScript checks, starts a temporary Worker, D1 database and R2 bucket, and uses Python to exercise two devices with synthetic OpenAI responses. It tests concurrent claims, settlement, project access, revocation, stale approvals and export.
+The test runs the TypeScript checks, starts a temporary Worker and D1 database, and uses Python to exercise two devices with synthetic OpenAI responses. It tests concurrent claims, settlement, project access, revocation, stale approvals and export.
 
 ## Configure Cloudflare
 
@@ -39,21 +39,24 @@ Delete a single grant with `DELETE FROM grants WHERE token_hash='DEVICE_HASH' AN
 
 D1 uses a single conditional insert to claim each approved round. It counts unsettled holds against the shared monthly cap and enforces the per-review limit across both rounds. Verification requires a settled first round and the current decision count. A duplicate claim never authorizes another call. History lists the most recent 100 rounds, with an export command for the entire project. Use D1 SQL export for full backups. Protect database backups because they include access metadata and review excerpts.
 
-## Optional private case archive
+## Optional verified lesson sets
 
-Apply the updated schema to the existing D1 database. Bind a private R2 bucket
-as `ARCHIVE` on the same Worker. Keep public bucket access disabled. Devices
-need both the ordinary project grant and an explicit archive grant for that
-project. After approving a device, use the same device hash and project slug.
+Apply the schema before deploying. Read access to compact D1 lesson sets
+requires a project grant and an additional memory grant.
 
 ```sql
 INSERT INTO memory_grants(token_hash,project) VALUES ('DEVICE_SHA256','sample');
 ```
 
-Remove the corresponding row to withdraw archive access. Remove both grants
-when decommissioning a device. All archive grants allow reads and writes.
-The Worker stores each collection under its project and content digest,
-checks the stored bytes and then indexes the case summaries in D1. A retry
-can complete an interrupted index write or restore a missing object. A
-conflicting object is refused. Back up both D1 and R2 for recovery.
-Archive requests do not call a model or reserve a review budget.
+Use `python review.py --cloud sample memory list` to see pinned digests.
+The Worker verifies the stored content digest on read. Both memory routes
+are read-only. Removing the memory grant stops future downloads. Disable
+the local index on each device to stop using previously selected checks.
+
+For a legacy deployment, [migrate.mjs](migrate.mjs) converts one v1
+collection in memory. Pass the original UTF-8 JSON, its digest and parsed
+D1 case index to `compact`. Only confirmed and corrected cases are accepted.
+Insert the returned digest, source digest and body into `lesson_sets` under
+the original project. Verify every body against the original and test
+retrieval before decommissioning legacy storage. No raw evidence belongs
+in the new table. Existing ledger and note tables remain in place.

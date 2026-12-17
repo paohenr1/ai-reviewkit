@@ -1,4 +1,4 @@
-"""Opt-in Cloudflare ledger client. Provider keys stay local. Explicit archives include evidence text."""
+"""Opt-in Cloudflare ledger client. Provider keys stay local. Shared rounds can include finding excerpts."""
 import hashlib
 import json
 from pathlib import Path
@@ -23,6 +23,10 @@ def provision(url):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+class ReservationConflict(ValueError):
+    pass
+
+
 def request(project, action, data=None):
     if not re.fullmatch(r"[a-z0-9-]{1,64}", project):
         raise ValueError("Choose a lowercase project slug")
@@ -39,9 +43,60 @@ def request(project, action, data=None):
         with urllib.request.build_opener(engine.NoRedirect()).open(req, timeout=20) as response:
             return json.load(response)
     except urllib.error.HTTPError as err:
+        if err.code == 409 and action.startswith("reserve"):
+            raise ReservationConflict("Cloud conflict. Shared budget or reservation unavailable") from None
         if err.code == 409:
             raise ValueError("Cloud conflict. Check the budget, existing holds and latest decisions.") from None
         raise ValueError(f"Cloud request stopped (HTTP {err.code})") from None
+
+
+def notes(project):
+    records = []
+    page = "notes"
+    while rows := request(project, page):
+        for row in rows:
+            digest = engine.fingerprint(row["note"])
+            if digest[:16] != row["id"]:
+                raise ValueError("Shared note fingerprint mismatch")
+            records.append(dict(row, confirm=digest))
+        if len(rows) < 25:
+            break
+        page = "notes?before=" + str(rows[-1]["cursor"])
+    return records
+
+
+def sync_lessons(db, project):
+    """Opted-in devices exchange verified summaries through append-only project notes."""
+    namespace = "cloud:" + project
+    remote = {}
+    for row in notes(project):
+        note = row["note"]
+        tag = re.fullmatch(r"reviewkit/(verified|retired)/([a-f0-9]{16})", note["summary"])
+        if tag and len(note["lessons"]) == 1:
+            state, origin = tag.groups()
+            if origin not in remote or state == "retired":
+                remote[origin] = (state, note)
+    local = {origin: (domain, text, evidence, retired) for origin,domain,text,evidence,retired in db.execute(
+        "SELECT origin,domain,text,evidence,retired FROM lessons WHERE project=? AND basis IN ('feedback','synced')",
+        (namespace,))}
+    for origin, (domain,text,evidence,retired) in local.items():
+        if origin in remote and (not retired or remote[origin][0] == "retired"):
+            continue
+        state = "retired" if retired else "verified"
+        note = dict(domain=domain, summary=f"reviewkit/{state}/{origin}", evidence=evidence, lessons=[text])
+        request(project, "notes/" + engine.fingerprint(note)[:16], note)
+    db.execute("BEGIN IMMEDIATE")
+    for origin, (state,note) in remote.items():
+        if state == "retired":
+            db.execute("""UPDATE lessons SET retired=CURRENT_TIMESTAMP WHERE project=? AND origin=?
+                          AND retired IS NULL AND basis IN ('feedback','synced')""", (namespace, origin))
+        elif origin not in local:
+            db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
+                SELECT ?,?,0,?,?,'synced',? WHERE NOT EXISTS
+                (SELECT 1 FROM lessons WHERE project=? AND domain=? AND text=?)""",
+                (namespace,note["domain"],origin,note["lessons"][0],note["evidence"],
+                 namespace,note["domain"],note["lessons"][0]))
+    db.commit()
 
 
 def show(project, key):

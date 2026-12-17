@@ -40,11 +40,11 @@ CREATE TABLE IF NOT EXISTS memory_grants (
   project TEXT NOT NULL,
   PRIMARY KEY(token_hash, project)
 );
-CREATE TABLE IF NOT EXISTS collections (
+CREATE TABLE IF NOT EXISTS lesson_sets (
   project TEXT NOT NULL,
   digest TEXT NOT NULL,
-  bytes INTEGER NOT NULL,
-  cases_json TEXT NOT NULL,
-  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY(project,digest)
+  source TEXT NOT NULL,
+  body TEXT NOT NULL,
+  PRIMARY KEY(project,digest),
+  UNIQUE(project,source)
 );

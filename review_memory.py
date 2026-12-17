@@ -1,4 +1,4 @@
-"""Local case storage, explicit archive transfers and project-scoped guidance."""
+"""Local case storage, verified lesson sets and project-scoped guidance."""
 import hashlib
 import json
 import os
@@ -12,7 +12,7 @@ FIELDS = "id title category component revision correction finding check expected
 
 
 def commands(sub):
-    group = sub.add_parser("memory", help="Manage local cases and explicit private archives")
+    group = sub.add_parser("memory", help="Manage local cases and project guidance")
     actions = group.add_subparsers(dest="action", required=True)
     enable = actions.add_parser("enable", help="Activate a verified collection on this device")
     enable.add_argument("sha256", nargs="+")
@@ -22,13 +22,7 @@ def commands(sub):
     curate_command = actions.add_parser("curate", help="Preview reviewed lessons from JSON on stdin")
     curate_command.add_argument("--confirm")
     actions.add_parser("disable")
-    upload = actions.add_parser("upload", help="Preview an archive, or confirm its project and content")
-    upload.add_argument("file", type=Path)
-    upload.add_argument("--confirm")
-    actions.add_parser("collections", help="List indexed collections for a shared project")
-    download = actions.add_parser("download", help="Verify and save a collection to a new file")
-    download.add_argument("sha256")
-    download.add_argument("file", type=Path)
+    actions.add_parser("list", help="List verified D1 lesson sets for a shared project")
     ingest = actions.add_parser("import", help="Preview a case file, or confirm its exact SHA-256")
     ingest.add_argument("file", type=Path)
     ingest.add_argument("--confirm")
@@ -108,48 +102,23 @@ def summary(case):
     return {k: case[k] for k in ("id", "title", "category", "component", "status")}
 
 
-def archive(args):
-    import cloud
-
-    project = args.cloud
-    if args.mcp_project is not None or not project or not re.fullmatch("[a-z0-9-]{1,64}", project):
-        raise ValueError("Specify --cloud with a lowercase project slug")
-    if args.action == "collections":
-        page = "memory"
-        records = []
-        while rows := cloud.request(project, page):
-            records.extend(rows)
-            if len(rows) < 20:
-                break
-            page = "memory?before=" + str(rows[-1]["cursor"])
-        return records
-    if args.action == "download":
-        if not re.fullmatch("[a-f0-9]{64}", args.sha256):
-            raise ValueError("Expected a collection SHA-256")
-        data = cloud.request(project, "memory/" + args.sha256)["content"].encode()
-        pin, batch = parse(data, args.sha256)
-        with args.file.open("xb") as output:
-            output.write(data)
-        return dict(sha256=pin, cases=len(batch), path=str(args.file))
-
-    _, batch = preview(args.file, None)
-    cases = [json.loads(body) for _, body in batch.values()]
-    index = [summary(case) for case in cases]
-    data = json.dumps(dict(version=1, cases=cases), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    if (len(data) > 8388608 or len(cases) > 100 or
-            len(json.dumps(index, separators=(",", ":"), ensure_ascii=False).encode()) > 65536):
-        raise ValueError("Split the collection into smaller files")
-    pin = digest(data)
-    confirmation = digest(project.encode() + b"\n" + data)
-    if args.confirm is None:
-        return dict(project=project, object=f"projects/{project}/memory/{pin}.json",
-                    sha256=pin, bytes=len(data), cases=index, confirm=confirmation, requests=0)
-    if args.confirm != confirmation:
-        raise ValueError("Project or content changed. Preview this upload again.")
-    receipt = cloud.request(project, "memory/" + pin, data)
-    if receipt != dict(sha256=pin, bytes=len(data)):
-        raise ValueError("Archive receipt mismatch")
-    return receipt
+def lesson_set(data, pin):
+    if digest(data) != pin:
+        raise ValueError("Lesson set digest mismatch")
+    pack = json.loads(data, object_pairs_hook=unique_keys)
+    if (not isinstance(pack, dict) or pack.keys() != {"version", "source", "cases"}
+            or pack["version"] != 2 or not re.fullmatch("[a-f0-9]{64}", pack["source"])
+            or not isinstance(pack["cases"], list) or not pack["cases"]):
+        raise ValueError("Expected a verified lesson set")
+    batch = {}
+    for row in pack["cases"]:
+        if (not isinstance(row, dict) or row.keys() != set(FIELDS) or
+                any(not isinstance(v, str) or not v.strip() or len(v)>1200 for v in row.values())
+                or row["status"] not in ("confirmed", "corrected") or row["id"] in batch):
+            raise ValueError("Invalid or duplicate verified lesson")
+        body = json.dumps(row, sort_keys=True, separators=(",", ":")).encode()
+        batch[row["id"]] = (digest(body), body)
+    return batch
 
 
 def curate(root, lessons, confirm=None):
@@ -211,8 +180,6 @@ def curate(root, lessons, confirm=None):
 
 
 def run(args):
-    if args.action in ("upload", "collections", "download"):
-        return archive(args)
     if args.cloud is not None or args.mcp_project is not None:
         raise ValueError("Memory uses a local --project directory only")
     project = str(args.project.resolve(strict=True))
@@ -295,6 +262,11 @@ def result(args, project, records, batch, write, pin):
 
 
 def activation(db, project, args):
+    if args.action == "list":
+        if not args.cloud:
+            raise ValueError("Use --cloud PROJECT to list D1 lesson sets")
+        import cloud
+        return cloud.request(args.cloud, "memory")
     if args.action == "disable":
         with db:
             db.execute("DELETE FROM guidance WHERE project=?", (project,))
@@ -303,7 +275,7 @@ def activation(db, project, args):
         if not all(re.fullmatch("[a-f0-9]{64}", key) for key in pins):
             raise ValueError("Expected a collection SHA-256")
         if args.cloud and args.file:
-            raise ValueError("Use the project's verified archive without --file")
+            raise ValueError("Use the project's verified D1 lesson set without --file")
         if not args.cloud and (not args.file or len(pins) != 1):
             raise ValueError("Supply one digest and --file for a local collection")
         batch, origins = {}, {}
@@ -311,9 +283,9 @@ def activation(db, project, args):
             if args.cloud:
                 import cloud
                 data = cloud.request(args.cloud, "memory/" + key)["content"].encode()
+                entries = lesson_set(data, key)
             else:
-                data = args.file.read_bytes()
-            _, entries = parse(data, key)
+                _, entries = parse(args.file.read_bytes(), key)
             for name, entry in entries.items():
                 if name in batch and batch[name] != entry:
                     raise ValueError("Conflicting case ID: " + name)
@@ -366,7 +338,7 @@ def topic_terms(text):
 
 
 def select(db, project, spec):
-    if spec.get("blind"):
+    if spec.get("blind") or spec.get("learning") is False:
         return None, []
     pin, cases, _ = guidance(db, project)
     if not cases:

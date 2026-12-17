@@ -139,47 +139,46 @@ with tempfile.TemporaryDirectory() as tmp:
     check = cli("code", "example.py", "--task", "Check total")
     assert lesson in json.dumps(cli("payload", check["id"]))
     assert os.environ["TEST_ORIGIN"].startswith("http://127.0.0.1:")
-    import review_memory
-    import hashlib
-    def memory(*args):
-        with patch("sys.argv", ["review.py", "--cloud", "one", "memory", *map(str,args)]):
-            return review_memory.run(review.cli())
-    source = Path(os.environ.get("LOCAL_CASES", Path(__file__).resolve().parents[1]/"examples/cases.json"))
-    preview = memory("upload", source)
-    assert preview["requests"] == 0
-    receipt = memory("upload", source, "--confirm", preview["confirm"])
-    assert receipt == memory("upload", source, "--confirm", preview["confirm"])
-    device("B")
-    assert any(row["digest"] == receipt["sha256"] for row in memory("collections"))
-    restored = folder/"restored.json"
-    memory("download", receipt["sha256"], restored)
-    if "LOCAL_CASES" in os.environ:
-        assert restored.read_bytes() == source.read_bytes()
-    assert json.loads(restored.read_bytes()) == json.loads(source.read_bytes())
-    assert hashlib.sha256(restored.read_bytes()).hexdigest() == preview["sha256"]
-    def local_memory(*args):
-        with patch("sys.argv", ["review.py", "--project", str(folder), "memory", *map(str,args)]):
-            return review_memory.run(review.cli())
-    local_memory("import", restored, "--confirm", preview["sha256"])
-    assert local_memory("verify")["verified"] == len(preview["cases"])
-    assert local_memory("search", preview["cases"][0]["id"])
-    if "LOCAL_CASES" not in os.environ:
-        case = json.loads(restored.read_bytes())["cases"][0]
-        assert cli("memory", "enable", receipt["sha256"])["enabled"]
+    sets = cli("memory", "list")
+    assert len(sets) == 1 and not cli("memory", "list", project="two")
+    case = json.loads((Path(__file__).resolve().parents[1]/"examples/cases.json").read_bytes())["cases"][0]
+    assert cli("memory", "enable", sets[0]["digest"])["enabled"]
 
-        def prompt(*flags, project="one"):
-            result = cli("code", "example.py", "--task", case["title"], *flags, project=project)
-            return json.dumps(cli("payload", result["id"], project=project))
+    def prompt(*flags, project="one"):
+        result = cli("code", "example.py", "--task", case["title"], *flags, project=project)
+        return json.dumps(cli("payload", result["id"], project=project))
 
-        guided = prompt()
-        assert lesson in guided and case["check"] in guided
-        for excluded in (prompt("--blind"), prompt(project="two")):
-            assert lesson not in excluded and case["check"] not in excluded
-        cli("memory", "disable")
-        after = prompt()
-        assert lesson in after and case["check"] not in after
+    guided = prompt()
+    assert lesson in guided and case["check"] in guided
+    for excluded in (prompt("--blind"), prompt(project="two")):
+        assert lesson not in excluded and case["check"] not in excluded
+    cli("memory", "disable")
+    after = prompt()
+    assert lesson in after and case["check"] not in after
     cli("retire", str(cli("lessons")[0]["number"]))
     assert cli(*args) == {"imported":0}
     assert cli("lessons")[0]["retired"]
+    from contextlib import closing
+    device("A")
+    with closing(review.db_open()) as db:
+        db.execute("INSERT INTO candidates(project,origin,domain,lesson) VALUES(?,?,?,?)",
+                   ("cloud:one", "a"*16, "engineering", "Check unit rounding"))
+        review.feedback(db, "cloud:one", "a"*16, "verified", "Rounding test passed")
+        cloud.sync_lessons(db, "one")
+        cloud.sync_lessons(db, "one")
+    device("B")
+    with closing(review.db_open()) as db:
+        cloud.sync_lessons(db, "one")
+        cloud.sync_lessons(db, "one")
+    synced = [x for x in cli("lessons") if x["text"] == "Check unit rounding"]
+    assert len(synced) == 1 and not synced[0]["retired"]
+    assert cli("lessons", project="two") == []
+    cli("retire", str(synced[0]["number"]))
+    with closing(review.db_open()) as db:
+        cloud.sync_lessons(db, "one")
+    device("A")
+    with closing(review.db_open()) as db:
+        cloud.sync_lessons(db, "one")
+    assert all(x["retired"] for x in cli("lessons") if x["text"] == "Check unit rounding")
     print("Shared workflow passed")
-    print("Verified local archive", receipt, len(preview["cases"]))
+    print("Verified D1 memory")

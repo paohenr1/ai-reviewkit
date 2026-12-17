@@ -1,0 +1,5 @@
+{"key": "page_size", "included": 1, "passed": true, "usd": 0.002938, "usage": {"input_tokens": 439, "output_tokens": 206, "cached_tokens": 0, "cache_write_tokens": 0, "cache_savings_usd": 0.0}}
+{"key": "rows", "included": 1, "passed": false, "usd": 0.002752, "usage": {"input_tokens": 436, "output_tokens": 188, "cached_tokens": 0, "cache_write_tokens": 0, "cache_savings_usd": 0.0}}
+{"key": "tabs", "included": 0, "passed": true, "usd": 0.002402, "usage": {"input_tokens": 406, "output_tokens": 159, "cached_tokens": 0, "cache_write_tokens": 0, "cache_savings_usd": 0.0}}
+{"key": "explicit", "included": 1, "passed": false, "usd": 0.004934, "usage": {"input_tokens": 437, "output_tokens": 406, "cached_tokens": 0, "cache_write_tokens": 0, "cache_savings_usd": 0.0}}
+{"key": "explicit_field", "included": 1, "passed": true, "usd": 0.004248, "usage": {"input_tokens": 439, "output_tokens": 337, "cached_tokens": 0, "cache_write_tokens": 0, "cache_savings_usd": 0.0}}

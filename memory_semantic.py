@@ -1,8 +1,14 @@
 """Optional offline similarity search for ungrouped review excerpts."""
 import base64
+from functools import cache
 import hashlib
 from pathlib import Path
 import re
+from threading import Lock
+
+
+_load_lock = Lock()
+_BATCH_SIZE = 16
 
 
 def preload_before_stdio():
@@ -13,7 +19,8 @@ def preload_before_stdio():
         import tokenizers
 
 
-def embeddings(texts):
+@cache
+def _load_minilm():
     try:
         import numpy as np
         import onnxruntime as ort
@@ -36,9 +43,16 @@ def embeddings(texts):
     session = ort.InferenceSession(asset(
         "model_quint8_avx2.onnx", "b941bf19f1f1283680f449fa6a7336bb5600bdcd5f84d10ddc5cd72218a0fd21"),
         options, providers=["CPUExecutionProvider"])
+    return np, tokenizer, session
+
+
+def embeddings(texts):
+    # Concurrent cache misses could otherwise initialize multiple sessions.
+    with _load_lock:
+        np, tokenizer, session = _load_minilm()
     vectors = []
-    for start in range(0, len(texts), 16):
-        batch = tokenizer.encode_batch(texts[start:start+16])
+    for start in range(0, len(texts), _BATCH_SIZE):
+        batch = tokenizer.encode_batch(texts[start:start+_BATCH_SIZE])
         ids = np.array([entry.ids for entry in batch], dtype=np.int64)
         mask = np.array([entry.attention_mask for entry in batch], dtype=np.int64)
         hidden = session.run(None, dict(input_ids=ids, attention_mask=mask,
@@ -46,6 +60,36 @@ def embeddings(texts):
         pooled = (hidden * mask[:, :, None].astype(np.float32)).sum(axis=1)
         vectors.append(pooled / np.linalg.norm(pooled, axis=1, keepdims=True))
     return np.concatenate(vectors)
+
+
+class LessonRanker:
+    """One project server owns one snapshot of query-independent MiniLM batches."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._snapshot = None
+
+    def shortlist(self, task, pool, digest):
+        # Quantized MiniLM vectors depend on batch neighbors. Preserve the
+        # original [task, *pool] grouping even when the query changes.
+        split = _BATCH_SIZE - 1
+        try:
+            with self._lock:
+                if self._snapshot is not None and self._snapshot[0] != digest:
+                    self._snapshot = None
+                if not pool:
+                    return [], "empty"
+                if len(pool) > split and self._snapshot is None:
+                    self._snapshot = (digest, embeddings(pool[split:]))
+                snapshot = self._snapshot
+            matrix = embeddings([task, *pool[:split]])
+            if snapshot is not None:
+                import numpy as np
+                matrix = np.concatenate((matrix, snapshot[1]))
+        except (ImportError, OSError, ValueError):
+            return [], "unavailable"
+        scores = matrix[1:] @ matrix[0]
+        return [pool[i] for i in scores.argsort()[::-1][:3]], "minilm"
 
 
 def encode_cases(texts):

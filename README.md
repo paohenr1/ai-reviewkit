@@ -1,10 +1,14 @@
 # AI ReviewKit
 
-AI ReviewKit checks code, project plans and financial claims against files you select. Preview exactly what a model would receive, set a spending limit, then decide whether to submit. Each finding includes a source quote, its impact and a proposed correction.
+ReviewKit helps coding assistants delegate investigations, design work,
+proposed edits and independent reviews. Choose a model directly or let
+ReviewKit route the task. Inspect costs before spending, reuse completed
+work and optionally learn from verified outcomes.
 
-The CLI checks that each quote appears in the supplied text. You still need to verify the interpretation and run any suggested tests. ReviewKit leaves your source files unchanged.
-
-See the [project plan](PROJECT_PLAN.md) for current capabilities, next steps and open decisions.
+Start with [offline routing](#choose-a-model-without-a-review) or
+[connect an agent](#delegate-through-mcp). The host decides when to
+delegate. ReviewKit only reads the files selected for the task. The host
+applies proposed edits, checks interpretation and runs tests.
 
 ## Try a review offline
 
@@ -35,7 +39,7 @@ Set-Location ai-reviewkit
 ./install.ps1
 ```
 
-The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `ai-reviewkit`. Start a new Codex session and look for the `preview` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. For other projects you can use the CLI with `--project` or configure a separate MCP root.
+The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `ai-reviewkit`. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. For other projects you can use the CLI with `--project` or configure a separate MCP root.
 
 Use `./install.ps1 -SkipCodex` for tests without registration. To register a shared project, first follow the [shared ledger setup](worker/README.md), then run `./install.ps1 -ProjectId sample -Cloud` with your authorized project name. Existing connections keep their settings. Use a different project ID for a second connection.
 
@@ -108,34 +112,111 @@ Use `--model luna` for a manual GPT-6 Luna review of focused tasks. Shared runs 
 
 Choose a mode or use `--model` to select an alias directly. Verification reuses the approved model. To request Astra for a difficult task, select `deep`.
 
-## Preview through MCP
+## Delegate through MCP
 
-The optional local MCP server supports three offline modes and opt-in intelligent routing. `preview` builds a request, `history` lists project summaries, and `payload` returns the full request to the connected client. Only use intelligent mode after approval for one paid TypeSafe classification of the task text. Set both `mode="intelligent"` and `approve_jev=true`. By default the server cannot submit OpenAI requests. Only connect a trusted client. It can select supported files under the configured root and read their contents through `payload`.
-
-To try the bundled example, configure a stdio client to launch this command from the checkout with [uv](https://docs.astral.sh/uv/) installed. The first launch downloads the Python MCP SDK.
+Start with a trusted project root and a stable, unique project ID. A server
+started without spending limits can inspect and route offline. It returns
+`handoff` for delegation. Use this command for a local example.
 
 ```sh
-uv run --isolated --no-project --with mcp==1.30.0 python -B review_mcp.py --root examples --project-id earnings-demo
+python -B review_mcp.py --root examples --project-id demo
 ```
 
-The process waits for an MCP client on standard input. If the client starts elsewhere, use absolute paths for the script and directory. Call `preview` with these arguments.
+| Tool | Purpose |
+| --- | --- |
+| `delegate` | Prepare, reuse or submit a task within configured limits. |
+| `route` | Recommend a model without loading history, evidence or project memory. |
+| `inspect` | Preview a task or pass just its `id` to inspect the outgoing request. |
+| `feedback` | Accept or discard a pending lesson using evidence already available. |
+| `history` | List local summaries or retrieve a pending response with `view="resume"` and its ID. Cloud clients can select `view` of `shared`, `budget` or `show` with an ID. |
+
+Example arguments for `inspect` or `delegate` on the example project
 
 ```json
-{
-  "role": "finance",
-  "task": "Does the reported revenue support the growth claim?",
-  "files": ["earnings.txt"],
-  "answer": "answer.json"
-}
+{"task":"Check the revenue growth calculation","role":"finance","files":["earnings.txt"],"answer":"answer.json"}
 ```
 
-Call `payload` with the returned `id` to inspect the request. For real projects, choose a separate ID for each project. Two checkouts with the same ID and local database share MCP history. The project ID groups records and offers no authentication. The server communicates over standard input and output. Use the same root and history directory with `python review.py --project PATH --mcp-project ID payload REVIEW_ID`. For a server started with `--cloud`, use `--cloud ID` instead of `--mcp-project ID`. Inspect the payload, then use the same flags for CLI submission. Earlier MCP-only records remain accessible through local history.
+For development, supply `task`, `files` and an `action` of `investigate`,
+`design` or `implement`. The agent selects relative files. ReviewKit returns
+proposals. The calling agent applies edits and runs tests. Use `role` of
+`code`, `project` or `finance` for independent reviews.
+
+### Permissions and upgrades
+
+- To authorize automatic OpenAI submissions, append `--limits-usd 2 5 20`
+  for example. This authorizes up to $2 per task, $5 per UTC day and $20 per
+  UTC month for the local project namespace. The installer accepts
+  `-LimitsUSD 2,5,20` for a new connection. Limits use conservative reservations
+  and actual usage at configured rates. Unsettled attempts hold their reservation.
+  Other applications and direct CLI calls can bypass MCP limits.
+- `--cloud` adds a shared Worker budget and history. Findings may include
+  quotations. The Worker cap is shared across devices. Local daily caps are
+  separate on each machine. On budget handoff, continue locally without
+  asking the developer or automatically retrying.
+- `--memory` enables project guidance and optional lesson candidates in the same
+  model response. It is off by default. Normal task history and result reuse
+  are separate. The memory-free `route` tool opens no database.
+- With no model or mode, the initial routing policy picks Astra for finance,
+  project reviews, design or five or more files and Sol otherwise. This is a
+  benchmark baseline. An explicit model or fixed mode overrides it.
+  Intelligent mode requires server opt-in with `--allow-jev`. TypeSafe bills
+  classification separately from the OpenAI budget. For intelligent `route`
+  and `inspect`, also supply `approve_jev=true`.
+- Existing clients must replace `preview` and `payload` with `inspect`,
+  `run_development` with `delegate` and `resume_development` with
+  `history(view="resume", id=ID)`. Remove `--allow-development` and
+  `--curate`. Historical imports and curation are CLI utilities. Restart
+  the MCP server after updating. No skill installation is required.
+  The [optional delegation instructions](examples/delegate/SKILL.md) show
+  how to suggest early delegation and use feedback without interrupting the user.
+
+### Optional combined routing and lesson selection
+
+For a new local MCP connection, add `--memory --allow-jev --jev-lessons`
+to the server arguments, or use the installer switch `-JevLessons`.
+This authorizes sending the development task, action and up to three
+active project lessons to TypeSafe on a paid classification. Enable it
+only for projects whose lesson text you can share. The usual OpenAI
+limits still apply separately. No existing connection is upgraded automatically.
+
+Install the optional MiniLM assets under “Find similar excerpts offline”
+and configure the TypeSafe key first. The prototype ranks active engineering
+lessons locally on each new request. It skips other projects, retired entries,
+empty text, entries over 600 characters and detected sensitive patterns.
+These checks cannot guarantee that a lesson is safe to share.
+
+- Development `delegate` defaults to intelligent mode with this option.
+  Jev answers scope and relevance in one request. Only the highest-ranked
+  accepted lesson goes to the working model. Separately activated archive
+  checks still apply and are excluded from the Jev request.
+- To preview this path use `inspect` with `mode="intelligent"` and
+  `approve_jev=true`. Check `routing.retrieval`, `routing.candidates`
+  and the zero-based `routing.lesson_index` when candidates were sent.
+  Inspect by ID for the actual working-model payload.
+- With no lessons or missing MiniLM assets, Jev receives the task alone.
+  A failed classification returns a delegation handoff. Check TypeSafe
+  usage before retrying. Changes to eligible lessons invalidate reuse.
+- Explicit fixed models and fixed modes bypass Jev and retain ordinary
+  memory behavior. Independent reviews and the standalone router keep
+  their existing policies. Leave off all three flags for router-only use.
+
+### Optional learning
+
+If a result has a nonempty `candidate`, check that specific lesson against
+observed evidence before sending `feedback` with `id`, `outcome="verified"` and `verification` describing
+an existing test and its observed result or explicit confirmation. Use
+`outcome="rejected"` to discard it. Never interrupt users or run tests
+solely for feedback. The agent attests to the evidence. ReviewKit does
+not execute tests. Verified lessons become active only in that project.
+Candidates stay local, do not enter prompts and expire after 30 days.
+The lesson stores a verification summary and source ID. Review history
+may separately contain excerpts and answers.
 
 ## Reuse and prompt costs
 
 An identical completed first-round review in the same local project returns `reused=true` with its original ID, findings, historical spending and zero new cost. The current payload including source contents, task, model, lessons and options must match. Intelligent mode checks the routing policy before reuse. Supply all relevant dependencies. Changed evidence requires another review. Use `--fresh` (MCP `fresh=true`) for a deliberately independent repeat. Shared usage and history do not copy the local result cache between machines.
 
-For development, use `develop --action investigate|design|implement` or MCP `preview` with `role="develop"` and the corresponding `action`. Inspect the preview and submit through the CLI or the optional development tool. Each action is independent. Supply relevant prior conclusions in the task if needed. Only implementation can propose edits. Each replacement references a unique, non-overlapping fragment of a supplied file. Include the relevant test files. Inspect proposals locally before applying them and run your own checks. ReviewKit never writes or executes the proposed edits. Missing evidence can yield a proposal with no edits.
+For development, use `develop --action investigate|design|implement` or MCP `delegate` with `role="develop"` and the corresponding `action`. Inspect the preview and submit through the CLI or the optional development tool. Each action is independent. Supply relevant prior conclusions in the task if needed. Only implementation can propose edits. Each replacement references a unique, non-overlapping fragment of a supplied file. Include the relevant test files. Inspect proposals locally before applying them and run your own checks. ReviewKit never writes or executes the proposed edits. Missing evidence can yield a proposal with no edits.
 
 Shared development requires the updated Worker. It records the action and accounting metadata. The proposal stays in local history. Development has no finding decisions or verification round. Use a separate code review for applied changes.
 
@@ -149,13 +230,9 @@ so plan for a new prefix. See [OpenAI prompt caching](https://developers.openai.
 
 ## Send a paid request
 
-To enable paid development requests, start the trusted MCP server with `--allow-development`. This grants the connected client the ability to spend. Enable it only for clients that obtain your approval before submitting. With `--cloud`, use a Worker that supports development and the shared spending limit. Without `--cloud`, only the per-request limit applies.
-
-1. Call `preview` with `role="develop"` and the desired action. If it returns a saved proposal, no submission is needed.
-2. Inspect `payload` for that ID and approve the selected content and maximum spend.
-3. Call `run_development` with the preview's `id`, full `confirm` fingerprint and `approve_usd` as a decimal string such as `"1.00"`. The tool returns the local proposal. Changes to inputs require another preview. If settlement fails, use the CLI sync procedure instead of resubmitting.
-
-Only CLI `run` and the opt-in MCP `run_development` submit generation requests to OpenAI. Inspect `payload ID` first. Remove credentials, personal data, and anything you lack permission to share. The file filters cannot catch every sensitive value.
+For CLI submissions inspect `payload ID` first. Remove credentials, personal
+data and anything you lack permission to share. File filters cannot detect
+every sensitive value. MCP `delegate` uses the same provider key.
 
 1. Check the model ID in the payload against your account's available models. To switch, create a new preview with `--model luna`, `--model terra`, `--model sol`, or `--model astra`. Check the configured rates in [reviewkit_router.py](reviewkit_router.py) against [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
 2. Create a private `.env.local` next to `review.py` containing one unquoted assignment, `OPENAI_API_KEY=your-key-here`. Replace the placeholder with your key. Blank lines and full lines starting with `#` are allowed. The CLI ignores shell credentials.
@@ -173,7 +250,7 @@ New development previews use background mode. Other reviews can opt in with
 `--background`. Check `background` in the preview before approval. ReviewKit keeps
 `store: false`, but [OpenAI temporarily stores background data](https://developers.openai.com/api/docs/guides/your-data)
 for roughly ten minutes with the default completion window. Use `--no-background`
-or set `background=false` in the MCP preview to use foreground mode. Existing
+or set `background=false` in MCP `inspect` or `delegate` to use foreground mode. Existing
 previews keep their original settings.
 
 ReviewKit saves the response ID before polling. It retries interrupted reads,
@@ -185,7 +262,7 @@ project, files and options, including `--cloud PROJECT` for shared work.
 python review.py resume ID
 ```
 
-For MCP development use `resume_development(id=ID)`. A completed result can be
+For MCP use `history(view="resume", id=ID)`. A completed result can be
 read again without a new charge. If shared settlement fails after completion,
 use `sync ID` on the submitting device.
 
@@ -239,23 +316,16 @@ python review.py code review.py --task "Check closing price units" --blind
 python review.py memory disable
 ```
 
-For shared reviews, use the same project slug as the reviewer. Activation
-downloads the selected archives, verifies their digests and embedded evidence, and saves a
-local index in the history database. A local MCP project uses
-`--mcp-project ID` with the offline file commands instead.
+For shared reviews select compact D1 lesson sets by digest. Each successful
+activation replaces this device's index. Conflicting case IDs or a digest
+mismatch leave the previous selection intact. For local MCP projects use
+`--mcp-project ID` with the local file commands.
 
 ```sh
-python review.py --cloud sample memory collections
-python review.py --cloud sample memory enable FIRST_SHA256 SECOND_SHA256 --semantic
+python review.py --cloud sample memory list
+python review.py --cloud sample memory enable FIRST_SHA256 SECOND_SHA256
 python review.py --cloud sample memory status
 ```
-
-Specify one or more shared collection digests together. Each activation
-replaces the whole selection on that device. Matching IDs with identical
-records count once. A conflicting ID or a failed download leaves the
-previous index intact. The status lists contributing archives. For multiple
-archives, the overall digest identifies the selection and cannot be used to
-download an individual archive.
 
 Use the optional MiniLM setup under “Find similar excerpts offline” before
 enabling `--semantic`. Activation stores one vector per eligible case in the
@@ -275,12 +345,13 @@ based only on that title's terms cannot add another check or raise the model tie
 A named function can also match indexed case terms with supporting
 context in the question. File paths and check text help rank eligible cases.
 Inspect the selected IDs and check text in the preview before submission.
-At most three distinct archive checks
+At most three distinct project checks
 fit within 1,200 bytes of JSON, in addition to separately saved lessons.
 Only the check text enters the review request. Keep it free of private data
-and expected answers. No archive retrieval occurs during a preview.
+and expected answers. No network retrieval occurs during a preview.
 
-In intelligent mode, Jev sees the task description and, for development, the action. After classification,
+In intelligent mode, Jev sees the task description and, for development, the action.
+MCP development can also share ranked lessons with `--jev-lessons`. After classification,
 a keyword match for a scope or architecture case raises the minimum to deep. Other keyword matches
 raise the minimum to bounded. The original classification and effective reason
 remain visible. Explicit model choices and fixed modes are unchanged. A change
@@ -289,7 +360,7 @@ requires a new preview. Activate a replacement digest to change collections.
 Disable a shared index with `python review.py --cloud sample memory disable`.
 Removing remote access does not delete a previously downloaded local index.
 
-Use `--blind` or MCP `blind=true` for a fresh first round without archive
+Use `--blind` or MCP `inspect` with `blind=true` for a fresh first round without project
 checks, saved lessons or completed-result reuse. Unlike `--fresh`, it also
 excludes historical routing signals. Blind reviews cannot create lessons or
 start a follow-up verification. Keep answer files and revealing instructions
@@ -303,7 +374,7 @@ with `lesson`. No model output is automatically promoted.
 
 ## Optional intelligent routing
 
-For `develop`, intelligent routing sends the task description and selected action to Jev. Source files and saved lessons stay out of that request. Documentation edits and lookups use Luna. Simple tests and explicit condition changes use Terra. Bug fixes and refactoring within a workflow use Sol. Financial qualification, conflicting evidence, irreversible storage changes and cross-system design call for Astra. Use a fixed model to bypass Jev. A preview never automatically escalates a failed submission or pays for a retry.
+For `develop`, intelligent routing sends the task description and selected action to Jev. Source files stay local during classification. Only the MCP `--jev-lessons` option adds saved lessons to this request. Documentation edits and lookups use Luna. Simple tests and explicit condition changes use Terra. Bug fixes and refactoring within a workflow use Sol. Financial qualification, conflicting evidence, irreversible storage changes and cross-system design call for Astra. Use a fixed model to bypass Jev. A preview never automatically escalates a failed submission or pays for a retry.
 
 Jev estimates the reasoning a task needs from its description. You can require a specific level of review. Set `--review-type qualification` for financial qualification or accounting logic and `--review-type architecture` for architectural or cross-system proof. Both select Astra even when Jev returns a simpler classification. For other financial work use `--review-type financial` (automatic for the finance command). Confidence below 0.50 then selects Astra. This is a provisional threshold. Routine tasks follow the classifier subject to any enabled historical minimum. Fixed modes and direct model choices stay unchanged.
 
@@ -341,9 +412,8 @@ work offline and never add cases to model prompts, active lessons or cloud histo
 
 ### Preview a journal or collection
 
-Run `python review.py --project . memory preview REVIEWS.md --history HISTORY.md`
-or call the MCP tool `memory_import` with `{"file":"REVIEWS.md","history":"HISTORY.md"}`.
-Both only preview. Use project-relative files and omit history for a standalone
+Run `python review.py --project . memory preview REVIEWS.md --history HISTORY.md`.
+This previews without saving. Use project-relative files and omit history for a standalone
 journal or a version 1 JSON collection. Only the specified history is read.
 Missing or ambiguous anchors in it stop the preview. Other linked Markdown
 targets count toward `skipped_links`.
@@ -361,13 +431,13 @@ duplicates within the input and compares IDs with this directory's local cases
 to flag existing records and conflicts. It never changes stored cases.
 
 Results include input SHA-256 hashes and totals for the entire selection.
-Use `--offset` and `--limit` (MCP `offset` and `limit`, maximum 25) for excerpts.
+Use `--offset` and `--limit` (maximum 25) for excerpts.
 The estimate assumes four UTF-8 bytes per token for titles, components,
 categories, findings and checks of candidates and eligible cases. Supply
-`--usd-per-million` (MCP `usd_per_million`) for an illustrative cost.
+`--usd-per-million` for an illustrative cost.
 No embedding, model call, upload or activation occurs.
 
-To triage recurring issues, add `--consolidate` or set MCP `consolidate=true`.
+To triage recurring issues, add `--consolidate`.
 The result pages through repeated groups, largest first. `members` counts grouped
 candidates and eligible cases. `singletons` counts the rest of those two categories.
 The original counts and cost estimate still cover the full input.
@@ -384,8 +454,7 @@ No group establishes a resolution or replaces any record.
 
 ### Draft lessons from reviews
 
-Use `memory preview REVIEWS.md --distill` or MCP `memory_import` with
-`distill=true`. Each draft links to its source section or case ID and the
+Use `memory preview REVIEWS.md --distill`. Each draft links to its source section or case ID and the
 input hashes in the response. Only candidates and eligible cases appear.
 Use separate lines labeled `Finding:`, `Cause:`, `Fix:`, `Check:` and
 `Expected:` to describe a lesson. `Correction:` identifies a revision.
@@ -400,8 +469,7 @@ semantic matches never authorize a merge. Drafts are not importable cases.
 
 ### Find similar excerpts offline
 
-Use `memory preview REVIEWS.md --semantic` or MCP `memory_import` with
-`semantic=true` instead of `consolidate`. This compares only the remaining
+Use `memory preview REVIEWS.md --semantic` instead of `consolidate`. This compares only the remaining
 singletons within one input. It returns reciprocal nearest pairs scoring at
 least 0.80 cosine similarity. That threshold is a review heuristic. Similar
 text can describe different fixes or opposite outcomes. Inspect the original
@@ -415,6 +483,17 @@ save `tokenizer.json` and `onnx/model_quint8_avx2.onnx` directly under
 `~/.cache/reviewkit/minilm/` and restart the MCP server. Both hashes are
 checked locally. On Windows, the server loads the installed inference libraries
 before starting its standard input reader to prevent an import hang.
+The first successful MiniLM load keeps the verified tokenizer and CPU
+session in memory until process exit. Restart the server after replacing
+assets. A failed load can be retried.
+
+With `--jev-lessons`, each MCP server keeps one in-memory snapshot of
+lesson vectors. MiniLM results can depend on neighboring texts, so each
+search recomputes the query and the first 15 lessons together. Later
+batches are reused while the ordered lesson pool stays unchanged. The
+next search drops the snapshot if the pool changes. Small pools of up
+to 15 lessons get no vector reuse. This cache stores no queries or lesson
+text and writes no vectors to disk.
 
 Only excerpts are compared. Each field is capped at 480 characters, long
 hexadecimal identifiers are removed, and the model reads up to 256 tokens
@@ -423,9 +502,8 @@ the journal or vectors, or change active guidance.
 
 ### Curate source-linked lessons
 
-Use the reviewing model or a human to write a proposed lesson. Send a list
-to MCP `memory_curate` as `lessons`, or pipe the same JSON list to
-`python review.py --project . memory curate`. Both preview locally.
+Use the reviewing model or a human to write a proposed lesson. Pipe a JSON list
+to `python review.py --project . memory curate` for a local preview.
 Each entry needs a stable lowercase hyphenated `id`, `title`, `component`,
 `category`, `problem`, `cause`, `fix`, `check`, `expected` and a nonempty
 `sources` list. Each source supplies a project-relative Markdown `file`,
@@ -471,35 +549,6 @@ or rerun the reviewed code. Export prints the full collection as JSON,
 including private excerpts. Save it as UTF-8 outside the repository and use
 the same import procedure to restore it. Keep solutions away from blind tests.
 
-## Archive a collection privately
-
-An operator can enable a [private archive](worker/README.md) for selected devices.
-Preview an explicit version 1 file offline. Inspect the file, including all
-evidence text, before sharing it. The preview lists case summaries, the R2
-object key, byte count, content digest and a separate confirmation bound to
-the project and content. No referenced local paths are followed.
-
-```sh
-python review.py --cloud sample memory upload examples/cases.json
-```
-
-Only run the next commands against a configured Worker with permission to
-share the collection. Substitute the two distinct values from the preview.
-
-```sh
-python review.py --cloud sample memory upload examples/cases.json --confirm CONFIRM_FROM_PREVIEW
-python review.py --cloud sample memory collections
-python review.py --cloud sample memory download SHA256_FROM_PREVIEW restored.json
-python review.py memory import restored.json
-```
-
-The archive contains a compact, key-sorted UTF-8 representation of the full
-collection. Existing archives and local cases are never overwritten. Download
-verifies the digest and all embedded evidence before creating a new file.
-Import is a separate local decision. A collection may include up to 100 cases,
-8 MiB of JSON and 64 KiB of summary metadata. Split larger collections.
-Sharing an archive does not enable automatic retrieval in model prompts.
-
 ## Share history through Cloudflare
 
 The optional [Cloudflare Worker](worker/README.md) coordinates a shared OpenAI budget and review history between trusted computers. Commands without `--cloud` use local SQLite only. Adding `--cloud PROJECT` selects a separate project by slug. Existing local history stays on the device.
@@ -536,15 +585,27 @@ Use the same device and project directory for preview, verification and submissi
 
 Cloudflare receives model and review metadata, a request fingerprint, costs, findings including quoted excerpts and source labels, and the decision timeline. Raw input files, the task, model credentials, unsent previews and lessons stay on the computer. Model-generated findings can still contain sensitive content. Keep exports private. JSONL exports contain one versioned record per submitted review. They exclude grants and are not database backups.
 
-Start the local MCP server with `--cloud --project-id sample` to add read-only `cloud_history`, `cloud_show` and `cloud_budget` tools. New shared previews use the CLI cloud project namespace in the local database. Paid development submissions require the CLI or explicit server opt-in. The Worker exposes an HTTP API for the CLI and local MCP server.
+Start MCP with `--cloud --project-id sample` to use the matching shared project.
+
+### Synchronize verified feedback
+
+Use `--cloud --memory --sync-lessons` on trusted devices for the same project.
+This opt-in exchanges local feedback lessons, their review IDs, domains,
+verification summaries and retirements through D1 project notes at server
+startup and after successful activation. It includes prior verified feedback
+for that project. Candidates and source files stay local. All project members
+can read these notes and supply verification. Only enable this in a trusted
+group. A failed upload reports `sync=pending` and retries at the next startup.
+Restart other clients to refresh their local copy. A retirement disables use
+after synchronization. It does not erase a previously published note.
 
 ### Share a reviewed summary
 
-Use a note for short, verified guidance that applies across a project's finance or engineering reviews. Use a private case archive when reviewers need checks selected for a specific task and you want to retain the underlying evidence. Both stay within the selected cloud project. Neither activates on another device automatically.
+Use a note for short, verified guidance and a D1 lesson set for topic-specific checks.
 
-Importing a note adds its lessons to that device's local lesson list. Enabling an archive adds matching checks separately. Disabling the archive leaves imported lessons active. Retire those lessons individually if they become obsolete. Use `--blind` to exclude both sources for a benchmark.
+Importing a note adds its lessons to that device's local lesson list. Enabling a lesson set adds matching checks separately. Disabling the set leaves imported lessons active. Retire those lessons individually if they become obsolete. Use `--blind` to exclude both sources for a benchmark.
 
-Apply the updated Worker schema and deploy the matching Worker first. Notes are separate from paid reviews, budgets and review exports. Run these commands independently of answer generation. Nothing uploads automatically.
+Apply the updated Worker schema and deploy the matching Worker first. Notes are separate from paid reviews, budgets and review exports. Run these commands independently of answer generation. Manual notes upload only on explicit publication.
 
 Create a UTF-8 JSON file with exactly four fields. Use `finance` or `engineering` for `domain`, a short `summary`, an `evidence` reference and a `lessons` array of up to ten verified statements. Limit each text field to 1,200 characters. Anyone with access to the shared project can read these fields. Exclude transcripts, credentials and private paths.
 
@@ -555,6 +616,196 @@ python review.py --cloud sample import-note ID --confirm FULL_FINGERPRINT
 ```
 
 Inspect the text returned by `notes` before importing on each device. Publishing identical content is safe to retry. Import adds lessons to the local cache for the selected cloud project and domain only. New previews can use them without fetching notes again. Existing local-only reviews and other projects are unaffected. Reimport skips duplicates and retired lessons. Publishing revised text creates a separate note. Retire outdated lessons on each device with `python review.py --cloud sample retire NUMBER`.
+
+## Benchmark delegation
+
+Run `python -B benchmark.py` for an offline scoring check. Replay the
+saved [synthetic routing run](examples/routing-pilot.jsonl) without API calls.
+
+```sh
+python -B benchmark.py --report examples/routing-pilot.jsonl
+python -B benchmark.py --report examples/routing-multifile.jsonl
+```
+
+For a new paid run, use the MCP environment. `--live --routing-only` sends
+six self-contained tasks to both the default policy and explicit Terra
+(12 OpenAI requests). Adding `--jev` authorizes six separately billed TypeSafe
+classifications plus six additional OpenAI tasks. Save stdout to a fresh
+JSONL file for `--report`. The selective replay uses Terra for two literal
+assignments and Jev for the other four tasks, without extra paid calls.
+
+Use `--live --multifile` instead of `--live --routing-only` for six coordinated
+configuration changes spanning two to five files. Each test checks the final
+contents of every supplied file, including unchanged settings. Add
+`--sol-control` for two extra OpenAI requests on the five-file tasks.
+The Sol replay uses these controls and the four default Sol results. To add the
+classification arm to an existing run, append the output of
+`--live --multifile --jev --jev-only` to the same run's JSONL file once.
+The report rejects duplicate attempts and mixed suites. USD per success
+includes the cost of unsuccessful attempts, excluding any follow-up fixes.
+
+`--live --memory-only` runs the separate three-question
+keyword, MiniLM, direct OpenAI embedding and hybrid experiments. Install
+the optional MiniLM assets first. Running `--live` without either subset
+runs the routing and memory experiments. Each run uses temporary isolated
+projects with synthetic files, no production project records or cloud ledger.
+
+The benchmark compares the resulting JSON to an independently specified
+object. No generated code executes. It reports estimated generation cost,
+provider usage, selected check and delegation time. The routing report adds
+[TypeSafe input charges](https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost).
+Retrieval setup, embeddings, host agent overhead and subscription usage need
+separate measurement. These small tests cannot establish net savings.
+
+### Python repairs
+
+Run the six original defects against held-out tests and replay the saved
+cost comparison offline with
+
+```powershell
+python -B coding_pilot.py
+python -B coding_pilot.py --report examples/routing-code.jsonl
+```
+
+For a paid run, create a private output directory and pass
+`--collect .evals/run.jsonl` to the same script. This calls Jev once per
+task and requests independent proposals from Terra, Sol and Astra, plus
+any other selected model. Add `--repeat planner` with a fresh output path
+for a reverse-order control without Jev.
+
+Collection never runs the suggestions. Inspect every edit before grading.
+Grading executes Python with your permissions in temporary directories.
+Use an isolated environment without credentials. After checking the exact
+file, supply its lowercase SHA-256 from `Get-FileHash` with
+`--grade .evals/run.jsonl --reviewed-sha256 <digest>`. Save stdout as UTF-8
+JSONL for reporting. Keep raw proposals private. Only full runs support
+`--report`.
+
+### Support tickets
+
+Add `--tickets` to the Python repair commands to use three independent
+bug reports against the same seven-module order service. Each model sees
+all seven modules and the symptoms. The client selects the files in advance.
+The checks cover replayed orders, seven-day totals and stale dashboard data.
+
+```powershell
+python -B coding_pilot.py --tickets
+python -B coding_pilot.py --tickets --report examples/routing-tickets.jsonl
+```
+
+The Terra-then-Sol replay charges both attempts when Terra fails a held-out
+check and uses Sol's independent answer to the original ticket. It assumes
+a reliable test is available to trigger escalation. It excludes the time
+to run tests and passes no diagnostic feedback to Sol.
+
+### Historical regressions
+
+Run `python -B coding_pilot.py --history` offline from a clone with Git
+history. For commits `99c1402` and `9c05876`, the harness checks the fixed
+version and then swaps in the parent version of `review_memory.py` in a
+temporary directory. The tests cover topic matching, blind reviews and
+risk routing. Each fixed version must pass and each parent must fail.
+
+Adding `--history` to the paid collection command sends the historical
+module to the model provider and a rewritten issue description to Jev.
+Keep the tests and reference fixes local. Use the same suite flag for
+grading and reporting. These tasks measure repair with the file already
+identified. Both concern the same subsystem.
+
+### Paired memory experiment
+
+`python -B memory_pilot.py --collect .evals/run.jsonl` is a paid run using
+the two historical modules. It compares Terra without memory, Sol without
+memory and Terra with one hand-written project lesson. Order reverses on
+the second bug. Memory also enables lesson generation. This tests combined
+behavior with a relevant lesson already available. It excludes the cost
+of acquiring lessons and does not measure search quality.
+
+Use a fresh path inside the ignored `.evals` directory. Keep the adjacent
+`.private` folder private. It contains the local ledger for reconciliation.
+If a submission is uncertain, check that ledger and provider usage before
+retrying. Inspect the edits before using `--grade` and `--reviewed-sha256`
+as above. Use `--report` with a complete graded file. The repeated compound
+name probe is now part of grading, so older history scores need regrading
+before comparison.
+
+### Missing project conventions
+
+Run `python -B convention_pilot.py --report examples/conventions.jsonl`
+and repeat with `examples/conventions-repeat.jsonl` for the reverse order.
+Each file contains nine Sol requests. Plain prompts omit two fictional
+limits. Memory and inline prompts supply both limits, even for a control
+that needs neither. No edit counts as unfinished. The retry estimate adds
+the independent inline attempt for each unfinished plain task.
+
+For a paid run use `--collect .evals/new.jsonl` with a fresh path. Add
+`--reverse` to reverse the request order. Keep the adjacent private ledger
+local. Only synthetic settings and conventions go to the provider.
+
+### Automatic capture pilot
+
+Run `python -B learning_pilot.py --collect .evals/base.jsonl` for paid
+synthetic Sol attempts with and without memory. Use a fresh output path
+and add `--guided` to test explicit capture guidance. Inspect both learned
+lessons in the private fixture ledger before replaying with
+`--select-from .evals/guided.private/state/history.sqlite3` and a new
+output path. Use only the synthetic ledger created by this experiment.
+The replay filters lessons locally and checks two additional phrasings.
+
+### Cross-project capture
+
+Replay the reviewed synthetic observations offline with
+`python -B general_pilot.py --report examples/general.jsonl`. Each retrieval
+policy reuses the same capture costs. Do not add their costs together.
+For a new paid run use `--collect .evals/general-new.jsonl` with a fresh
+path. Review each nonempty lesson against its contract in `CASES` before
+adding a boolean `verified` to the row. Reject unsupported claims.
+The replay checks which lesson would be included in a follow-up request.
+It does not call a model or activate any lessons.
+
+### Retrieval and downstream results
+
+Replay offline with
+`python -B retrieval_pilot.py --picks examples/retrieval.jsonl --report examples/retrieval-work.jsonl`.
+For a paid embedding comparison use `--retrieve .evals/new-picks.jsonl`
+with the optional MiniLM assets installed. Then use `--picks` with that
+file and `--collect .evals/new-work.jsonl` for paid Sol proposals. Add
+`--controls` with a fresh output path for the separate clarified controls.
+The pilot uses synthetic data and keeps vectors in memory.
+
+### Threshold calibration
+
+Replay selection and downstream outcomes offline with
+`python -B threshold_pilot.py examples/threshold.jsonl --report examples/threshold-work.jsonl`.
+Substitute `examples/threshold-short.jsonl` to replay the shorter search
+query diagnostic. Only development rows determine thresholds.
+
+For paid measurements use a new scores path with `--measure` and optional
+`--short`. This uses local MiniLM assets and OpenAI embeddings. Supply the
+scores path with `--collect .evals/new-work.jsonl` for fresh Sol proposals.
+Keep the private ledger local.
+
+### Jev and memory selection
+
+Run `python -B jev_pilot.py --report examples/jev-pilot.jsonl` from the
+repository root to replay the synthetic comparison offline. Reported Jev
+cost covers 21 tasks per variant. Sol cost covers the nine settings tasks
+only. The first two policies reuse the same Jev routing measurements.
+For a paid TypeSafe run, `--collect .evals/new-jev.jsonl` makes 63 requests
+with synthetic tasks, including one synthetic candidate lesson in 21 of
+them. No new generation or embedding calls are required.
+
+### One versus three candidates
+
+Replay the synthetic results offline with
+`python -B shortlist_pilot.py examples/shortlist.jsonl --work examples/shortlist-work.jsonl`
+and `python -B shortlist_pilot.py examples/shortlist-mixed.jsonl`.
+For a paid classification run pass a fresh output path with `--classify`
+and optionally `--mixed` for routing only. Each run requires local MiniLM
+and sends 45 requests to TypeSafe, including synthetic lesson text in
+the relevance comparisons. For settings tasks only, pass the saved
+classification path with `--collect .evals/new-shortlist-work.jsonl`
+to request paid model proposals. Keep the adjacent private ledger local.
 
 ## Contributing
 

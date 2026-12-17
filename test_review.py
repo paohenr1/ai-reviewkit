@@ -58,6 +58,36 @@ class ReviewTest(unittest.TestCase):
         pin = sha256(source.read_bytes()).hexdigest()
         return self.command("memory", "enable", pin, "--file", str(source))
 
+    def test_feedback_expiry_rejection_and_project_isolation(self):
+        from contextlib import closing
+        with closing(review.db_open()) as db:
+            db.executemany("INSERT INTO candidates(project,origin,domain,lesson) VALUES('a',?,'engineering','Check sum')",
+                           [("expires",), ("rejected",), ("valid",)])
+            db.execute("UPDATE candidates SET expires='2001-01-01' WHERE origin='expires'")
+        with closing(review.db_open()) as db:
+            for project, origin in [("b","valid"), ("a","expires")]:
+                self.assertEqual(review.feedback(db, project, origin, "verified", "test passed")["status"], "no_candidate")
+            self.assertEqual(review.feedback(db, "a", "rejected", "rejected", "")["status"], "discarded")
+            with self.assertRaises(ValueError):
+                review.feedback(db, "a", "valid", "verified", "")
+            db.rollback()
+            self.assertEqual(db.execute("SELECT count(*) FROM lessons").fetchone()[0], 0)
+            self.assertEqual(review.feedback(db, "a", "valid", "verified", "sum test passed")["status"], "activated")
+            self.assertEqual(db.execute("SELECT text FROM lessons").fetchall(), [("Check sum",)])
+
+    def test_period_limits_count_usage_and_outstanding_attempts(self):
+        from contextlib import closing
+        with closing(review.db_open()) as db:
+            now = db.execute("SELECT datetime('now')").fetchone()[0]
+            body = encode(dict(rounds=[dict(started=now, cost=5, reserve=20), dict(started=now, reserve=10),
+                                       dict(started="2001-01-01", cost=100)]))
+            db.execute("INSERT INTO reviews(id,project,body) VALUES('review','a',?)", (body,))
+            review.check_limits(db, "a", 5, (5,20,20))
+            review.check_limits(db, "b", 5, (5,5,5))
+            for limits in [(4,20,20), (5,19,20), (5,20,19)]:
+                with self.assertRaises(review.BudgetExceeded):
+                    review.check_limits(db, "a", 5, limits)
+
     def test_task_establishes_topic_before_filename_or_check_text_can_rank_it(self):
         self.enable_cases()
         (self.root / "price.py").write_bytes(self.file.read_bytes())
@@ -102,8 +132,9 @@ class ReviewTest(unittest.TestCase):
         from hashlib import sha256
         import memory_semantic
         example = json.loads((Path(__file__).with_name("examples") / "cases.json").read_bytes())["cases"][0]
+        del example["evidence"]
         def data(key, check):
-            return json.dumps(dict(version=1, cases=[dict(example, id=key, check=check)])).encode()
+            return json.dumps(dict(version=2, source="a"*64, cases=[dict(example, id=key, check=check)])).encode()
         files = {sha256(b).hexdigest(): b for b in
                  (data("first", "Check the first edge"), data("second", "Check the second edge"))}
         def fetch(project, path):

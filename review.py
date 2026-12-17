@@ -92,10 +92,14 @@ def db_open():
           id TEXT PRIMARY KEY, project TEXT, body TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS guidance(
           project TEXT PRIMARY KEY, pin TEXT NOT NULL, body TEXT NOT NULL, checksum TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS candidates(
+          project TEXT, origin TEXT PRIMARY KEY, domain TEXT, lesson TEXT,
+          expires TEXT DEFAULT (datetime('now','+30 days')));
         CREATE TABLE IF NOT EXISTS lessons(
           id INTEGER PRIMARY KEY, project TEXT, domain TEXT, shared INTEGER, origin TEXT,
           text TEXT, basis TEXT, evidence TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP, retired TEXT);
     """)
+    db.execute("DELETE FROM candidates WHERE expires<=CURRENT_TIMESTAMP")
     return db
 
 
@@ -137,7 +141,68 @@ def usage_summary(r):
     return dict(**tokens, cache_savings_usd=savings / UNIT)
 
 
-def matching_review(db, project, root, spec, lessons):
+class BudgetExceeded(ValueError):
+    pass
+
+
+def check_limits(db, project, reserve, limits):
+    # Called under BEGIN IMMEDIATE, before saving the in-flight reservation.
+    per_task, daily, monthly = limits
+    day, month = db.execute("""
+        WITH usage AS (
+          SELECT json_extract(j.value,'$.started') AS started,
+            coalesce(json_extract(j.value,'$.cost'),json_extract(j.value,'$.reserve')) AS units
+          FROM reviews r, json_each(r.body,'$.rounds') j WHERE r.project=?
+        )
+        SELECT coalesce(sum(units) FILTER(WHERE date(started)=date('now')),0),coalesce(sum(units),0)
+        FROM usage WHERE substr(started,1,7)=strftime('%Y-%m','now')
+    """,(project,)).fetchone()
+    if reserve > min(per_task, daily-day, monthly-month):
+        raise BudgetExceeded("Reservation exceeds the remaining project budget")
+
+
+def feedback(db, project, origin, outcome, verification):
+    db.execute("BEGIN IMMEDIATE")
+    prior = db.execute("SELECT id,retired FROM lessons WHERE project=? AND origin=? AND basis='feedback'",
+                       (project, origin)).fetchone()
+    if prior:
+        db.commit()
+        return dict(status="retired" if prior[1] else "activated", lesson=prior[0])
+    row = db.execute("SELECT domain,lesson FROM candidates WHERE project=? AND origin=? AND expires>CURRENT_TIMESTAMP",
+                     (project,origin)).fetchone()
+    if not row:
+        db.commit()
+        return dict(status="no_candidate")
+    result = dict(status="discarded")
+    if outcome == "verified":
+        if not verification.strip() or len(verification) > 600 or e.sensitive(verification):
+            raise ValueError("Supply a short verification summary without private data")
+        domain, lesson = row
+        duplicate = db.execute("SELECT id FROM lessons WHERE project=? AND domain=? AND text=?",
+                               (project,domain,lesson)).fetchone()
+        if duplicate:
+            result = dict(status="duplicate", lesson=duplicate[0])
+        else:
+            number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
+                VALUES(?,?,0,?,?,'feedback',?)""",(project,domain,origin,lesson,verification)).lastrowid
+            result = dict(status="activated", lesson=number)
+    db.execute("DELETE FROM candidates WHERE project=? AND origin=?", (project,origin))
+    db.commit()
+    return result
+
+
+class LessonRoutingError(Exception):
+    """The prototype cannot safely proceed with this delegation."""
+
+
+def project_lessons(db, project):
+    rows = db.execute("""SELECT DISTINCT text FROM lessons
+                         WHERE project=? AND domain='engineering' AND retired IS NULL
+                         AND length(text) BETWEEN 1 AND 600 ORDER BY text""", (project,))
+    return [text for text, in rows if text.strip() and not e.sensitive(text)]
+
+
+def matching_review(db, project, root, spec, checks):
     rows = db.execute("SELECT body FROM reviews WHERE project=? ORDER BY rowid DESC", (project,))
     for body, in rows:
         old = json.loads(body)
@@ -146,7 +211,7 @@ def matching_review(db, project, root, spec, lessons):
         saved = old["spec"]
         if any(saved.get(k) != spec.get(k) for k in ("role", "mode", "files", "answer", "task", "action")):
             continue
-        if saved.get("blind") or saved.get("memory") != spec.get("memory"):
+        if saved.get("blind") or saved.get("memory") != spec.get("memory") or saved.get("learning") != spec.get("learning"):
             continue
         if bool(saved.get("cache")) != spec["cache"]:
             continue
@@ -155,17 +220,31 @@ def matching_review(db, project, root, spec, lessons):
                 continue
         elif spec["model"] != saved["model"]:
             continue
-        payload, _, _ = e.prepare(root, saved, lessons)
+        if saved.get("routing", {}).get("retrieval") == "unavailable":
+            continue
+        context = active_lessons(db, project, saved, checks)
+        payload, _, _ = e.prepare(root, saved, context)
         item = old["rounds"][0]
         if item["digest"] == e.fingerprint(payload):
-            return dict(summary(old), reused=True, api_requests=0, new_cost_usd=0,
+            pending = db.execute("SELECT lesson FROM candidates WHERE project=? AND origin=?",
+                                 (project, old["id"])).fetchone()
+            return dict(summary(old), reused=True, api_requests=0, new_cost_usd=0, candidate=pending[0] if pending else None,
                         result=item["result"], responses=latest(decision_history(old)))
 
 
-def active_lessons(db, project, role):
+def active_lessons(db, project, spec, checks):
+    if spec.get("blind") or spec.get("learning") is False:
+        return []
+    if "lesson_pool" in spec:
+        pool = project_lessons(db, project)
+        if e.fingerprint(pool) != spec["lesson_pool"]:
+            raise LessonRoutingError("Project lessons changed. Prepare a new request.")
+        selected = spec.get("selected_lesson")
+        return [text for text in pool if e.fingerprint(text) == selected] + checks
+    role = spec["role"]
     domain = "finance" if role == "finance" else "engineering"
     return [text for text, in db.execute("""SELECT text FROM lessons WHERE domain=? AND retired IS NULL
-                                            AND (shared=1 OR project=?) ORDER BY id DESC LIMIT 10""", (domain, project))]
+                                            AND (shared=1 OR project=?) ORDER BY id DESC LIMIT 10""", (domain, project))] + checks
 
 
 def summary(r):
@@ -219,15 +298,7 @@ def operate(db, root, a, transport=None, *, project=None):
                 raise ValueError("Invalid note text")
             return cloud.request(shared, "notes/" + e.fingerprint(note)[:16], note)
         if a.cmd in ("notes", "import-note"):
-            notes = []
-            page = "notes"
-            while rows := cloud.request(shared, page):
-                for row in rows:
-                    digest = e.fingerprint(row["note"])
-                    if digest[:16] != row["id"]:
-                        raise ValueError("Shared note fingerprint mismatch")
-                    notes.append(dict(row, confirm=digest))
-                page = "notes?before=" + str(rows[-1]["cursor"])
+            notes = cloud.notes(shared)
             if a.cmd == "notes":
                 return notes
             item = next((row for row in notes if row["id"] == a.id and row["confirm"] == a.confirm), None)
@@ -314,8 +385,18 @@ def operate(db, root, a, transport=None, *, project=None):
         if spec["cache"]:
             spec["source_prefix"] = True
         spec["blind"] = getattr(a, "blind", False)
+        if hasattr(a, "learning"):
+            spec["learning"] = a.learning and not spec["blind"]
         spec["memory"], checks = review_memory.select(db, project, spec)
-        lessons = [] if spec["blind"] else active_lessons(db, project, a.cmd) + checks
+        combined = (getattr(a, "lesson_ranker", None) is not None and a.cmd == "develop"
+                    and mode == "intelligent" and spec.get("learning"))
+        candidates = []
+        if combined:
+            pool = project_lessons(db, project)
+            spec["lesson_pool"] = e.fingerprint(pool)
+            lessons = checks
+        else:
+            lessons = active_lessons(db, project, spec, checks)
         fresh = spec["blind"] or getattr(a, "fresh", False)
         if mode == "intelligent":
             if a.cmd == "finance" and not review_type:
@@ -323,9 +404,12 @@ def operate(db, root, a, transport=None, *, project=None):
             action = spec.get("action")
             policy = router.policy_for(action)
             question = router.development_scope(action) if action else router.SCOPE
-            spec["policy"] = e.fingerprint([router.JEV_MODEL, question, vars(policy), review_type])
+            rules = [router.JEV_MODEL, question, vars(policy), review_type]
+            if combined:
+                rules.extend(["minilm-top3-v1", router.LESSON_MATCH, spec["lesson_pool"]])
+            spec["policy"] = e.fingerprint(rules)
         if not fresh:
-            match = matching_review(db, project, root, spec, lessons)
+            match = matching_review(db, project, root, spec, checks)
             if match:
                 db.commit()
                 return match
@@ -333,17 +417,36 @@ def operate(db, root, a, transport=None, *, project=None):
                  fresh=fresh)
         if mode == "intelligent":
             e.prepare(root, spec, lessons)
-            jev_key = e.typesafe_key()
+            if combined:
+                db.commit()
+                candidates, method = a.lesson_ranker.shortlist(a.task, pool, spec["lesson_pool"])
+                db.execute("BEGIN IMMEDIATE")
+                if project_lessons(db, project) != pool:
+                    raise LessonRoutingError("Project lessons changed during selection.")
+            try:
+                jev_key = e.typesafe_key()
+            except (OSError, ValueError) as exc:
+                if combined:
+                    raise LessonRoutingError("TypeSafe is unavailable. Continue locally.") from exc
+                raise
             r["routing_attempt"] = dict(status="routing_in_flight", at=datetime.now(timezone.utc).isoformat())
             save()  # Commit the attempt before releasing the DB lock for the network call.
             try:
-                decision_data = router.classify(a.task, api_key=jev_key, action=action)
+                options = {"lessons": candidates} if candidates else {}
+                decision_data = router.classify(a.task, api_key=jev_key, action=action, **options)
+                if combined:
+                    index = decision_data.get("lesson_index")
+                    decision_data.update(retrieval=method, candidates=len(candidates))
+                    if index is not None:
+                        spec["selected_lesson"] = e.fingerprint(candidates[index])
                 memory = spec["memory"] or {}
                 risks = () if memory.get("method") == "semantic" else memory.get("categories", ())
                 route = router.review_route(decision_data, review_type, policy, history=risks)
             except Exception as exc:
                 r["routing_attempt"].update(status="routing_uncertain", error=type(exc).__name__)
                 save()
+                if combined:
+                    raise LessonRoutingError("Classification failed. Check TypeSafe usage before retrying.") from exc
                 raise
             spec["routing"] = route
             spec["model"] = route["reviewer"]
@@ -357,8 +460,6 @@ def operate(db, root, a, transport=None, *, project=None):
             raise ValueError("Unknown review for this project")
         r = json.loads(row[0])
         spec = r["spec"]
-        if getattr(a, "development_only", False) and spec["role"] != "develop":
-            raise ValueError("Only development previews can be submitted through MCP")
     domain = "finance" if spec["role"] == "finance" else "engineering"
     if a.cmd == "sync":
         db.commit()
@@ -427,7 +528,7 @@ def operate(db, root, a, transport=None, *, project=None):
         memory, checks = review_memory.select(db, project, spec)
         if spec.get("memory") != memory:
             raise ValueError("Review memory changed. Prepare a new review.")
-        lessons = [] if spec.get("blind") else active_lessons(db, project, spec["role"]) + checks
+        lessons = active_lessons(db, project, spec, checks)
     payload, sources, reserve = e.prepare(root, spec, lessons, prior)
     digest = e.fingerprint(payload)
     if creating:
@@ -455,10 +556,12 @@ def operate(db, root, a, transport=None, *, project=None):
         if not a.approve_usd.is_finite() or a.approve_usd <= 0:
             raise ValueError("Invalid approval")
         limit = int(a.approve_usd * UNIT)
+        if getattr(a, "limits", None):
+            check_limits(db, project, reserve, a.limits)
         if limit != r.setdefault("limit", limit) or sum(x.get("cost", 0) for x in r["rounds"]) + reserve > limit:
             raise ValueError("Exceeds or changes the approved total for this review")
         if len(r["rounds"]) == 1 and not r.get("fresh"):
-            match = matching_review(db, project, root, spec, lessons)
+            match = matching_review(db, project, root, spec, checks)
             if match:
                 db.commit()
                 return match
@@ -477,7 +580,8 @@ def operate(db, root, a, transport=None, *, project=None):
                 bytes=len(e.encode(payload).encode()), version=len(events)))
             if hold["reserve"] != reserve:
                 raise ValueError("Cloud pricing changed. Review the reservation before continuing.")
-        current.update(status="in_flight", client_request_id=uuid.uuid4().hex)
+        current.update(status="in_flight", client_request_id=uuid.uuid4().hex,
+                       started=datetime.now(timezone.utc).isoformat())
         save()
     try:
         if a.cmd != "resume":
@@ -511,7 +615,17 @@ def operate(db, root, a, transport=None, *, project=None):
         if cost > reserve:
             raise ValueError("Reconcile charge above reservation")
         accepted = {int(k) for k, v in responses.items() if v["status"] == "accepted"}
-        result = e.parse(response, sources, accepted, spec.get("action"))
+        result = e.parse(response, sources, accepted, spec.get("action"), learning=spec.get("learning"))
+        candidate = None
+        if "learning" in spec:
+            text = result.pop("lesson", None)
+            if (spec["learning"] and isinstance(text, str) and text.strip() and len(text) <= 600
+                    and not e.sensitive(text) and not prior):
+                if not db.in_transaction:
+                    db.execute("BEGIN IMMEDIATE")
+                db.execute("INSERT INTO candidates(project,origin,domain,lesson) VALUES(?,?,?,?)",
+                           (project,r["id"],domain,text.strip()))
+                candidate = text.strip()
         for n in dict.fromkeys(result.get("verified", [])):
             events.append(decision(n, "resolved", responses[str(n)]["reason"],
                                    datetime.now(timezone.utc).isoformat()))
@@ -535,7 +649,7 @@ def operate(db, root, a, transport=None, *, project=None):
             cloud.settle(shared, r)
         except (OSError, ValueError) as err:
             raise ValueError(f"Review completed locally. Retry sync {r['id']} without resending to OpenAI.") from err
-    return dict(summary(r), result=result, responses=latest(events))
+    return dict(summary(r), result=result, responses=latest(events), candidate=candidate)
 
 
 def route_task(task, mode, action, review_type, approve_jev, input_tokens, output_tokens):
@@ -556,7 +670,7 @@ def main():
         print(json.dumps(route_task(a.task, a.mode, a.action, a.review_type, a.approve_jev,
                                     a.input_tokens, a.output_tokens), indent=2))
         return
-    if a.cmd == "memory" and a.action not in ("enable", "disable", "status"):
+    if a.cmd == "memory" and a.action not in ("enable", "disable", "status", "list"):
         print(json.dumps(review_memory.run(a), indent=2))
         return
     if a.cmd == "connect":

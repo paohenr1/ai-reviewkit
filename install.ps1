@@ -3,7 +3,9 @@ param(
     [string]$Python = 'python',
     [ValidatePattern('^[a-z0-9-]{1,64}$')][string]$ProjectId = 'ai-reviewkit',
     [switch]$Cloud,
-    [switch]$AllowDevelopment,
+    [switch]$Memory,
+    [switch]$JevLessons,
+    [ValidateCount(3,3)][ValidatePattern('^[0-9]{1,7}(\.[0-9]{1,8})?$')][string[]]$LimitsUSD,
     [switch]$SkipCodex
 )
 
@@ -40,14 +42,22 @@ try {
         if ($existing.transport.args -notcontains $server) {
             throw "The name $ProjectId is already in use. Choose a different -ProjectId."
         }
-        if ($AllowDevelopment -and $existing.transport.args -notcontains '--allow-development') {
-            throw "Existing connection unchanged. Add --allow-development to its server arguments to enable paid submissions."
+        if ($existing.transport.args -contains '--allow-development' -or $LimitsUSD -or $Memory -or $JevLessons) {
+            throw "Existing connection unchanged. Update the registered server arguments directly."
         }
         Write-Output "Kept the existing $ProjectId connection and its settings."
     } else {
         $options = @('-B', $server, '--root', $PSScriptRoot, '--project-id', $ProjectId)
         if ($Cloud) { $options += '--cloud' }
-        if ($AllowDevelopment) { $options += '--allow-development' }
+        if ($Memory -or $JevLessons) { $options += '--memory' }
+        if ($JevLessons) { $options += @('--allow-jev', '--jev-lessons') }
+        if ($LimitsUSD) {
+            foreach ($cap in $LimitsUSD) {
+                if ([decimal]$cap -le 0) { throw 'Use three positive USD amounts.' }
+            }
+            $options += '--limits-usd'
+            $options += $LimitsUSD
+        }
         & codex mcp add $ProjectId -- $runtime @options
         if ($LASTEXITCODE) { throw 'Codex registration failed.' }
         Write-Output "Registered $ProjectId. Start a new Codex session to load it."

@@ -1,4 +1,4 @@
-type Env = { DB: D1Database; ARCHIVE?: R2Bucket };
+type Env = { DB: D1Database };
 type Input = Record<string, unknown>;
 
 function object(v: unknown): v is Input {
@@ -62,78 +62,19 @@ async function readBody(request: Request, limit: number) {
   return new Uint8Array(bytes);
 }
 
-async function caseIndex(pack: unknown) {
-  if (!object(pack) || Object.keys(pack).length!==2 || pack.version!==1 ||
-      !Array.isArray(pack.cases) || !pack.cases.length || pack.cases.length>100) return null;
-  const ids=new Set<string>();
-  const index=[];
-  const fields="id title category component revision correction finding check expected status".split(" ");
-  for (const row of pack.cases) {
-    if (!object(row) || Object.keys(row).length!==fields.length+1 ||
-        fields.some(k=>typeof row[k]!=="string" || !row[k].trim())) return null;
-    const {id,title,category,component,status,evidence}=row;
-    if (typeof id!=="string" || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(id) || ids.has(id) ||
-        !["confirmed","corrected","rejected","unresolved","superseded"].includes(String(status)) ||
-        !Array.isArray(evidence) || !evidence.length) return null;
-    ids.add(id);
-    const labels=new Set<string>();
-    for (const entry of evidence) {
-      if (!object(entry) || Object.keys(entry).length!==3 ||
-          typeof entry.label!=="string" || !entry.label.trim() || labels.has(entry.label) ||
-          typeof entry.text!=="string" || !entry.text.trim() ||
-          await sha256(new TextEncoder().encode(entry.text))!==entry.sha256) return null;
-      labels.add(entry.label);
-    }
-    index.push({id,title,category,component,status});
-  }
-  const text=JSON.stringify(index);
-  return new TextEncoder().encode(text).length<=65536 ? text : null;
-}
-
-async function archive(request: Request, {DB,ARCHIVE}: Env, project: string, key: string, pin?: string) {
-  if (!ARCHIVE) return invalid(503);
-  if (!await DB.prepare("SELECT 1 FROM memory_grants WHERE project=? AND token_hash=?")
+async function lessons(db: D1Database, project: string, key: string, pin?: string) {
+  if (!await db.prepare("SELECT 1 FROM memory_grants WHERE project=? AND token_hash=?")
       .bind(project,key).first()) return invalid(403);
-  if (!pin && request.method==="GET") {
-    const before=new URL(request.url).searchParams.get("before");
-    const list=await DB.prepare(`SELECT rowid AS cursor,digest,bytes,cases_json,created FROM collections
-      WHERE project=? AND rowid<? ORDER BY rowid DESC LIMIT 20`)
-      .bind(project,Number(before ?? Number.MAX_SAFE_INTEGER)).all<{cases_json:string}>();
-    return reply(list.results.map(({cases_json,...row})=>({...row,cases:JSON.parse(cases_json)})));
+  if (!pin) {
+    const rows = await db.prepare(`SELECT digest,source,json_array_length(body,'$.cases') AS cases
+      FROM lesson_sets WHERE project=? ORDER BY digest`).bind(project).all();
+    return reply(rows.results);
   }
-  if (!pin) return invalid();
-  const name="projects/"+project+"/memory/"+pin+".json";
-  const exists=await DB.prepare("SELECT 1 FROM collections WHERE project=? AND digest=?")
-      .bind(project,pin).first();
-  if (request.method==="GET") {
-    if (!exists) return invalid(404);
-    const saved=await ARCHIVE.get(name);
-    if (!saved) return invalid(503);
-    const bytes=new Uint8Array(await saved.arrayBuffer());
-    if (await sha256(bytes)!==pin) return invalid(503);
-    return reply({content:new TextDecoder().decode(bytes)});
-  }
-  if (request.method!=="POST") return invalid(405);
-  const bytes=await readBody(request,8388608);
-  if (bytes instanceof Response) return bytes;
-  if (await sha256(bytes)!==pin) return invalid();
-  const text=new TextDecoder().decode(bytes);
-  let pack: unknown;
-  try { pack=JSON.parse(text); } catch { return invalid(); }
-  if (JSON.stringify(pack)!==text) return invalid();
-  const index=await caseIndex(pack);
-  if (!index) return invalid();
-  const prior=await ARCHIVE.get(name);
-  if (prior) {
-    if (await sha256(new Uint8Array(await prior.arrayBuffer()))!==pin) return invalid(503);
-  } else {
-    await ARCHIVE.put(name,bytes,{sha256:pin});
-    const saved=await ARCHIVE.get(name);
-    if (!saved || await sha256(new Uint8Array(await saved.arrayBuffer()))!==pin) return invalid(503);
-  }
-  await DB.prepare(`INSERT INTO collections(project,digest,bytes,cases_json) VALUES(?,?,?,?)
-    ON CONFLICT(project,digest) DO NOTHING`).bind(project,pin,bytes.length,index).run();
-  return reply({sha256:pin,bytes:bytes.length});
+  const row = await db.prepare("SELECT body FROM lesson_sets WHERE project=? AND digest=?")
+    .bind(project,pin).first<{body:string}>();
+  if (!row) return invalid(404);
+  if (await sha256(new TextEncoder().encode(row.body)) !== pin) return invalid(503);
+  return reply({content:row.body});
 }
 
 export default {
@@ -151,7 +92,8 @@ export default {
       return invalid(403);
     if (action==="memory") {
       if (id && id.length!==64) return invalid(404);
-      return archive(request,env,project,key,id);
+      if (request.method !== "GET") return invalid(405);
+      return lessons(DB,project,key,id);
     }
     if (id && id.length!==16) return invalid(404);
     const period = new Date().toISOString().slice(0,7);
