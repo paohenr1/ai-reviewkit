@@ -30,6 +30,52 @@ class Learning(unittest.TestCase):
         self.db = review.db_open()
         self.addCleanup(self.db.close)
 
+    def test_check_recall_and_learning_require_distinct_evidence(self):
+        case = dict(id="price", title="Closing price units", component="Quotes",
+                    category="numbers", keywords=[], check="Compare cents against dollars.")
+        review_memory.index_collection(self.db, self.project, "a"*64, [case])
+        task = "Verify closing price units"
+        result = review.recall(self.db, self.project, task, "engineering")
+        self.assertEqual(result, [case["check"]])
+        event = dict(hook_event_name="UserPromptSubmit", session_id="prices", prompt=task)
+        response = review_hooks.handle(self.db, self.project, event)
+        self.assertIn(case["check"], response["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(review_hooks.handle(self.db, self.project, event), {})
+        self.assertEqual(review.recall(self.db, self.project, task, "finance"), [])
+        self.assertEqual(review.recall(self.db, self.project, "Change theme color", "engineering"), [])
+        self.assertEqual(review.propose(self.db, self.project, "engineering", result[0])["status"], "duplicate")
+        self.lesson = "Convert closing price units from cents before displaying dollars."
+        origin = self.propose()["id"]
+        with self.assertRaisesRegex(ValueError, "observation"):
+            review.feedback(self.db, self.project, origin, "verified", self.lesson)
+        self.db.rollback()
+        self.assertEqual(review.feedback(self.db, self.project, origin, "verified",
+                                         "125 cents displayed as 1.25 dollars.")["status"], "activated")
+        self.assertEqual(review.recall(self.db, self.project, task, "engineering"), [case["check"], self.lesson])
+        number = self.db.execute("SELECT id FROM lessons WHERE basis='collection'").fetchone()[0]
+        review_memory.change_lesson(self.db, self.project, argparse.Namespace(cmd="retire", number=number))
+        self.assertEqual(review.recall(self.db, self.project, task, "engineering"), [self.lesson])
+
+    def test_recall_ratings_expire_and_do_not_store_prompts(self):
+        number = self.verify()["lesson"]
+        receipt = {}
+        review.recall(self.db, self.project, "collector cache private-marker", "engineering", receipt=receipt)
+        lookup = receipt["lookup"]
+        self.assertEqual(receipt["lesson_numbers"], [number])
+        self.assertEqual(review.memory_activity(self.db, self.project)["week"]["unrated"], 1)
+        with self.assertRaises(ValueError):
+            review.rate_recall(self.db, self.project, lookup, number, "missed")
+        review.rate_recall(self.db, self.project, lookup, number, "ignored")
+        report = review.memory_activity(self.db, self.project)
+        self.assertEqual(report["active"][0]["ratings"], {"ignored": 1})
+        self.assertIn("1 ignored", review.activity_markdown(report))
+        self.assertNotIn("private-marker", " ".join(self.db.iterdump()))
+        self.db.execute("UPDATE recall_results SET created=datetime('now','-8 days')")
+        with closing(review.db_open()) as db:
+            self.assertEqual(review.memory_activity(db, self.project)["week"]["ignored"], 0)
+            with self.assertRaises(ValueError):
+                review.rate_recall(db, self.project, lookup, number, "ignored")
+
     def test_existing_hook_cache(self):
         self.db.execute("DROP TABLE recall_seen")
         self.db.execute("CREATE TABLE recall_seen(token TEXT PRIMARY KEY, created TEXT DEFAULT CURRENT_TIMESTAMP)")

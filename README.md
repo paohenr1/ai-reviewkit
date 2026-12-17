@@ -1,5 +1,9 @@
 # AI ReviewKit
 
+[Install the local Codex plugin](PLUGIN.md) to add guided memory and review
+workflows. Reuse existing ReviewKit connections or build a local setup with
+one shared listener and paid execution disabled.
+
 ReviewKit helps coding assistants delegate investigations, design work,
 proposed edits and independent reviews. Choose a model directly or let
 ReviewKit route the task. Inspect costs before spending, reuse completed
@@ -219,7 +223,7 @@ may separately contain excerpts and answers.
 Start the project MCP with `--memory`. A lesson can come from a verified fix,
 a correction or a design decision even if you never delegated the work.
 
-1. Call `learn(lesson="Invalidate the collector cache when its source inputs change.")`.
+1. Call `learn(lesson="For collector reuse, invalidate on source input changes because unrelated edits leave the cached result valid.")`.
    The default domain is `engineering`. Use `domain="finance"` for financial guidance.
 2. Inspect the returned ID and related lessons. Repeating a pending suggestion
    returns its existing ID. An exact duplicate of an active or retired lesson
@@ -228,9 +232,15 @@ a correction or a design decision even if you never delegated the work.
    only after observing that result. Reject incorrect proposals. Leave
    uncertain ones to expire. The server never runs a check on your behalf.
 4. Use `recall(task="Investigate collector cache invalidation")` for up to
-   three active lessons from the same project and domain. Retrieval uses
-   local MiniLM when available and falls back to matching topic words.
+   three matches. Engineering recall includes active project regression
+   checks. Both domains search their own project guidance by topic words
+   first, then try local MiniLM if available when no words qualify.
    The query is not stored. No model service or spending limit is required.
+
+Keep the scope, decision and known reason together. Describe the observed
+result separately in feedback. ReviewKit rejects a verbatim restatement
+as verification and treats a copied collection check as a duplicate.
+The caller still has to judge whether the observation supports the rule.
 
 Keep lessons and verification summaries at most 600 characters each. Remove
 private data first. Pattern checks catch only some secrets. Verified guidance
@@ -390,16 +400,55 @@ AI ReviewKit stores history in `~/.local-review/history.sqlite3`. Set `REVIEW_HO
 
 After a completed review, save a rule you have verified with `python review.py lesson ID "Rule" --basis test --evidence "Test and observed result"`. Choose `test`, `independent`, or `user` according to how you checked the rule. AI ReviewKit records your evidence without running the test.
 
-The next request includes up to ten recent active lessons in its domain. Code and project reviews share the engineering domain. Finance is separate. Use `--shared` only for lessons safe to include in other projects' requests. Inspect lessons with `python review.py lessons` and retire one from its original project with `python review.py retire NUMBER`.
+Ordinary memory-enabled MCP requests include up to three matches, giving
+eligible archive checks priority over guidance. Hooks and explicit recall
+use the same limit. File context can affect check ranking during delegation.
+Only delegation can include explicitly shared guidance from another project.
+The opt-in Jev selector has its own policy. Standalone CLI reviews retain
+up to ten recent lessons plus matching archive checks. Code and project
+reviews share the engineering domain. Finance guidance is separate.
+Use `--shared` only for lessons safe to include in other projects' requests.
+Inspect lessons with `python review.py lessons` and retire one from its
+original project with `python review.py retire NUMBER`.
 
 ### Read memory activity or export a note
 
-With MCP memory enabled, call `history(view="memory")`. The report lists
-active project lessons with evidence and source IDs, then unverified
-candidates. The seven-day counts cover local proposals, verified feedback,
+With MCP memory enabled, call `history(view="memory")`. Each active and
+retired item has a `kind`. The Markdown report groups active items by kind.
+
+- **Project guidance** (`guidance`) describes a decision and when it applies.
+  Keep the principle and its project limits together in the lesson. Record
+  the observed result separately as evidence. For example, “For the billing
+  export, round after summing because individual lines can contain fractional
+  cents.” A test showing two half cents produce one cent supports that rule.
+- **Regression checks** (`check`) describe a test to perform. For example,
+  “Compare rounding before and after adding two half cents.” The title and
+  source identify the case. A check alone cannot establish the result.
+  Active checks include the component. Retired checks have a null component.
+  The legacy `evidence` field on a check repeats its title.
+
+Candidates stay separate until verified. The seven-day counts cover local proposals, verified feedback,
 rejections, retirements and lesson inclusions in completed requests.
 Previews and cached replays add no inclusions. One request can include
 several lessons. Frequency alone cannot establish quality or savings.
+
+### Evaluate recall during ordinary work
+
+The prompt hook names the project feedback tool. Explicit `recall` returns
+a `lookup` ID and `lesson_numbers` in the same order as `lessons`. When the
+outcome is known, call `feedback(id=lookup, lesson_number=number, outcome="useful")`
+if a suggestion changed a decision, or use `ignored` if you deliberately set
+it aside. Leave uncertain suggestions unrated. Use `missed` for an omitted
+active lesson identified later from the same project and domain. An empty
+explicit recall also provides a lookup ID. Empty prompt hooks stay silent.
+
+The first rating for each lookup and lesson stands. Ratings stay local for
+seven days and do not change ranking or activate lessons. The ledger keeps
+project, domain, lookup ID, lesson number, time and outcome without prompt
+text. The memory report shows counts per lesson and totals by outcome.
+`useful_learned_rules` counts distinct feedback or synced lessons reported
+useful at least once during that window. A rating is the caller's assessment.
+It cannot establish transfer across projects or prove an unreported miss.
 
 Use the same `REVIEW_HOME` as the server. For a local MCP project named
 `billing`, run the following from a private directory with the path to

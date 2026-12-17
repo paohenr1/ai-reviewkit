@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "reviewkit",
+  "version": "0.1.0",
+  "description": "Review code, recall project decisions and keep lessons backed by evidence.",
+  "author": {"name": "Henry Pao"},
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "ReviewKit",
+        "developerName": "Henry Pao",
+        "shortDescription": "Code review and project memory",
+        "longDescription": "Check a proposed change, remember verified decisions and see which lessons helped. Use local project memory without an API key.",
+        "category": "Productivity",
+        "defaultPrompt": ["Show me what ReviewKit remembers about this project.", "Preview a review of my changes without spending money.", "Help me save a verified lesson from this fix."]
+      }
+    }
+  }
+}

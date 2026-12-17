@@ -318,6 +318,7 @@ def change_lesson(db, project, args):
             db.execute("UPDATE lessons SET origin=origin||':'||? WHERE id=?", (engine.fingerprint(text), args.number))
         # Keep the source identity so refreshing a collection cannot revive a forgotten lesson.
         db.execute("UPDATE lessons SET basis='deleted',text=NULL,evidence=NULL WHERE project=? AND id=?", key)
+        db.execute("DELETE FROM recall_results WHERE project=? AND lesson_id=?", key)
         db.execute("DELETE FROM memory_events WHERE project=? AND lesson_id=?", key)
         db.execute("DELETE FROM replacements WHERE original=? OR replacement=?", (args.number, args.number))
         return {"forgotten_locally": args.number}
@@ -456,7 +457,12 @@ def select(db, project, spec):
     semantic = not ranked and "vector" in cases[0]
     if semantic:
         from memory_semantic import scores
-        similarity = scores(spec["task"], [c["vector"] for c in cases])
+        try:
+            similarity = scores(spec["task"], [c["vector"] for c in cases])
+        except (ImportError, OSError, ValueError):
+            if "role" in spec:
+                raise
+            return None, {}
         order = sorted(range(len(cases)), key=similarity.__getitem__, reverse=True)
         best = order[0]
         if similarity[best] >= 0.55 and (len(order) == 1 or similarity[best] - similarity[order[1]] >= 0.08):

@@ -66,6 +66,10 @@ async def check_route(root, state):
         task = dict(role="code", files=["example.py"], task="Verify closing price units")
         guided = await server.call_tool("inspect", task)
         assert guided[1]["memory"]["ids"] == ["price"]
+        recalls = (await server.call_tool("recall", dict(task=task["task"])))[1]
+        assert recalls["lessons"] == guided[1]["checks"] == [case["check"]]
+        preview = (await server.call_tool("inspect", dict(id=guided[1]["id"])))[1]
+        assert case["expected"] not in str(preview["input"])
         blind = await server.call_tool("inspect", dict(task, blind=True))
         assert blind[1]["memory"] is None and blind[1]["lessons"] == 0
 
@@ -193,8 +197,10 @@ async def check_execution(root, state):
         note.write_text("My notes", encoding="utf8")
         assert "snapshot_warning" in await activity()
         assert note.read_text(encoding="utf8") == "My notes"
-        check = (await server.call_tool("inspect", dict(args, task="Review sum")))[1]
+        check = (await server.call_tool("inspect", dict(args, task="Review sum against a known fixture")))[1]
         assert check["lessons"] == 1
+        unrelated = (await server.call_tool("inspect", dict(args, task="Rename the color picker")))[1]
+        assert unrelated["lessons"] == 0
         plain = review_mcp.build_server(root, "billing")
         assert (await plain.call_tool("history", {"view": "memory"}))[1]["status"] == "disabled"
         assert (await plain.call_tool("inspect", args))[1]["lessons"] == 0
@@ -267,9 +273,27 @@ async def check_ordinary(a, b, state):
         assert (await client.call_tool("feedback", proof)).structuredContent["status"] == "activated"
         assert (await propose())["status"] == "duplicate"
     async with connect(a, "ordinary", state, "--memory") as client:
-        assert (await client.call_tool("recall", task)).structuredContent["lessons"] == [text]
+        hit = (await client.call_tool("recall", task)).structuredContent
+        assert hit["lessons"] == [text]
+        number, = hit["lesson_numbers"]
+        rating = dict(id=hit["lookup"], lesson_number=number, outcome="useful")
+        for _ in range(2):
+            assert (await client.call_tool("feedback", rating)).structuredContent["status"] == "useful"
+        assert (await client.call_tool("feedback", dict(rating, outcome="ignored"))).isError
+        empty = (await client.call_tool("recall", {"task":"Rename dashboard buttons"})).structuredContent
+        assert not empty["lessons"]
+        missed = dict(rating, id=empty["lookup"], outcome="missed")
+        assert (await client.call_tool("feedback", missed)).structuredContent["status"] == "missed"
+        report = (await client.call_tool("history", {"view":"memory"})).structuredContent
+        assert report["active"][0]["ratings"] == {"useful":1,"missed":1}
+        assert report["week"]["useful"] == 1 and report["week"]["unrated"] == 0
+        second = (await client.call_tool("recall", task)).structuredContent
+        assert not (await client.call_tool("feedback", dict(rating, id=second["lookup"]))).isError
+        week = (await client.call_tool("history", {"view":"memory"})).structuredContent["week"]
+        assert week["useful"] == 2 and week["useful_learned_rules"] == 1
         assert (await client.call_tool("history", {"view": "usage"})).structuredContent["groups"] == []
     async with connect(b, "elsewhere", state, "--memory") as client:
+        assert (await client.call_tool("feedback", rating)).isError
         assert not (await client.call_tool("recall", task)).structuredContent["lessons"]
         assert (await client.call_tool("feedback", proof)).structuredContent["status"] == "no_candidate"
 

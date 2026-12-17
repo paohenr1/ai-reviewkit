@@ -166,7 +166,9 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
 
     @server.tool()
     def learn(lesson: str, domain: Literal["engineering", "finance"] = "engineering") -> dict[str, Any]:
-        """Propose a short reusable lesson from ordinary work. Omit private data. Verify separately with feedback."""
+        """Propose one reusable rule from ordinary work. State when it applies, the decision and why
+        if known. Preserve exceptions. Skip test instructions, guesses, generic advice and private data.
+        Verify the rule separately with feedback using an observed outcome."""
         if not memory:
             return dict(status="disabled")
         with closing(review.db_open()) as db:
@@ -180,16 +182,22 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
 
     @server.tool()
     def recall(task: str, domain: Literal["engineering", "finance"] = "engineering") -> dict[str, Any]:
-        """Find up to three relevant active project lessons locally. No model calls or prompt logging."""
+        """Find local lessons. lesson_numbers align with lessons. Rate known outcomes via feedback
+        with id=lookup and lesson_number. For missed use an omitted number from history(memory)."""
         if not memory:
             return dict(status="disabled")
         with closing(review.db_open()) as db:
-            return dict(lessons=review.recall(db, namespace, task, domain, ranker))
+            receipt = {}
+            lessons = review.recall(db, namespace, task, domain, ranker, receipt=receipt)
+            return dict(lessons=lessons, **receipt)
 
     @server.tool()
-    def feedback(id: str, outcome: Literal["verified", "rejected", "accepted", "reworked", "discarded"],
-                 verification: str = "") -> dict[str, Any]:
+    def feedback(id: str, outcome: Literal["verified", "rejected", "accepted", "reworked", "discarded",
+                                            "useful", "ignored", "missed"],
+                 verification: str = "", lesson_number: int | None = None) -> dict[str, Any]:
         """Record whether a fresh delegation was accepted, reworked or discarded.
+        For recall use id=lookup and lesson_number. Useful changed a decision, ignored was
+        consciously set aside, missed was an omitted lesson discovered later. Skip unknowns.
         Separately verify or reject a lesson only with existing evidence (test and observed result
         or user confirmation). Never interrupt the user or run extra tests for feedback."""
         if outcome in ("accepted", "reworked", "discarded"):
@@ -205,6 +213,10 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         if not memory:
             return dict(status="disabled")
         with closing(review.db_open()) as db:
+            if outcome in ("useful", "ignored", "missed"):
+                result = review.rate_recall(db, namespace, id, lesson_number, outcome)
+                refresh(db, result)
+                return result
             result = review.feedback(db, namespace, id, outcome, verification)
             if sync_lessons and result["status"] == "activated":
                 try:
