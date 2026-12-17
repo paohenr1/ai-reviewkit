@@ -1,4 +1,5 @@
 import argparse
+import importlib.util
 from contextlib import closing
 import json
 import os
@@ -129,20 +130,71 @@ class Learning(unittest.TestCase):
         with closing(review.db_open()) as reopened:
             self.assertEqual(review.feedback(reopened, self.project, origin, "verified", "Late")["status"], "no_candidate")
 
-    def test_hook_command_restarts_and_nested_checkout(self):
+    @unittest.skipUnless(sys.version_info >= (3, 11) and importlib.util.find_spec('mcp'), 'MCP installation required')
+    def test_user_setup_and_project_routing(self):
+        import tomllib
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        import asyncio
+
+        app = self.root / "tiny bookstore"
+        app.mkdir()
+        other = self.root / "weather"
+        other.mkdir()
+        script = Path(review_hooks.__file__)
+        def registration(name, root, flags):
+            args = ["-B", str(script.with_name("review_mcp.py")), "--memory", "--project-id", name,
+                    "--root", str(root), *flags]
+            return f'[mcp_servers.{name}]\ncommand="python"\nargs={json.dumps(args)}\n'
+        settings = self.root / "config.toml"
+        settings.write_text(registration("books", app, []), encoding="utf8")
+        path = self.root / "hooks.json"
+        original = {"hooks": [{"type": "command", "command": "echo unrelated"}]}
+        path.write_text(json.dumps({"hooks": {"Stop": [original]}}))
+        env = dict(os.environ, CODEX_HOME=str(self.root))
+        cmd = [sys.executable, "-I", "-B", str(script), "--install"]
+        subprocess.check_output(cmd, env=env)
+        before = settings.read_bytes(), path.read_bytes()
+        subprocess.check_output(cmd, env=env)
+        self.assertEqual(before, (settings.read_bytes(), path.read_bytes()))
+        hooks = json.loads(path.read_bytes())["hooks"]
+        self.assertEqual(hooks["Stop"][0], original)
+        self.assertEqual(set(hooks), {"UserPromptSubmit", "Stop", "PostToolUse"})
+        with settings.open("a", encoding="utf8") as f:
+            f.write(registration("example", other, ["--cloud"]))
         self.verify()
-        cmd = [sys.executable, "-I", "-B", review_hooks.__file__, "--root", str(self.root),
-               "--cloud", "--project-id", "example"]
-        def prompt(path, session):
-            data = dict(cwd=str(path), hook_event_name="UserPromptSubmit",
-                        prompt="investigate collector cache invalidation", session_id=session)
-            return json.loads(subprocess.check_output(cmd, input=json.dumps(data), text=True))
-        config = json.loads(subprocess.check_output([*cmd, "--config"], text=True))
-        self.assertEqual(set(config["hooks"]), {"UserPromptSubmit", "PostToolUse", "Stop"})
-        self.assertIn(self.lesson, str(prompt(self.root, "one")))
-        self.assertFalse(prompt(self.root, "one"))
-        self.assertIn(self.lesson, str(prompt(self.root, "two")))
-        nested = self.root / "nested"
+        origin = review.propose(self.db, "mcp:books", "engineering", "Check cache invalidation on changed prices.")["id"]
+        server = tomllib.loads(settings.read_text(encoding="utf8"))["mcp_servers"]["reviewkit-hooks"]
+        nested = other / "separate"
         (nested / ".git").mkdir(parents=True)
-        self.assertFalse(prompt(nested, "nested"))
-        self.assertFalse(prompt(self.root.parent, "elsewhere"))
+
+        async def exercise():
+            params = StdioServerParameters(**server, env=env)
+            async with stdio_client(params) as io, ClientSession(*io) as client:
+                await client.initialize()
+                async def send(name, cwd, **fields):
+                    spec = hooks[name][-1]["hooks"][0]
+                    self.assertEqual((spec["type"], spec["server"]), ("mcp_tool", "reviewkit-hooks"))
+                    fields.update(cwd=str(cwd), session_id="abc")
+                    event = {k: fields[v[2:-1]] if v.startswith("${") else v
+                             for k, v in spec["input"]["event"].items()}
+                    result = await client.call_tool(spec["tool"], {"event": event})
+                    self.assertFalse(result.isError)
+                    return json.loads(result.content[0].text)
+                for folder in (nested, self.root):
+                    self.assertEqual(await send("UserPromptSubmit", folder, prompt="debug cache invalidation"), {})
+                for tool in ("example", "books"):
+                    msg = await send("PostToolUse", app, tool_name=f"mcp__{tool}__delegate",
+                                     tool_input={}, tool_response={})
+                    self.assertEqual(origin in str(msg), tool == "books")
+                self.assertEqual(await send("Stop", other, last_assistant_message="Root cause fixed"), {})
+                msg = await send("UserPromptSubmit", other, prompt="debug collector cache invalidation")
+                self.assertIn("preceding fix", str(msg))
+                self.assertIn(self.lesson, str(msg))
+                self.assertNotIn(origin, str(msg))
+                self.assertEqual(await send("UserPromptSubmit", other, prompt="debug collector cache invalidation"), {})
+        asyncio.run(exercise())
+        self.assertEqual(path.read_bytes(), before[1])
+        with settings.open("a", encoding="utf8") as f:
+            f.write(registration("conflict", app, []))
+        self.assertIsNone(review_hooks.projects(tomllib.loads(settings.read_text(encoding="utf8")))[app.resolve()])

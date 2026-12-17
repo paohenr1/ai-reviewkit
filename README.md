@@ -39,7 +39,7 @@ Set-Location ai-reviewkit
 ./install.ps1
 ```
 
-The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `ai-reviewkit`. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. For other projects you can use the CLI with `--project` or configure a separate MCP root.
+The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `ai-reviewkit`. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. To use your own project instead, run `./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks` from the ReviewKit checkout. Choose your own directory and project ID. Local reminders work without an API key.
 
 Use `./install.ps1 -SkipCodex` for tests without registration. To register a shared project, first follow the [shared ledger setup](worker/README.md), then run `./install.ps1 -ProjectId sample -Cloud` with your authorized project name. Existing connections keep their settings. Use a different project ID for a second connection.
 
@@ -239,17 +239,40 @@ verification also shares the lesson and evidence with the project.
 
 ### Optional Codex reminders
 
-Use the same project ID and root as your MCP. Include `--cloud` only for
-a cloud project. This selects its local cache. The hooks work offline.
+Install the optional listener once per Codex user. For example, after the
+Windows installation, register a local project with memory enabled.
 
-```sh
-python -B review_hooks.py --config --root /path/to/project --project-id example
+```powershell
+./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks
 ```
 
-Merge the printed entries into the project's `.codex/hooks.json`. Keep local
-paths private. Remove any previous counter hook for this project after checking
-the replacement. Review and trust the hooks using `/hooks` in Codex.
-See [Codex hooks](https://developers.openai.com/codex/hooks/) for configuration.
+For an existing connection, run the following with the Python environment
+that has ReviewKit installed.
+
+```sh
+python -B review_hooks.py --install
+```
+
+Restart Codex and review the three user hooks under Settings > Hooks.
+[Codex requires trust](https://developers.openai.com/codex/hooks/) for each
+definition. Repeating setup preserves existing entries. If upgrading from
+project command hooks, remove just the old ReviewKit entries once the new
+listener is verified. Disable the user hooks to stop reminders.
+
+The listener reads enabled local ReviewKit registrations in the user
+`config.toml` on startup. Each needs an absolute path to this checkout's
+`review_mcp.py`, an absolute `--root`, a unique `--project-id` and
+`--memory`. For a wrapper, pass `--adapter /absolute/path/to/launcher.py`
+at installation. Add another project with its own root and ID and restart
+Codex. The hook definitions stay the same. Ambiguous roots are skipped.
+A cloud registration uses the local cache of the corresponding project.
+
+These are user-wide hooks. Codex sends prompts, matching tool inputs and
+results, and final messages to the local listener, including in unregistered
+folders. It checks the working directory before opening project memory.
+No hook event is sent to a provider or stored as a transcript. The listener
+requires a connected MCP server. If unavailable, Codex can continue without
+reminders.
 
 - Prompt submission looks up engineering lessons by topic locally and can
   suggest checking a correction. Treat recalled text as reference material.

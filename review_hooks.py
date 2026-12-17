@@ -1,13 +1,13 @@
-"""Optional local Codex reminders. Print a configuration or handle one event."""
+"""Optional local Codex reminders. Install once or serve local MCP events."""
 import argparse
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import re
-import shlex
 import sqlite3
-import subprocess
 import sys
+import uuid
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -15,17 +15,25 @@ if __name__ == "__main__":
 import review
 import review_memory
 
+SERVER = "reviewkit-hooks"
+SCRIPT = Path(__file__).resolve()
 
-def config(root, project, shared):
-    argv = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--root", str(root),
-            "--project-id", project]
-    if shared:
-        argv.append("--cloud")
-    command = subprocess.list2cmdline(argv) if sys.platform == "win32" else shlex.join(argv)
-    handler = dict(type="command", command=command, timeout=5)
-    return {"hooks": {name: [{"hooks": [handler], **({"matcher": r"^(Bash|mcp__.*__(delegate|history))$"}
-                                                  if name == "PostToolUse" else {})}]
-                      for name in ("UserPromptSubmit", "PostToolUse", "Stop")}}
+
+def hooks():
+    result = {}
+    for name, fields in {
+        "UserPromptSubmit": ["prompt"],
+        "PostToolUse": ["tool_name", "tool_input", "tool_response"],
+        "Stop": ["last_assistant_message"],
+    }.items():
+        event = {key: "${" + key + "}" for key in ["cwd", "session_id", *fields]}
+        event["hook_event_name"] = name
+        handler = dict(type="mcp_tool", server=SERVER, tool="notice", input={"event": event}, timeout=5)
+        group = dict(hooks=[handler])
+        if name == "PostToolUse":
+            group["matcher"] = r"^(Bash|mcp__.*__(delegate|history))$"
+        result[name] = group
+    return result
 
 
 def handle(db, project, event):
@@ -80,33 +88,132 @@ def handle(db, project, event):
     return {"hookSpecificOutput": dict(hookEventName=kind, additionalContext="\n".join(messages))}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--project-id", required=True)
-    parser.add_argument("--cloud", action="store_true", help="Read the local cache of the cloud project")
-    parser.add_argument("--config", action="store_true", help="Print hooks.json without changing Codex")
-    args = parser.parse_args()
-    root = args.root.resolve(strict=True)
-    if not root.is_dir() or not re.fullmatch(r"[a-zA-Z0-9_-]+", args.project_id):
-        parser.error("Expected an existing project directory and a simple project ID")
-    if args.config:
-        return config(root, args.project_id, args.cloud)
+def projects(config, adapter=None):
+    launchers = {SCRIPT.with_name("review_mcp.py")}
+    if adapter:
+        launchers.add(adapter.resolve(strict=True))
+    roots = {}
+    for name, server in config.get("mcp_servers", {}).items():
+        args = server.get("args", [])
+        if not server.get("enabled", True) or "--memory" not in args:
+            continue
+        script = next((arg for arg in args if not arg.startswith("-")), "")
+        if not Path(script).is_absolute() or Path(script).resolve() not in launchers:
+            continue
+        if args.count("--root") != 1 or args.count("--project-id") != 1:
+            continue
+        try:
+            root = Path(args[args.index("--root") + 1])
+            project = args[args.index("--project-id") + 1]
+        except IndexError:
+            continue
+        if not root.is_absolute() or not root.is_dir() or not project.strip():
+            continue
+        root = root.resolve()
+        key = ("cloud:" if "--cloud" in args else "mcp:") + project
+        roots[root] = None if root in roots else (name.replace("-", "_"), key)
+    return roots
+
+
+def dispatch(roots, event):
     try:
-        event = json.load(sys.stdin)
-        path = Path(event["cwd"]).resolve(strict=True)
-        if not path.is_relative_to(root):
+        path = Path(event["cwd"])
+        if not path.is_absolute():
             return {}
-        while path != root:
-            if (path / ".git").exists() or (path / ".codex" / "hooks.json").exists():
-                return {}
-            path = path.parent
-        project = ("cloud:" if args.cloud else "mcp:") + args.project_id
-        with closing(review.db_open()) as db:
-            return handle(db, project, event)
+        path = path.resolve(strict=True)
+        for directory in (path, *path.parents):
+            if directory in roots:
+                binding = roots[directory]
+                if not binding:
+                    return {}
+                name, project = binding
+                tool = event.get("tool_name", "Bash")
+                if tool != "Bash" and tool.replace("-", "_") not in {
+                    f"mcp__{name}__delegate", f"mcp__{name}__history"
+                }:
+                    return {}
+                with closing(review.db_open()) as db:
+                    return handle(db, project, event)
+            if (directory / ".git").exists() or (directory / ".codex" / "hooks.json").exists():
+                break
     except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
         return {}
+    return {}
+
+
+def install(home, config, adapter):
+    args = ["-I", "-B", str(SCRIPT), "--serve"]
+    if adapter:
+        args.extend(["--adapter", str(adapter.resolve(strict=True))])
+    server = dict(command=sys.executable, args=args)
+    current = config.get("mcp_servers", {}).get(SERVER)
+    if current is not None and current != server:
+        raise ValueError(f"Existing {SERVER} registration differs. Check config.toml.")
+    target = home / "hooks.json"
+    before = target.read_bytes() if target.exists() else None
+    data = json.loads(before) if before is not None else {}
+    groups = data.setdefault("hooks", {})
+    for name, group in hooks().items():
+        items = groups.setdefault(name, [])
+        existing = [item for item in items if any(h.get("server") == SERVER for h in item["hooks"])]
+        if existing and existing != [group]:
+            raise ValueError(f"Conflicting {SERVER} entry for {name}")
+        if not existing:
+            items.append(group)
+    if current is None:
+        settings = home / "config.toml"
+        if read_config(home) != config:
+            raise ValueError("Settings changed during setup. Retry.")
+        with settings.open("a", encoding="utf8") as f:
+            f.write(f"\n[mcp_servers.{SERVER}]\n")
+            for key, value in server.items():
+                f.write(f"{key} = {json.dumps(value, ensure_ascii=False)}\n")
+    if before is None or data != json.loads(before):
+        tmp = target.with_suffix(f".{uuid.uuid4().hex}.tmp")
+        try:
+            tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf8")
+            if (target.read_bytes() if target.exists() else None) != before:
+                raise ValueError("Hooks changed during setup. Retry.")
+            tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def read_config(home):
+    import tomllib
+
+    return tomllib.loads((home / "config.toml").read_text(encoding="utf-8-sig"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--install", action="store_true")
+    mode.add_argument("--serve", action="store_true")
+    parser.add_argument("--adapter", type=Path, help="Also recognize projects using this local ReviewKit launcher")
+    args = parser.parse_args()
+    home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
+    config = read_config(home)
+    roots = projects(config, args.adapter)
+    if args.install:
+        if not any(roots.values()):
+            parser.error("Register a ReviewKit server with --memory and an absolute project root first.")
+        install(home, config, args.adapter)
+        print("Restart Codex and trust the three user hooks. Active project roots:")
+        for path, binding in roots.items():
+            print(path, binding[1] if binding else "ambiguous, skipped")
+        return
+    from mcp.server.fastmcp import FastMCP
+
+    server = FastMCP("ReviewKit reminders")
+
+    @server.tool()
+    def notice(event: dict) -> dict:
+        """Handle a local Codex lifecycle event. No remote calls."""
+        return dispatch(roots, event)
+
+    server.run(transport="stdio")
 
 
 if __name__ == "__main__":
-    print(json.dumps(main()))
+    main()
