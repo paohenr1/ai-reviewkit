@@ -8,6 +8,25 @@ from reviewkit_router import MODELS, UNIT, ScopePolicy, classify, select_model
 
 
 class RouterTests(unittest.TestCase):
+    @patch("urllib.request.build_opener")
+    def test_lesson_choice_is_optional_but_all_answers_are_required(self, opener):
+        post = opener.return_value.open
+        def reply(choices):
+            data = {"scope":{"choice":"local","confidence":.99}}
+            data.update({f"lesson_{i}":{"choice":v} for i,v in enumerate(choices)})
+            return io.BytesIO(json.dumps(dict(model="jev-1.14.0", answers=data,
+                                              usage=dict(input_tokens=88))).encode())
+        post.side_effect = [reply(["unrelated","unrelated"]), reply(["answers"]),
+                            reply(["answers","invalid"])]
+        args = dict(api_key="fake", task="Fix", action="implement", lessons=["a","b"])
+        self.assertIsNone(classify(**args)["lesson_index"])
+        for _ in range(2):
+            with self.assertRaises(ValueError):
+                classify(**args)
+        with self.assertRaises(ValueError):
+            classify(**dict(args, lessons=["a"]*4))
+        self.assertEqual(post.call_count, 3)
+
     def test_route_without_project(self):
         from reviewkit_router import route
         result = route("Estimate a task", tokens=(1000, 100))

@@ -6,6 +6,88 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+
+class SemanticRuntime(unittest.TestCase):
+    def test_shortlist_cache_refreshes_without_retaining_queries(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        import memory_semantic as semantic
+        from engine import fingerprint
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("Optional NumPy dependency unavailable")
+
+        def encode(texts):
+            return np.array([[float(t), 1] for t in texts])
+
+        ranker = semantic.LessonRanker()
+        pool = [str(n) for n in range(18)]
+        def search(query):
+            return ranker.shortlist(query, pool, fingerprint(pool))
+
+        with patch.object(semantic, "embeddings", side_effect=ValueError("load failed")):
+            self.assertEqual(search("1"), ([], "unavailable"))
+        barrier = Barrier(2)
+        def concurrent_search(query):
+            barrier.wait(timeout=10)
+            return search(query)
+
+        with patch.object(semantic, "embeddings", side_effect=encode) as embed:
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                results = list(workers.map(concurrent_search, ["1", "-1"]))
+            self.assertEqual(results, [(["17","16","15"],"minilm"), (["0","1","2"],"minilm")])
+            self.assertCountEqual([call.args[0] for call in embed.call_args_list],
+                                  [pool[15:], ["1",*pool[:15]], ["-1",*pool[:15]]])
+            pool[-1] = "99"
+            self.assertEqual(search("2")[0], ["99","16","15"])
+            pool.pop()
+            self.assertEqual(search("3")[0], ["16","15","14"])
+            pool.clear()
+            self.assertEqual(search("4"), ([], "empty"))
+            pool.extend(str(n) for n in range(15))
+            self.assertEqual(search("5")[0], ["14","13","12"])
+
+    def test_optional_runtime_retries_and_isolates_concurrent_queries(self):
+        import memory_semantic as semantic
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        semantic._load_minilm.cache_clear()
+        self.addCleanup(semantic._load_minilm.cache_clear)
+        with patch.dict(sys.modules, {"numpy": None}):
+            with self.assertRaisesRegex(ValueError, "optional"):
+                semantic.embeddings(["missing"])
+        try:
+            import numpy as np
+            import onnxruntime as ort
+            import tokenizers
+        except ImportError:
+            self.skipTest("Optional MiniLM dependencies unavailable")
+        with patch.object(Path, "read_bytes", return_value=b"corrupt"):
+            with self.assertRaisesRegex(ValueError, "Unexpected MiniLM asset"):
+                semantic.embeddings(["invalid"])
+        folder = Path.home() / ".cache/reviewkit/minilm"
+        if not all((folder / name).is_file() for name in ("tokenizer.json","model_quint8_avx2.onnx")):
+            self.skipTest("Optional MiniLM assets unavailable")
+        with patch.object(ort, "InferenceSession", side_effect=RuntimeError("failed session")):
+            with self.assertRaisesRegex(RuntimeError, "failed session"):
+                semantic.embeddings(["failed"])
+        texts = ["Cancel a ticket", "Export tabular data", "Restore drafts", "Start the pump"]
+        barrier = Barrier(len(texts))
+        def query(text):
+            barrier.wait(timeout=10)
+            return semantic.embeddings([text])[0]
+        with patch.object(ort, "InferenceSession", wraps=ort.InferenceSession) as load:
+            with ThreadPoolExecutor(max_workers=len(texts)) as workers:
+                actual = list(workers.map(query, texts))
+            expected = semantic.embeddings(texts)
+            self.assertEqual(load.call_count, 1)
+        self.assertFalse(np.allclose(expected[0], expected[1]))
+        for text, vector in zip(texts, actual):
+            np.testing.assert_allclose(vector, semantic.embeddings([text])[0], atol=1e-6)
 
 
 class LocalMemory(unittest.TestCase):
@@ -213,38 +295,17 @@ class LocalMemory(unittest.TestCase):
         self.cli("verify", fail=True)
         self.cli("export", fail=True)
 
-    def test_upload_preview_is_local_and_bound_to_project_and_content(self):
-        from unittest.mock import patch
-        import review
-        import review_memory
-        from hashlib import sha256
-
-        def send(project, *args):
-            with patch("sys.argv", ["review.py", "--cloud", project, "memory", "upload",
-                                    str(self.file), *args]):
-                return review_memory.run(review.cli())
-
-        with patch("cloud.request", side_effect=AssertionError("unexpected request")):
-            plan = send("alpha")
-            self.assertEqual(plan["requests"], 0)
-            expected = json.dumps(self.pack, sort_keys=True, ensure_ascii=False,
-                                  separators=(",", ":")).encode()
-            self.assertEqual(plan["sha256"], sha256(expected).hexdigest())
-            with self.assertRaisesRegex(ValueError, "changed"):
-                send("beta", "--confirm", plan["confirm"])
-            self.case["title"] = "Revised"
-            self.save()
-            with self.assertRaisesRegex(ValueError, "changed"):
-                send("alpha", "--confirm", plan["confirm"])
-        self.assertFalse(self.home.exists())
-
-    def test_wrong_download_is_not_saved(self):
-        from unittest.mock import patch
-        import review
-        import review_memory
-        dest = self.root / "download.json"
-        cmd = ["review.py", "--cloud", "alpha", "memory", "download", "0"*64, str(dest)]
-        with patch("sys.argv", cmd), patch("cloud.request", return_value={"content": "{}"}):
-            with self.assertRaisesRegex(ValueError, "mismatch"):
-                review_memory.run(review.cli())
-        self.assertFalse(dest.exists())
+    def test_verified_set_requires_integrity_and_verified_status(self):
+        import review_memory as memory
+        import hashlib
+        case = json.loads((Path(__file__).parent / "examples/cases.json").read_text())["cases"][0]
+        del case["evidence"]
+        def pack(status):
+            data = json.dumps(dict(version=2, source="a"*64, cases=[dict(case, status=status)])).encode()
+            return data, hashlib.sha256(data).hexdigest()
+        data, pin = pack("confirmed")
+        self.assertIn(case["id"], memory.lesson_set(data, pin))
+        with self.assertRaisesRegex(ValueError, "digest"):
+            memory.lesson_set(data + b" ", pin)
+        with self.assertRaisesRegex(ValueError, "Invalid"):
+            memory.lesson_set(*pack("unresolved"))
