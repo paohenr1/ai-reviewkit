@@ -326,8 +326,54 @@ lessons remain visible.
 
 Open the Markdown snapshot in Obsidian or any text editor. Keep it private.
 It can contain project details, evidence and pending candidates, even after
-they expire in SQLite. Regenerating the file overwrites edits. Keep personal
-annotations in a separate note. Changes to Markdown never activate lessons.
+they expire in SQLite. Shell redirection overwrites edits. For managed notes
+use a private directory and the built-in writer instead.
+
+```sh
+python review.py --mcp-project billing activity --vault /path/to/vault
+python review.py --cloud billing activity --include-d1 --vault /path/to/vault
+```
+
+The second command reads project notes and all authorized collections from
+D1, verifies source digests and writes a separate catalog. Both relevant
+grants are required. Catalog entries describe the source, so an inactive or
+locally retired check can still appear there. Reading the catalog does not
+activate lessons. Refresh it on demand for each cloud project.
+
+To refresh the local project note automatically, set `REVIEWKIT_VAULT` on
+the memory-enabled MCP server to a private folder. Start a new session.
+Startup, completed requests, feedback and `history(view="memory")` refresh
+the note. This makes no additional model or cloud calls. After CLI changes,
+refresh with the activity command or the memory history view. A pre-existing
+or edited note blocks replacement. Move it aside to resume updates.
+Keep annotations in separate notes. Markdown is never read into model prompts.
+
+### Manage lesson status
+
+Run `lessons` in the original project to find local lesson numbers. Use the
+same project flag and `REVIEW_HOME` for all commands. For example, with
+two verified lessons in the same domain on this device, 19 can replace 12.
+
+```sh
+python review.py --mcp-project billing retire 12
+python review.py --mcp-project billing restore 12
+python review.py --mcp-project billing supersede 12 19
+```
+
+Retirement excludes a lesson from future requests. Restoring it removes
+the replacement link. For permanent local removal from lesson storage,
+first retire it, then use `forget NUMBER --confirm "exact lesson text"`.
+Be mindful of shell history. This clears lesson text, evidence and indexed
+vectors and keeps a source marker to prevent reimport. It does not erase
+review history, prior exports, original files, other devices or D1 records.
+Sync a shared retirement before forgetting it locally.
+
+The first open upgrades existing collection indexes in a SQLite transaction.
+Collection checks receive local lesson numbers, count toward activity and
+keep their topic filters. Only the index holds matching data and optional
+vectors. Disabling a collection detaches it. Re-enabling the same digest
+preserves numbers and retirements. Update clients before sharing a local
+database because older versions expect inline check text.
 
 ## Use verified checks in a review
 
@@ -624,8 +670,10 @@ startup and after successful activation. It includes prior verified feedback
 for that project. Candidates and source files stay local. All project members
 can read these notes and supply verification. Only enable this in a trusted
 group. A failed upload reports `sync=pending` and retries at the next startup.
-Restart other clients to refresh their local copy. A retirement disables use
-after synchronization. It does not erase a previously published note.
+Restart other clients to refresh their local copy. Feedback retirements
+and restores use increasing revisions so older copies cannot undo a newer
+decision. Update both clients before using restore. Published notes remain
+in D1. Collection and manually imported note decisions are device-local.
 
 ### Share a reviewed summary
 

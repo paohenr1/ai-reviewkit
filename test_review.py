@@ -170,6 +170,58 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(self.command(*cmd, *args, "Indirect issue", "--blind")["checks"], [])
             self.assertEqual(len(self.command(*cmd, *args, "Check closing price")["checks"]), 2)
 
+    def test_collection_lifecycle_and_replay(self):
+        self.enable_cases()
+        args = ("code", "example.py", "--task", "Check closing price units")
+        lesson, = self.command("activity")["active"]
+        self.assertEqual(lesson["text"], "Compare price units 0")
+        number = str(lesson["number"])
+        self.execute(self.command(*args))
+        self.assertEqual(self.command("activity")["active"][0]["inclusions"], 1)
+        with self.assertRaises(ValueError):
+            self.command("--mcp-project", "other", "retire", number)
+        self.command("retire", number)
+        self.command("memory", "disable")
+        self.enable_cases()
+        self.assertEqual(self.command(*args)["checks"], [])
+        self.assertEqual(self.command("activity")["retired"][0]["text"], lesson["text"])
+        self.command("restore", number)
+        self.assertEqual(self.command(*args, "--fresh")["checks"], [lesson["text"]])
+        with self.assertRaises(ValueError):
+            self.command("forget", number, "--confirm", lesson["text"])
+        self.command("retire", number)
+        self.command("forget", number, "--confirm", lesson["text"])
+        self.enable_cases()
+        self.assertEqual(self.command("lessons"), [])
+        self.assertEqual(self.command(*args)["checks"], [])
+
+    def test_inline_collection_upgrade_keeps_search_and_ids(self):
+        from contextlib import closing
+        import review_memory
+        case = dict(id="old", archive="a"*64, title="Closing price", keywords=[], component="ledger",
+                    category="scope", check="Compare prior quotes")
+        with closing(review.db_open()) as db:
+            review_memory.save_index(db, str(self.root.resolve()), "a"*64, [case])
+        first, = self.command("lessons")
+        self.assertEqual(first["text"], case["check"])
+        self.assertEqual(self.command("lessons"), [first])
+        self.assertEqual(self.command("code", "example.py", "--task", "Closing price")["checks"], [case["check"]])
+        with closing(review.db_open()) as db:
+            self.assertNotIn(case["check"], db.execute("SELECT body FROM guidance").fetchone()[0])
+
+    def test_supersede_and_restore(self):
+        self.enable_cases(count=2)
+        new, old = self.command("lessons")
+        before = self.command("activity")
+        with self.assertRaises(ValueError):
+            self.command("supersede", str(old["number"]), str(old["number"]))
+        self.command("supersede", str(old["number"]), str(new["number"]))
+        report = self.command("activity")
+        self.assertEqual(report["retired"][0]["replacement"], new["number"])
+        self.assertEqual([x["text"] for x in report["active"]], [new["text"]])
+        self.command("restore", str(old["number"]))
+        self.assertEqual(self.command("activity")["active"], before["active"])
+
     def test_history_guidance_and_blind_isolation(self):
         self.enable_cases(count=5)
         args = ["code", "example.py", "--task", "Check closing price units"]
@@ -193,7 +245,7 @@ class ReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Blind"):
             self.command("verify", blind["id"])
         self.assertEqual(self.command(*args, "--blind")["status"], "pending")
-        self.command("retire", "1")
+        self.command("retire", str(self.command("lessons")[0]["number"]))
         self.assertEqual(self.command(*args)["id"], p["id"])
         self.assertEqual(self.preview()["lessons"], 0)
 

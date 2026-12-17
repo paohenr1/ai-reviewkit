@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -63,8 +64,10 @@ def cli():
     s.add_argument("id")
     s.add_argument("--confirm", required=True, help="Full fingerprint from notes")
     sub.add_parser("lessons")
-    sub.add_parser("activity", help="Show local project memory and seven days of activity").add_argument(
-        "--markdown", action="store_true", help="Print a Markdown snapshot for a private notebook")
+    s = sub.add_parser("activity", help="Show project memory and seven days of local activity")
+    s.add_argument("--markdown", action="store_true", help="Print a Markdown snapshot for a private notebook")
+    s.add_argument("--include-d1", action="store_true", help="Read all authorized D1 sources for this cloud project")
+    s.add_argument("--vault", type=Path, help="Refresh a generated note in this private directory")
     for name in ("show", "payload", "resume", "run", "respond", "verify", "lesson", "outcomes"):
         s = sub.add_parser(name)
         s.add_argument("id")
@@ -80,8 +83,13 @@ def cli():
             s.add_argument("--basis", choices=["test", "independent", "user"], required=True)
             s.add_argument("--evidence", required=True)
             s.add_argument("--shared", action="store_true")
-    s = sub.add_parser("retire")
-    s.add_argument("number", type=int)
+    for name in ("retire", "restore", "supersede", "forget"):
+        s = sub.add_parser(name)
+        s.add_argument("number", type=int)
+        if name == "supersede":
+            s.add_argument("replacement", type=int, help="An already verified active lesson number")
+        if name == "forget":
+            s.add_argument("--confirm", required=True, help="Exact retired lesson text")
     return p.parse_args()
 
 
@@ -100,10 +108,19 @@ def db_open():
         CREATE TABLE IF NOT EXISTS lessons(
           id INTEGER PRIMARY KEY, project TEXT, domain TEXT, shared INTEGER, origin TEXT,
           text TEXT, basis TEXT, evidence TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP, retired TEXT);
+        CREATE TABLE IF NOT EXISTS replacements(
+          original INTEGER PRIMARY KEY, replacement INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS lesson_versions(
+          lesson_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL);
+        CREATE VIEW IF NOT EXISTS project_lessons AS
+          SELECT * FROM lessons l WHERE basis!='deleted' AND (basis!='collection' OR EXISTS (
+            SELECT 1 FROM guidance g, json_each(g.body) item
+            WHERE g.project=l.project AND json_extract(item.value,'$.number')=l.id));
         CREATE TABLE IF NOT EXISTS memory_events(
           project TEXT, kind TEXT, lesson_id INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP);
         DELETE FROM memory_events WHERE created < datetime('now','-7 days');
     """)
+    review_memory.migrate_inline(db)
     db.execute("DELETE FROM candidates WHERE expires<=CURRENT_TIMESTAMP")
     return db
 
@@ -199,6 +216,7 @@ def feedback(db, project, origin, outcome, verification):
 
 
 def memory_activity(db, project):
+    review_memory.guidance(db, project)
     now, since = db.execute("SELECT CURRENT_TIMESTAMP, datetime('now','-7 days')").fetchone()
     proposed, rejected = db.execute("""SELECT count(*) FILTER(WHERE kind='proposed'),
         count(*) FILTER(WHERE kind='rejected') FROM memory_events
@@ -207,14 +225,19 @@ def memory_activity(db, project):
         WHERE project=? AND created>=? AND kind='included' GROUP BY lesson_id""", (project, since)))
     verified, retired = db.execute("""SELECT count(*) FILTER(WHERE basis='feedback' AND created>=?),
         count(*) FILTER(WHERE retired>=?) FROM lessons WHERE project=?""", (since, since, project)).fetchone()
-    active = [dict(number=num, domain=domain, text=text, basis=basis, origin=origin, evidence=evidence,
-                   created=created, inclusions=uses.get(num, 0))
-              for num, domain, text, basis, origin, evidence, created in db.execute("""
-                  SELECT id,domain,text,basis,origin,evidence,created FROM lessons
-                  WHERE project=? AND retired IS NULL ORDER BY id DESC""", (project,))]
+    active, inactive = [], []
+    for num, domain, text, basis, origin, evidence, created, stamp, replacement in db.execute("""
+            SELECT id,domain,text,basis,origin,evidence,created,retired,replacement FROM project_lessons
+            LEFT JOIN replacements ON original=id WHERE project=? ORDER BY id DESC""", (project,)):
+        item = dict(number=num, domain=domain, text=text, basis=basis, origin=origin, evidence=evidence,
+                    created=created, inclusions=uses.get(num, 0))
+        if stamp:
+            inactive.append(dict(item, retired=stamp, replacement=replacement))
+        else:
+            active.append(item)
     pending = [dict(origin=origin, text=text, expires=expires) for origin, text, expires in db.execute(
         "SELECT origin,lesson,expires FROM candidates WHERE project=? AND expires>? ORDER BY expires", (project, now))]
-    return dict(project=project, as_of_utc=now, active=active, pending=pending,
+    return dict(project=project, as_of_utc=now, active=active, retired=inactive, pending=pending,
                 week=dict(proposed=proposed, verified=verified, rejected=rejected,
                           retired=retired, inclusions=sum(uses.values())),
                 note="Proposals, rejections and inclusions are counted only since this device started tracking them.")
@@ -223,7 +246,7 @@ def memory_activity(db, project):
 def activity_markdown(report):
     def plain(value):
         # Render model and user text literally, including Obsidian links and embeds.
-        return "".join(c if c.isalnum() or c in " .,:;()-_/'" else f"&#{ord(c)};" for c in " ".join(value.split()))
+        return "".join(c if c.isalnum() or c in " .,:;()-_/'" else f"&#{ord(c)};" for c in " ".join((value or "").split()))
 
     week = report["week"]
     lines = ["# ReviewKit memory", "", f"**{plain(report['project'])}** · {report['as_of_utc']} UTC",
@@ -239,7 +262,41 @@ def activity_markdown(report):
     lines.extend(["", f"## Unverified candidates ({len(report['pending'])})", ""])
     for item in report["pending"]:
         lines.append(f"- {plain(item['text'])} (expires {item['expires']} UTC)")
+    lines.extend(["", f"## Retired lessons ({len(report['retired'])})", ""])
+    for item in report["retired"]:
+        successor = f" → lesson {item['replacement']}" if item["replacement"] else ""
+        lines.append(f"- Lesson {item['number']}{successor} · {plain(item['text'])}")
+    if "catalog" in report:
+        lines.extend(["", f"## D1 sources ({len(report['catalog'])})", "",
+                      "Inventory only. Local activation is shown above.", ""])
+        for item in report["catalog"]:
+            origin = item["origin"]
+            if origin.startswith("collection:"):
+                origin = origin.split(":", 2)[2]
+            lines.extend([f"### {plain(item['title'])}", "", plain(item["text"]), "",
+                          f"{item['status']} · {plain(origin)}", ""])
     return "\n".join(lines)
+
+
+def write_snapshot(report, vault):
+    project = report["project"]
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", project).strip("-")[:64]
+    kind = "catalog" if "catalog" in report else "memory"
+    vault.mkdir(parents=True, exist_ok=True)
+    target = vault / f"ReviewKit-{slug}-{kind}.md"
+    prefix = f"<!-- ReviewKit {e.fingerprint(project)} "
+    if target.exists():
+        marker, _, saved = target.read_text(encoding="utf8").partition("\n")
+        if marker != prefix + e.fingerprint(saved) + " -->":
+            raise ValueError("Snapshot was edited. Move the existing note before refreshing.")
+    body = activity_markdown(report) + "\n"
+    temporary = target.with_suffix(f".{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_text(prefix + e.fingerprint(body) + " -->\n" + body, encoding="utf8", newline="\n")
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return str(target)
 
 
 class LessonRoutingError(Exception):
@@ -299,7 +356,11 @@ def active_lessons(db, project, spec, checks):
         rows = db.execute("""SELECT CASE WHEN project=? THEN id END,text FROM lessons
             WHERE domain=? AND retired IS NULL AND (shared=1 OR project=?) ORDER BY id DESC LIMIT 10""",
             (project, domain, project)).fetchall()
-    return [text for _, text in rows] + checks, [num for num, _ in rows if num is not None]
+    selected = {}
+    for num, text in rows:
+        selected.setdefault(text, num)
+    selected.update(checks)
+    return list(selected), [num for num in selected.values() if num is not None]
 
 
 def summary(r):
@@ -342,6 +403,12 @@ def operate(db, root, a, transport=None, *, project=None):
         project = "mcp:" + a.mcp_project
     if a.cmd == "memory":
         return review_memory.activation(db, "cloud:" + shared if shared else project, a)
+    if a.cmd == "activity" and getattr(a, "include_d1", False):
+        if not shared:
+            raise ValueError("Use --cloud PROJECT to read D1")
+        catalog = cloud.catalog(shared)
+        db.execute("BEGIN IMMEDIATE")
+        return dict(memory_activity(db, "cloud:" + shared), catalog=catalog)
     if shared:
         project = "cloud:" + shared
         if a.cmd == "publish-note":
@@ -360,9 +427,14 @@ def operate(db, root, a, transport=None, *, project=None):
             if not item:
                 raise ValueError("Inspect notes and confirm the full fingerprint")
             note = item["note"]
+            if cloud.sync_tag(note):
+                raise ValueError("Use lesson sync for feedback records")
             db.execute("BEGIN IMMEDIATE")
             count = 0
             for lesson in note["lessons"]:
+                if db.execute("SELECT 1 FROM lessons WHERE project=? AND basis='deleted' AND origin=?",
+                              (project, "note:"+a.id+":"+e.fingerprint(lesson))).fetchone():
+                    continue
                 count += db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
                     SELECT ?,?,0,?,?,'reviewed_note',? WHERE NOT EXISTS
                     (SELECT 1 FROM lessons WHERE project=? AND domain=? AND text=?)""",
@@ -407,16 +479,15 @@ def operate(db, root, a, transport=None, *, project=None):
         return [dict(summary(json.loads(body)), created=stamp) for body, stamp in db.execute(
             "SELECT body,created FROM reviews WHERE project=? ORDER BY rowid DESC", (project,))]
     if a.cmd == "lessons":
+        review_memory.guidance(db, project)
         return [dict(number=num, domain=domain, shared=bool(shared), text=text, basis=basis,
                      created=created, retired=retired) for num, domain, shared, text, basis, created, retired
-                in db.execute("SELECT id,domain,shared,text,basis,created,retired FROM lessons "
+                in db.execute("SELECT id,domain,shared,text,basis,created,retired FROM project_lessons "
                               "WHERE project=? OR (shared=1 AND retired IS NULL) ORDER BY id DESC", (project,))]
-    if a.cmd == "retire":
-        if not db.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP WHERE id=? AND project=? AND retired IS NULL",
-                          (a.number, project)).rowcount:
-            raise ValueError("No active lesson in this project")
+    if a.cmd in ("retire", "restore", "supersede", "forget"):
+        result = review_memory.change_lesson(db, project, a)
         db.commit()
-        return {"retired": a.number}
+        return result
 
     if creating_review:
         if not a.task.strip():
@@ -451,7 +522,7 @@ def operate(db, root, a, transport=None, *, project=None):
         if combined:
             pool = project_lessons(db, project)
             spec["lesson_pool"] = e.fingerprint(pool)
-            lessons = checks
+            lessons = list(checks)
         else:
             lessons, _ = active_lessons(db, project, spec, checks)
         fresh = spec["blind"] or getattr(a, "fresh", False)
@@ -591,7 +662,7 @@ def operate(db, root, a, transport=None, *, project=None):
     if creating:
         r["rounds"].append(dict(status="pending", digest=digest, reserve=reserve))
         save()
-        return dict(summary(r), checks=checks, files=spec["files"], answer=spec["answer"], lessons=len(lessons),
+        return dict(summary(r), checks=list(checks), files=spec["files"], answer=spec["answer"], lessons=len(lessons),
                     confirm=digest, api_requests=int(creating_review and "routing" in spec))
     current = r["rounds"][-1]
     if current["digest"] != digest or current["reserve"] != reserve:
@@ -743,6 +814,9 @@ def main():
     db = db_open()
     try:
         result = operate(db, a.project.resolve(strict=True), a)
+        if a.cmd == "activity" and a.vault:
+            print(json.dumps({"snapshot": write_snapshot(result, a.vault)}))
+            return
         if a.cmd == "activity" and a.markdown:
             sys.stdout.reconfigure(encoding="utf-8")
             print(activity_markdown(result))

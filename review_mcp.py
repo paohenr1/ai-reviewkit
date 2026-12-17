@@ -1,5 +1,7 @@
 """ReviewKit MCP. Paid delegates require server-side USD limits."""
 import argparse
+import os
+import sqlite3
 from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
@@ -26,7 +28,7 @@ def dollars(value):
 
 
 def build_server(root: Path, project: str, shared=False, *, limits=None, memory=False, allow_jev=False,
-                 sync_lessons=False, jev_lessons=False):
+                 sync_lessons=False, jev_lessons=False, vault=None):
     if jev_lessons and not (memory and allow_jev):
         raise ValueError("--jev-lessons requires --memory and --allow-jev")
     server = FastMCP("AI ReviewKit")
@@ -39,9 +41,29 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         with closing(review.db_open()) as db:
             cloud.sync_lessons(db, project)
 
+    def refresh(db, result):
+        if memory and vault:
+            try:
+                if not db.in_transaction:
+                    db.execute("BEGIN IMMEDIATE")
+                snapshot = result if "as_of_utc" in result else review.memory_activity(db, namespace)
+                review.write_snapshot(snapshot, vault)
+                db.commit()
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                # A note conflict must never turn a completed paid request into a retry.
+                db.rollback()
+                result["snapshot_warning"] = str(exc)
+
+    if memory and vault:
+        with closing(review.db_open()) as db:
+            refresh(db, {})
+
     def execute(command, **arguments):
         with closing(review.db_open()) as db:
-            return review.operate(db, root, argparse.Namespace(cmd=command, **arguments), project=namespace)
+            result = review.operate(db, root, argparse.Namespace(cmd=command, **arguments), project=namespace)
+            if command == "activity" or (command in ("run", "resume") and result["status"] == "complete"):
+                refresh(db, result)
+            return result
 
     @server.tool()
     def route(task: str, mode: Mode = "standard", action: Action | None = None,
@@ -130,6 +152,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
                     result["sync"] = "complete"
                 except (ValueError, OSError):
                     result["sync"] = "pending"
+            refresh(db, result)
             return result
 
     @server.tool()
@@ -175,6 +198,8 @@ if __name__ == "__main__":
     if args.memory and sys.platform == "win32":
         from memory_semantic import preload_before_stdio
         preload_before_stdio()
+    vault = os.getenv("REVIEWKIT_VAULT")
     build_server(args.root.resolve(), args.project_id, args.cloud, limits=args.limits_usd,
+                 vault=Path(vault) if vault else None,
                  memory=args.memory, allow_jev=args.allow_jev, sync_lessons=args.sync_lessons,
                  jev_lessons=args.jev_lessons).run(transport="stdio")
