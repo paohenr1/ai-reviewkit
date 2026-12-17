@@ -40,6 +40,7 @@
 !/examples/shortlist.jsonl
 !/examples/shortlist-work.jsonl
 !/examples/shortlist-mixed.jsonl
+!/examples/delegation-cost.jsonl
 *.pem
 *.key
 cloudflare.json

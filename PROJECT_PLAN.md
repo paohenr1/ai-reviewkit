@@ -618,6 +618,58 @@ cover local ranking, excluding database reads and provider calls. They
 do not establish lower API spend. Verify with larger real histories before
 considering persistent vectors.
 
+## Four-way API cost pilot
+
+The question was whether cheaper routing survives one corrective call,
+and whether memory saves work when a project convention is missing.
+Replay the measurements offline with
+`python -B cost_pilot.py examples/delegation-cost.jsonl`. A new paid
+run requires `--live`, the MCP environment, MiniLM assets, both provider
+keys and a new output path in an existing private directory.
+
+Each path attempted the same four synthetic JSON repairs twice. The tasks
+covered an explicit override, an omitted project convention, timeout arithmetic
+and matching a restated quarter across five files. The memory path alone had
+the convention plus two distractors. The direct baseline submitted the same
+structured proposal format to Astra without MCP. The remaining paths used
+MCP delegation with default routing, Jev, or Jev with local MiniLM retrieval
+and candidate generation. Only synthetic fixtures went to providers.
+
+Validation applied proposed edits in memory and checked the entire resulting
+configuration against independently specified values, including unchanged
+fields. No generated code ran. A failed proposal got one fresh direct Astra
+attempt with a failure notice. For the missing convention, this correction
+also supplied the project rule. The cost of finding the rule was excluded.
+Failure here includes declining to guess a missing value.
+
+Measurements used Python 3.14.7 on Windows 11, Intel family 6 model 140,
+eight logical processors. Calls ran serially in rotating order with separate
+project IDs, foreground responses and no explicit prompt caching. Elapsed
+time starts after fixture and server setup and ends after scoring, including
+any correction. The first semantic lookup includes cold model loading.
+Network conditions and machine load were uncontrolled. Dollar amounts use
+provider token counts and repository rates, including TypeSafe classification.
+
+| Path | First pass | Final | Estimated USD by repeat | Total USD | Median seconds (range) |
+| --- | --- | --- | --- | --- | --- |
+| Direct Astra | 6/8 | 8/8 | 0.05762, 0.05754 | 0.11515 | 7.08 (4.43–10.30) |
+| Default routing | 6/8 | 8/8 | 0.04215, 0.04082 | 0.08297 | 5.48 (2.45–10.19) |
+| Jev | 6/8 | 8/8 | 0.03596, 0.03573 | 0.07169 | 6.51 (2.33–9.09) |
+| Jev with memory | 8/8 | 8/8 | 0.03086, 0.03132 | 0.06218 | 5.11 (3.09–10.74) |
+
+The 32 trials used 38 generations and 16 classifications, about $0.332
+in total. Both memory trials with a missing rule avoided a correction.
+On the six self-contained trials, the memory path cost $0.05647 versus
+$0.04848 for Jev alone, about 16.5% more. Jev selected a lesson even on
+both explicit overrides. Both outputs honored the requested override.
+Model selection and output lengths also varied between paths.
+
+Keep learning optional. Four unique tasks and two repetitions cannot
+establish general savings. The direct API baseline excludes host agent
+coordination, subscription usage, acquiring and verifying lessons and
+human effort. Repeat on real development work with the host instrumented
+before making a savings claim or changing the routing default.
+
 ## Remaining acceptance checks
 
 ### 1. Measure the actual cost of delegation
