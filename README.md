@@ -290,7 +290,8 @@ reminders.
   A failed test command followed by the same successful command can prompt
   a lesson when the client supplies a numeric exit code.
 - A final message mentioning a root cause or regression can leave one reminder
-  for the next substantive prompt. The hook never blocks completion.
+  for the next substantive prompt. The Stop hook also records explicit lesson
+  decisions as described below. It never blocks completion.
 
 The hooks ignore other roots and nested Git projects. They retain no prompts,
 commands, responses or transcripts. Up to 512 short-lived hashes per project
@@ -434,7 +435,21 @@ several lessons. Frequency alone cannot establish quality or savings.
 
 ### Evaluate recall during ordinary work
 
-The prompt hook names the project feedback tool. Explicit `recall` returns
+The prompt hook numbers the lessons it shows. When explaining a decision
+in the final reply, the agent can start a line with either of these forms
+and the Stop hook records the rating locally.
+
+- ReviewKit #12 led me to compare file contents because timestamps can repeat.
+- I set aside ReviewKit #15 because this cache only holds immutable data.
+
+The first records `useful`, the second `ignored`. Use these only for an actual
+change or deliberate decision. No separate tool call is needed. A passing
+test, repeated lesson text or a missing explanation leaves the result unrated.
+The hook skips conflicting statements, messages containing code fences and
+ambiguous lookups. It can match a later explanation after a restart in the
+same session. It does not replay lost messages or read past conversations.
+
+Explicit `recall` returns
 a `lookup` ID and `lesson_numbers` in the same order as `lessons`. When the
 outcome is known, call `feedback(id=lookup, lesson_number=number, outcome="useful")`
 if a suggestion changed a decision, or use `ignored` if you deliberately set
@@ -443,9 +458,12 @@ active lesson identified later from the same project and domain. An empty
 explicit recall also provides a lookup ID. Empty prompt hooks stay silent.
 
 The first rating for each lookup and lesson stands. Ratings stay local for
-seven days and do not change ranking or activate lessons. The ledger keeps
-project, domain, lookup ID, lesson number, time and outcome without prompt
-text. The memory report shows counts per lesson and totals by outcome.
+seven days. A useful rating breaks ties between equally strong keyword
+matches in project recall. It cannot override regression checks, raise a
+weaker match above a stronger one or activate a lesson. The ledger keeps
+project, domain, lookup ID, lesson number, time, outcome and a project-scoped
+session hash for hook lookups. It stores neither prompts nor replies.
+The memory report shows counts per lesson and totals by outcome.
 `useful_learned_rules` counts distinct feedback or synced lessons reported
 useful at least once during that window. A rating is the caller's assessment.
 It cannot establish transfer across projects or prove an unreported miss.

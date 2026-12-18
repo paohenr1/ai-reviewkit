@@ -123,11 +123,16 @@ def db_open():
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS recall_results(
           project TEXT, lookup TEXT, domain TEXT, lesson_id INTEGER, outcome TEXT,
-          created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(project,lookup,lesson_id));
+          created TEXT DEFAULT CURRENT_TIMESTAMP, max_lesson_id INTEGER, session_hash TEXT,
+          PRIMARY KEY(project,lookup,lesson_id));
         DELETE FROM recall_results WHERE created < datetime('now','-7 days');
         DELETE FROM memory_events WHERE created < datetime('now','-7 days');
     """)
     with db:
+        if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='max_lesson_id'").fetchone():
+            db.execute("ALTER TABLE recall_results ADD COLUMN max_lesson_id INTEGER")
+        if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='session_hash'").fetchone():
+            db.execute("ALTER TABLE recall_results ADD COLUMN session_hash TEXT")
         if not db.execute("SELECT 1 FROM pragma_table_info('recall_seen') WHERE name='project'").fetchone():
             db.execute("ALTER TABLE recall_seen ADD COLUMN project TEXT NOT NULL DEFAULT ''")
     db.execute("DELETE FROM recall_seen WHERE created < datetime('now','-7 days')")
@@ -201,14 +206,21 @@ def private_note(text):
         text, re.I)
 
 
+def collection_duplicate(db, project, text):
+    for number, check in db.execute("""SELECT id,text FROM project_lessons
+            WHERE project=? AND basis='collection'""", (project,)):
+        if text == " ".join(check.split()):
+            return number
+    return None
+
+
 def propose(db, project, domain, text, origin=None):
     text = " ".join(text.split())
     if not text or len(text) > 600 or private_note(text):
         raise ValueError("Supply a short lesson without private data")
-    for number, check in db.execute("""SELECT id,text FROM project_lessons
-            WHERE project=? AND basis='collection'""", (project,)):
-        if text == " ".join(check.split()):
-            return dict(status="duplicate", lesson=number)
+    number = collection_duplicate(db, project, text)
+    if number is not None:
+        return dict(status="duplicate", lesson=number)
     identity = e.fingerprint(["ordinary", project, domain, text])[:16]
     saved = db.execute("""SELECT id,retired,basis FROM lessons
         WHERE project=? AND domain=? AND (text=? OR origin=?)""",
@@ -228,16 +240,19 @@ def propose(db, project, domain, text, origin=None):
 
 def feedback(db, project, origin, outcome, verification):
     db.execute("BEGIN IMMEDIATE")
+    with db:
+        return _apply_feedback(db, project, origin, outcome, verification)
+
+
+def _apply_feedback(db, project, origin, outcome, verification):
     prior = db.execute("""SELECT id, retired FROM lessons WHERE project=? AND origin=?
                           AND basis IN ('feedback','synced','deleted')""", (project, origin)).fetchone()
     if prior:
         db.execute("DELETE FROM candidates WHERE project=? AND origin=?", (project, origin))
-        db.commit()
         return dict(status="retired" if prior[1] else "unchanged", lesson=prior[0])
     row = db.execute("SELECT domain,lesson FROM candidates WHERE project=? AND origin=? AND expires>CURRENT_TIMESTAMP",
                      (project,origin)).fetchone()
     if not row:
-        db.commit()
         return dict(status="no_candidate")
     result = dict(status="discarded")
     if outcome == "verified":
@@ -246,10 +261,13 @@ def feedback(db, project, origin, outcome, verification):
         if not verification.strip() or len(verification) > 600 or private_note(verification):
             raise ValueError("Supply a short verification summary without private data")
         domain, lesson = row
-        duplicate = db.execute("SELECT id FROM lessons WHERE project=? AND domain=? AND text=?",
-                               (project,domain,lesson)).fetchone()
-        if duplicate:
-            result = dict(status="duplicate", lesson=duplicate[0])
+        number = collection_duplicate(db, project, lesson)
+        if number is None:
+            duplicate = db.execute("SELECT id FROM lessons WHERE project=? AND domain=? AND text=?",
+                                   (project, domain, lesson)).fetchone()
+            number = duplicate[0] if duplicate else None
+        if number is not None:
+            result = dict(status="duplicate", lesson=number)
         else:
             number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
                 VALUES(?,?,0,?,?,'feedback',?)""",(project,domain,origin,lesson,verification)).lastrowid
@@ -257,7 +275,6 @@ def feedback(db, project, origin, outcome, verification):
     else:
         db.execute("INSERT INTO memory_events(project,kind) VALUES(?,'rejected')", (project,))
     db.execute("DELETE FROM candidates WHERE project=? AND origin=?", (project,origin))
-    db.commit()
     return result
 
 
@@ -426,7 +443,7 @@ def first_notice(db, project, session, value):
     return True
 
 
-def relevant(task, pool, ranker=None):
+def relevant(task, pool, ranker=None, *, useful=()):
     def words(text):
         return {word[:-1] if len(word) > 4 and word.endswith("s") and not word.endswith("ss")
                 else word for word in review_memory.terms(text)}
@@ -440,8 +457,8 @@ def relevant(task, pool, ranker=None):
         matches = len(query & terms)
         return matches / (len(query) * len(terms)) ** .5 if matches >= 2 else 0
 
-    ranked = sorted(((overlap(text), text) for text in pool), reverse=True)
-    chosen = [text for score, text in ranked if score >= .20][:3]
+    ranked = sorted(((overlap(text), text in useful, text) for text in pool), reverse=True)
+    chosen = [text for score, _, text in ranked if score >= .20][:3]
     if chosen:
         return chosen
     if ranker is None:
@@ -453,7 +470,11 @@ def relevant(task, pool, ranker=None):
 def recall(db, project, task, domain, ranker=None, session=None, *, track=True, receipt=None):
     task = task.strip()[:4000]
     pool = project_lessons(db, project, domain)
-    chosen = relevant(task, pool, ranker)
+    useful = {text for text, in db.execute("""SELECT l.text FROM recall_results r
+        JOIN project_lessons l ON l.project=r.project AND l.id=r.lesson_id
+        WHERE r.project=? AND l.domain=? AND l.retired IS NULL AND r.outcome='useful'
+        AND r.created>=datetime('now','-7 days')""", (project, domain))}
+    chosen = relevant(task, pool, ranker, useful=useful)
     checks = {}
     if domain == "engineering":
         _, checks = review_memory.select(db, project, dict(task=task, files=[]))
@@ -474,8 +495,10 @@ def recall(db, project, task, domain, ranker=None, session=None, *, track=True, 
             numbers = [checks.get(text) or db.execute("""SELECT id FROM project_lessons
                 WHERE project=? AND domain=? AND retired IS NULL AND text=? ORDER BY id DESC LIMIT 1""",
                 (project, domain, text)).fetchone()[0] for text in selected]
-            db.executemany("INSERT INTO recall_results(project,lookup,domain,lesson_id) VALUES(?,?,?,?)",
-                           [(project,lookup,domain,n) for n in numbers or [0]])
+            max_id, = db.execute("SELECT coalesce(max(id),0) FROM lessons").fetchone()
+            session_hash = e.fingerprint([project, session]) if session else None
+            db.executemany("""INSERT INTO recall_results(project,lookup,domain,lesson_id,max_lesson_id,session_hash)
+                              VALUES(?,?,?,?,?,?)""", [(project,lookup,domain,n,max_id,session_hash) for n in numbers or [0]])
             receipt.update(lookup=lookup, lesson_numbers=numbers)
         if selected and track:
             db.execute("INSERT INTO memory_events(project,kind) VALUES(?,'recall')", (project,))
@@ -487,22 +510,23 @@ def rate_recall(db, project, lookup, number, outcome):
         raise ValueError("Supply the lookup ID and a positive lesson_number")
     db.execute("BEGIN IMMEDIATE")
     with db:
-        rows = db.execute("""SELECT domain,lesson_id,outcome,created FROM recall_results
+        rows = db.execute("""SELECT domain,lesson_id,outcome,created,max_lesson_id FROM recall_results
             WHERE project=? AND lookup=? AND created>=datetime('now','-7 days')""", (project, lookup)).fetchall()
         if not rows:
             raise ValueError("Unknown or expired lookup in this project")
-        domain, _, _, created = rows[0]
-        shown = {n: verdict for _,n,verdict,_ in rows}
+        domain, _, _, created, max_id = rows[0]
+        shown = {n: verdict for _,n,verdict,_,_ in rows}
         if number in shown and shown[number] == outcome:
             return dict(status=outcome)
         if outcome == "missed":
             eligible = db.execute("""SELECT 1 FROM project_lessons WHERE project=? AND id=?
-                AND retired IS NULL AND created<=? AND (domain=? OR (?='engineering' AND basis='collection'))""",
-                (project, number, created, domain, domain)).fetchone()
+                AND retired IS NULL AND created<=? AND (id<=? OR (? IS NULL AND created<?))
+                AND (domain=? OR (?='engineering' AND basis='collection'))""",
+                (project, number, created, max_id, max_id, created, domain, domain)).fetchone()
             if number in shown or not eligible:
                 raise ValueError("Choose an omitted active lesson from this project and domain")
-            db.execute("INSERT INTO recall_results VALUES(?,?,?,?,?,?)",
-                       (project,lookup,domain,number,outcome,created))
+            db.execute("""INSERT INTO recall_results(project,lookup,domain,lesson_id,outcome,created,max_lesson_id)
+                          VALUES(?,?,?,?,?,?,?)""", (project,lookup,domain,number,outcome,created,max_id))
         elif number not in shown or shown[number] is not None:
             raise ValueError("Choose an unrated lesson returned by this lookup")
         else:
