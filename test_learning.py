@@ -30,6 +30,67 @@ class Learning(unittest.TestCase):
         self.db = review.db_open()
         self.addCleanup(self.db.close)
 
+    def test_collection_indexed_after_proposal(self):
+        origin = self.propose()["id"]
+        finance = review.propose(self.db, self.project, "finance", self.lesson)["id"]
+        case = dict(id="cache", title="Collector inputs", component="Cache", category="inputs",
+                    keywords=[], check=self.lesson.replace(" ", "  "))
+        review_memory.index_collection(self.db, self.project, "a" * 64, [case])
+        number, = self.db.execute("SELECT id FROM lessons WHERE basis='collection'").fetchone()
+        for candidate in (origin, finance):
+            result = review.feedback(self.db, self.project, candidate, "verified", "Changed one input.")
+            self.assertEqual(result, dict(status="duplicate", lesson=number))
+        self.assertFalse(review.memory_activity(self.db, self.project)["pending"])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM lessons").fetchone()[0], 1)
+
+    def test_history_pages_unseen_candidates(self):
+        origins = [review.propose(self.db, self.project, "engineering", f"Check input {n}.")["id"]
+                   for n in range(4)]
+        self.db.execute("UPDATE candidates SET expires=datetime('now','+1 day')")
+        event = dict(session_id="s", hook_event_name="PostToolUse", tool_name="mcp__example__history")
+        for expected in (origins[:3], origins[3:], []):
+            response = review_hooks.handle(self.db, self.project, event)
+            context = response.get("hookSpecificOutput", {}).get("additionalContext", "")
+            self.assertEqual([word for word in context.split() if word in origins], expected)
+
+    def test_missed_requires_lesson_at_lookup_even_in_same_second(self):
+        earlier = self.verify()["lesson"]
+        receipt = {}
+        review.recall(self.db, self.project, "thanks", "engineering", receipt=receipt)
+        self.assertEqual(receipt["lesson_numbers"], [])
+        self.lesson = "Check collector cache keys after renaming an input."
+        later = self.verify()["lesson"]
+        lookup = receipt["lookup"]
+        self.db.execute("UPDATE lessons SET created=(SELECT created FROM recall_results WHERE lookup=?)", (lookup,))
+        self.assertEqual(review.rate_recall(self.db, self.project, lookup, earlier, "missed")["status"], "missed")
+        with self.assertRaises(ValueError):
+            review.rate_recall(self.db, self.project, lookup, later, "missed")
+
+    def test_upgrade_preserves_ratings_and_rejects_ambiguous_misses(self):
+        number = self.verify()["lesson"]
+        self.db.executescript("""
+            DROP TABLE recall_results;
+            CREATE TABLE recall_results(project TEXT, lookup TEXT, domain TEXT, lesson_id INTEGER,
+                outcome TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(project,lookup,lesson_id));
+        """)
+        self.db.executemany("""INSERT INTO recall_results SELECT project,?,domain,?,?,created
+                               FROM lessons WHERE id=?""",
+                            [("shown", number, "useful", number), ("empty", 0, None, number)])
+        with closing(review.db_open()) as db:
+            self.assertEqual(review.memory_activity(db, self.project)["week"]["useful"], 1)
+            with self.assertRaises(ValueError):
+                review.rate_recall(db, self.project, "empty", number, "missed")
+            db.execute("UPDATE lessons SET created=datetime(created,'-1 minute')")
+            self.assertEqual(review.rate_recall(db, self.project, "empty", number, "missed")["status"], "missed")
+
+    def test_invalid_verification_allows_immediate_retry(self):
+        origin = self.propose()["id"]
+        with self.assertRaises(ValueError):
+            review.feedback(self.db, self.project, origin, "verified", "  ")
+        self.assertFalse(self.db.in_transaction)
+        result = review.feedback(self.db, self.project, origin, "verified", "Changed one input.")
+        self.assertEqual(result["status"], "activated")
+
     def test_check_recall_and_learning_require_distinct_evidence(self):
         case = dict(id="price", title="Closing price units", component="Quotes",
                     category="numbers", keywords=[], check="Compare cents against dollars.")
@@ -48,7 +109,6 @@ class Learning(unittest.TestCase):
         origin = self.propose()["id"]
         with self.assertRaisesRegex(ValueError, "observation"):
             review.feedback(self.db, self.project, origin, "verified", self.lesson)
-        self.db.rollback()
         self.assertEqual(review.feedback(self.db, self.project, origin, "verified",
                                          "125 cents displayed as 1.25 dollars.")["status"], "activated")
         self.assertEqual(review.recall(self.db, self.project, task, "engineering"), [case["check"], self.lesson])
@@ -75,6 +135,52 @@ class Learning(unittest.TestCase):
             self.assertEqual(review.memory_activity(db, self.project)["week"]["ignored"], 0)
             with self.assertRaises(ValueError):
                 review.rate_recall(db, self.project, lookup, number, "ignored")
+
+    def test_stop_uses_only_explicit_decisions_in_the_same_session(self):
+        number = self.verify()["lesson"]
+        prompt = dict(hook_event_name="UserPromptSubmit", session_id="private-session",
+                      prompt="collector cache invalidation private-prompt")
+        review_hooks.handle(self.db, self.project, prompt)
+        stop = dict(hook_event_name="Stop", session_id=prompt["session_id"])
+        decision = f"ReviewKit #{number} led me to key the cache by input because timestamps can repeat."
+        ignored = f"I set aside ReviewKit #{number} because this cache is immutable."
+        with closing(review.db_open()) as db:
+            def send(message, **fields):
+                self.assertEqual(review_hooks.handle(db, self.project,
+                    dict(stop, last_assistant_message=message, **fields)), {})
+
+            send(decision, session_id="unrelated")
+            send(f"ReviewKit #{number} matched. All tests passed. " + self.lesson)
+            send(f"```text\n{decision}\n```")
+            send(decision + "\n" + ignored)
+            self.assertEqual(review.memory_activity(db, self.project)["week"]["unrated"], 1)
+            send(decision)
+            send(decision)
+            send(ignored)
+            review_hooks.handle(db, self.project, dict(prompt, session_id="other"))
+            send(ignored, session_id="other")
+            self.assertEqual(review.memory_activity(db, self.project)["active"][0]["ratings"],
+                             {"useful": 1, "ignored": 1})
+            dump = "".join(db.iterdump())
+            for private in ("private-session", "private-prompt", "timestamps can repeat", "immutable"):
+                self.assertNotIn(private, dump)
+
+    def test_useful_breaks_only_topic_ties_until_expiry(self):
+        self.lesson = "Check collector cache inputs."
+        number = self.verify()["lesson"]
+        self.lesson = "Check collector cache outputs."
+        self.verify()
+        receipt = {}
+
+        def recall(task):
+            return review.recall(self.db, self.project, task, "engineering", receipt=receipt)
+
+        self.assertEqual(recall("collector cache")[0], self.lesson)
+        review.rate_recall(self.db, self.project, receipt["lookup"], number, "useful")
+        self.assertEqual(recall("collector cache")[0], "Check collector cache inputs.")
+        self.assertEqual(recall("collector cache outputs")[0], self.lesson)
+        self.db.execute("UPDATE recall_results SET created=datetime('now','-8 days')")
+        self.assertEqual(recall("collector cache")[0], self.lesson)
 
     def test_existing_hook_cache(self):
         self.db.execute("DROP TABLE recall_seen")
@@ -168,7 +274,6 @@ class Learning(unittest.TestCase):
         origin = self.propose()["id"]
         with self.assertRaises(ValueError):
             review.feedback(self.db, self.project, origin, "verified", "Bearer private")
-        self.db.rollback()
         self.assertEqual(review.feedback(self.db, self.project, origin, "rejected", "")["status"], "discarded")
         self.assertFalse(review.project_lessons(self.db, self.project))
         self.propose()
@@ -208,7 +313,7 @@ class Learning(unittest.TestCase):
         self.assertEqual(set(hooks), {"UserPromptSubmit", "Stop", "PostToolUse"})
         with settings.open("a", encoding="utf8") as f:
             f.write(registration("example", other, ["--cloud"]))
-        self.verify()
+        number = self.verify()["lesson"]
         origin = review.propose(self.db, "mcp:books", "engineering", "Check cache invalidation on changed prices.")["id"]
         server = tomllib.loads(settings.read_text(encoding="utf8"))["mcp_servers"]["reviewkit-hooks"]
         nested = other / "separate"
@@ -239,6 +344,11 @@ class Learning(unittest.TestCase):
                 self.assertIn(self.lesson, str(msg))
                 self.assertNotIn(origin, str(msg))
                 self.assertEqual(await send("UserPromptSubmit", other, prompt="debug collector cache invalidation"), {})
+                decision = f"ReviewKit #{number} led me to compare inputs because the cache was stale."
+                self.assertEqual(await send("Stop", app, last_assistant_message=decision), {})
+                self.assertEqual(review.memory_activity(self.db, self.project)["week"]["unrated"], 1)
+                self.assertEqual(await send("Stop", other, last_assistant_message=decision), {})
+                self.assertEqual(review.memory_activity(self.db, self.project)["week"]["useful"], 1)
         asyncio.run(exercise())
         self.assertEqual(path.read_bytes(), before[1])
         with settings.open("a", encoding="utf8") as f:
