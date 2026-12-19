@@ -536,7 +536,8 @@ def rate_recall(db, project, lookup, number, outcome):
 
 
 def combine_lessons(checks, guidance):
-    return list(dict.fromkeys([*checks, *guidance]))[:3]
+    ranked = list(checks)
+    return list(dict.fromkeys([*ranked[:2], *guidance, *ranked[2:]]))[:3]
 
 
 def matching_review(db, project, root, spec, checks):

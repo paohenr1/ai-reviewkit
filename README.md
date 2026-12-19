@@ -401,9 +401,10 @@ AI ReviewKit stores history in `~/.local-review/history.sqlite3`. Set `REVIEW_HO
 
 After a completed review, save a rule you have verified with `python review.py lesson ID "Rule" --basis test --evidence "Test and observed result"`. Choose `test`, `independent`, or `user` according to how you checked the rule. AI ReviewKit records your evidence without running the test.
 
-Ordinary memory-enabled MCP requests include up to three matches, giving
-eligible archive checks priority over guidance. Hooks and explicit recall
-use the same limit. File context can affect check ranking during delegation.
+Ordinary memory-enabled MCP requests, hooks and explicit recall include up
+to three matches. The first two matching archive checks take priority, then
+relevant guidance fills the remaining slots. A third check can appear when
+no guidance matches. File context can affect check ranking during delegation.
 Only delegation can include explicitly shared guidance from another project.
 The opt-in Jev selector has its own policy. Standalone CLI reviews retain
 up to ten recent lessons plus matching archive checks. Code and project
