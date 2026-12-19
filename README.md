@@ -445,8 +445,9 @@ and the Stop hook records the rating locally.
 The first records `useful`, the second `ignored`. Use these only for an actual
 change or deliberate decision. No separate tool call is needed. A passing
 test, repeated lesson text or a missing explanation leaves the result unrated.
-The hook skips conflicting statements, messages containing code fences and
-ambiguous lookups. It can match a later explanation after a restart in the
+The hook accepts plain lines and bulleted or numbered list items. It skips
+fenced code blocks, conflicting statements and ambiguous lookups. A decision
+outside a code block still counts. It can match a later explanation after a restart in the
 same session. It does not replay lost messages or read past conversations.
 
 Explicit `recall` returns
