@@ -36,10 +36,26 @@ def hooks():
     return result
 
 
+def decision_lines(message):
+    fence = None
+    for line in message.splitlines():
+        if fence:
+            marker = line.strip()
+            if marker.startswith(fence) and not marker.strip(fence[0]):
+                fence = None
+            continue
+        line = re.sub(r"^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+", "", line)
+        if mark := re.match(r"^\s*(`{3,}|~{3,})", line):
+            fence = mark[1]
+        else:
+            yield line
+
+
 def record_decisions(db, project, session, message):
     # A reference alone says nothing about whether the advice changed a decision.
-    if "ReviewKit #" not in message or "```" in message or "~~~" in message:
+    if "ReviewKit #" not in message:
         return
+    message = "\n".join(decision_lines(message))
     used = set(re.findall(r"^ReviewKit #([1-9]\d*) led me to \w.+ because \w.+", message, re.M))
     skipped = set(re.findall(r"^I set aside ReviewKit #([1-9]\d*) because \w.+", message, re.M))
     decisions = used ^ skipped
