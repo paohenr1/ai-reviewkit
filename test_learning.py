@@ -170,6 +170,25 @@ class Learning(unittest.TestCase):
             for private in ("private-session", "private-prompt", "timestamps can repeat", "immutable"):
                 self.assertNotIn(private, dump)
 
+    def test_matching_guidance_survives_three_archive_checks(self):
+        cases = [dict(id=f"input{i}", title="Collector cache", component="Collector",
+                      category="cache", keywords=[], check=f"Compare source version {i}.")
+                 for i in range(3)]
+        review_memory.index_collection(self.db, self.project, "a" * 64, cases)
+        task = "Collector cache invalidation"
+        checks = [case["check"] for case in cases]
+        before = {}
+        self.assertEqual(review.recall(self.db, self.project, task, "engineering", receipt=before), checks)
+        number = self.verify()["lesson"]
+        receipt = {}
+        result = review.recall(self.db, self.project, task, "engineering", receipt=receipt)
+        self.assertEqual(result, [*checks[:2], self.lesson])
+        expected_ids = [*before["lesson_numbers"][:2], number]
+        self.assertEqual(receipt["lesson_numbers"], expected_ids)
+        spec = dict(role="code", learning=True, task=task)
+        archive = dict(zip(checks, before["lesson_numbers"], strict=True))
+        self.assertEqual(review.active_lessons(self.db, self.project, spec, archive), (result, expected_ids))
+
     def test_useful_breaks_only_topic_ties_until_expiry(self):
         self.lesson = "Check collector cache inputs."
         number = self.verify()["lesson"]
