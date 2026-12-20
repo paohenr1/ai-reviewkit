@@ -582,6 +582,11 @@ def combine_lessons(checks, guidance):
     return list(dict.fromkeys([*ranked[:2], *guidance, *ranked[2:]]))[:3]
 
 
+def source_digest(payload, sources):
+    answer = json.loads(payload["input"][-1]["content"]).get("answer")
+    return e.fingerprint([sources, answer])
+
+
 def matching_review(db, project, root, spec, checks):
     rows = db.execute("SELECT body FROM reviews WHERE project=? ORDER BY rowid DESC", (project,))
     for body, in rows:
@@ -936,13 +941,26 @@ def operate(db, root, a, transport=None, *, project=None):
     if a.cmd == "verify" or len(r["rounds"]) == 2:
         prior = {"findings_numbered_from_one": r["rounds"][0]["result"]["findings"],
                  "developer_responses": responses}
-    if not creating_review or spec["mode"] == "intelligent":
-        memory, checks = review_memory.select(db, project, spec)
-        if spec.get("memory") != memory:
-            raise ValueError("Review memory changed. Prepare a new review.")
-        lessons, lesson_ids = active_lessons(db, project, spec, checks)
-    payload, sources, reserve = e.prepare(root, spec, lessons, prior)
-    digest = e.fingerprint(payload)
+    saved_input = r["rounds"][-1].get("resume_input") if a.cmd == "resume" else None
+    if saved_input:
+        # Poll the existing job even when guidance has changed. Never reselect or resubmit.
+        current = r["rounds"][-1]
+        payload, sources, _ = e.prepare(root, spec, [], prior)
+        if source_digest(payload, sources) != saved_input["sources"]:
+            raise ValueError("Restore the original sources to resume. Do not submit a new request.")
+        lesson_ids = saved_input["lesson_ids"]
+        digest, reserve = current["digest"], current["reserve"]
+    else:
+        if not creating_review or spec["mode"] == "intelligent":
+            memory, checks = review_memory.select(db, project, spec)
+            if spec.get("memory") != memory:
+                raise ValueError("Review memory changed. Prepare a new review.")
+            if a.cmd == "resume" and "lesson_pool" in spec:
+                # Older submissions still have to match the exact original payload below.
+                spec = dict(spec, lesson_pool=e.fingerprint(project_lessons(db, project)))
+            lessons, lesson_ids = active_lessons(db, project, spec, checks)
+        payload, sources, reserve = e.prepare(root, spec, lessons, prior)
+        digest = e.fingerprint(payload)
     if creating:
         r["rounds"].append(dict(status="pending", digest=digest, reserve=reserve))
         save()
@@ -1004,6 +1022,7 @@ def operate(db, root, a, transport=None, *, project=None):
                 if not spec.get("background") or not response.get("id"):
                     raise ValueError("Missing background response ID")
                 current["response_id"] = response["id"]
+                current["resume_input"] = dict(sources=source_digest(payload, sources), lesson_ids=lesson_ids)
                 save()
         if current.get("response_id"):
             response, error = e.poll(current["response_id"], key)
@@ -1023,6 +1042,7 @@ def operate(db, root, a, transport=None, *, project=None):
                     return summary(r)
                 save()
                 return dict(summary(r), resume=r["id"])
+        current.pop("resume_input", None)
         cost = e.charge(spec["model"], response, cache=spec.get("cache", False))
         current["cache_accounted"] = True
         current.update(cost=cost, usage=response["usage"], model=response["model"], response_id=response.get("id"))

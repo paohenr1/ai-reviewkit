@@ -593,7 +593,13 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(waiting["status"], "in_flight")
             self.assertEqual(waiting["response_id"], "resp_test")
             self.assertEqual(waiting["error"], "RemoteDisconnected")
-            result = self.command("resume", p["id"])
+            original = self.file.read_bytes()
+            self.file.write_text("changed")
+            with self.assertRaisesRegex(ValueError, "original sources"):
+                self.command("resume", p["id"])
+            self.file.write_bytes(original)
+            with patch.object(review, "active_lessons", side_effect=AssertionError("reselected guidance")):
+                result = self.command("resume", p["id"])
             self.assertEqual(result["result"], proposal)
             self.assertGreater(result["spent_usd"], 0)
             self.assertEqual(self.command("resume", p["id"])["result"], proposal)
