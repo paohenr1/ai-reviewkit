@@ -11,9 +11,30 @@ import unittest
 from unittest.mock import patch
 
 import cloud
+import engine
 import review
 import review_hooks
 import review_memory
+
+
+class PromptContract(unittest.TestCase):
+    def test_pre_upgrade_and_review_payloads_keep_original_instruction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "source.md").write_text("Example", encoding="utf8")
+            spec = dict(role="develop", action="investigate", model="sol", task="Assess the change",
+                        files=["source.md"], learning=True)
+            def prompt(**overrides):
+                payload, _, _ = engine.prepare(root, dict(spec, **overrides), [])
+                return payload["input"][0]["content"]
+
+            self.assertIn("Suggest at most one reusable project rule", prompt())
+            self.assertIn("Suggest at most one reusable project rule", prompt(role="code"))
+            self.assertNotIn("Prior lessons alone", prompt())
+            self.assertNotIn("Prior lessons alone", prompt(role="code"))
+            self.assertIn("Prior lessons alone", prompt(lesson_prompt="constraint-v1"))
+            self.assertIn("If the source establishes a lasting constraint", prompt(lesson_prompt="constraint-v1"))
+            self.assertNotIn("If the source establishes a lasting constraint", prompt(lesson_prompt="constraint-v1", learning=False))
 
 
 class Learning(unittest.TestCase):

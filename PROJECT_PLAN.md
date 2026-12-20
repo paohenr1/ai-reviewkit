@@ -42,6 +42,12 @@ first sync on both devices before rollout. A merge does not update clients.
    Test keyword matching, local MiniLM and direct embeddings before adding
    hosted indexing. Any unauthorized disclosure blocks rollout.
 
+## Active experiments
+
+- `retrieval_pilot.py` — retire when the held-out retrieval comparison no longer uses its development fixtures, scoring and downstream runner.
+- `threshold_pilot.py` — retire when the held-out comparison selects a retrieval policy and its abstention thresholds.
+- `transfer_pilot.py` — retire when the project-only versus approved pooling decision is recorded and its isolation checks have permanent coverage.
+
 ## Product decisions
 
 - Support developers working through coding assistants. General delegation
@@ -80,7 +86,7 @@ an installed runtime between computers remain outside this build.
 ## Evaluation and publication
 
 The [research record](RESEARCH.md) preserves earlier results, sources,
-methods and limitations. The [capture pilot](CAPTURE_PILOT.md) covers
+methods and limitations. The [capture study](RESEARCH.md#december-19-lesson-capture-trials) covers
 prompt comparisons and hook delivery. Use the [seven-day activity report](worker/README.md#seven-day-activity-across-devices)
 for observed usage. An inclusion count cannot establish usefulness.
 

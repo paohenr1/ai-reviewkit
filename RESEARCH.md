@@ -10,6 +10,8 @@ priorities and implementation status, see the [project plan](PROJECT_PLAN.md).
 - [Storage and retrieval](#december-19-storage-and-retrieval-pilot)
 - [Capture trials](#december-19-lesson-capture-trials)
 
+Completed experiments and their original inputs are available at [the pre-cleanup revision](https://github.com/paohenr1/ai-reviewkit/tree/eb54c023deaf7feda298eeb72c002727ccb83ffb).
+
 ## General-purpose learning design
 
 The goal is to avoid repeated investigation,
@@ -30,8 +32,6 @@ Use the third design inside the existing optional lesson string. Keep the
 Omit an unknown reason. Include identifiers, units, versions or exceptions
 only when they change the decision. Keep project, origin, verification
 and retirement in existing metadata. Existing lessons remain readable.
-
-
 
 The activity report distinguishes project guidance from regression checks
 using the existing collection origin. Keep a principle and its application
@@ -196,8 +196,7 @@ Six synthetic tasks covered interval unions, cursor pagination across two
 modules, signed allocation, as-of accounting, dependency ordering and
 nested transactions. Each original failed its held-out regression test.
 All 18 independently generated proposals passed after manual inspection
-and local testing. [Replay the measurements](examples/routing-code.jsonl)
-with `python -B coding_pilot.py --report examples/routing-code.jsonl`.
+and local testing.
 
 | Policy | Passed | Estimated USD | Median seconds |
 |---|---:|---:|---:|
@@ -212,7 +211,7 @@ over Sol. Terra saved 27% against Sol and took about 11 seconds longer at
 the median. No Terra attempt needed a retry, so this run cannot measure
 whether escalating after a failed test recovers the cost of rework.
 
-All three also passed a [reverse-order repeat](examples/routing-code-repeat.jsonl)
+All three also passed a reverse-order repeat
 of dependency ordering. Estimated spend across 21 generations and six
 classifications was $0.43756. The table excludes the repeat.
 
@@ -232,7 +231,7 @@ weekly totals and stale reports. Each model received the same seven Python
 modules, including documented contracts. Models located the relevant logic
 within supplied files. Repository discovery and host usage remain unmeasured.
 The original service failed all three checks. All nine inspected proposals
-passed their respective held-out checks. [Saved observations](examples/routing-tickets.jsonl)
+passed their respective held-out checks. Saved observations
 include tokens, seconds and changed file counts.
 
 | Policy | Passed | Estimated USD | Median seconds |
@@ -254,7 +253,7 @@ The first Terra order fix also changed dashboard invalidation and copying,
 while Sol and Astra confined the fix to the journal. Functional tests do
 not measure review effort or reward smaller changes.
 
-All three passed the [reverse-order repeat](examples/routing-tickets-repeat.jsonl)
+All three passed the reverse-order repeat
 on replayed orders. Terra again changed three files and cost more than Sol
 ($0.012776 versus $0.010732). Total estimated spend including this control
 was $0.26932. The table excludes the control.
@@ -268,8 +267,7 @@ before changing the production default.
 Two single-module retrieval bugs from 99c1402 and 9c05876. Each parent failed
 and each historical fix passed. All six proposals passed the original focused
 CLI tests. Additional contract checks caught Terra allowing a filename to
-support unrelated partial matches. [Saved results](examples/routing-history.jsonl)
-include those checks. Replay with `python -B coding_pilot.py --history --report examples/routing-history.jsonl`.
+support unrelated partial matches. The reported results include those checks.
 
 | Policy | Passed | Estimated USD | Median seconds |
 |---|---:|---:|---:|
@@ -292,7 +290,7 @@ estimate of failure rates across other subsystems or larger changes.
 
 ## Paired memory pilot
 
-The [available measurements](examples/memory-history.jsonl) contain one
+The available measurements contain one
 complete comparison. For 9c05876, Terra passed without memory ($0.012133,
 39.98 s) and with a relevant seeded lesson ($0.015804, 58.49 s). Sol passed
 without memory ($0.021066, 20.92 s). Memory added 106 input tokens. The
@@ -313,7 +311,7 @@ tasks where project-specific knowledge is missing from the request.
 ## Missing project conventions
 
 Sol on Windows x64, Python 3.14.7, three synthetic settings tasks run
-[forward](examples/conventions.jsonl) and [backward](examples/conventions-repeat.jsonl).
+forward and backward.
 All 18 payload fingerprints and costs matched the local ledgers. Two
 fictional limits were supplied via seeded project lessons or inline text.
 Plain requests omitted them. All prompts prohibited guessing. Every arm
@@ -337,19 +335,19 @@ Next measure how often real tasks lack relevant facts already in memory.
 ## Automatic lesson capture and reuse
 
 Sol, two synthetic incidents, two new clients and one unrelated control.
-[Default behavior](examples/learning.jsonl) fixed both incidents but returned
+Default behavior fixed both incidents but returned
 no candidates. Memory cost $0.012578 versus $0.011518 disabled. Both finished
 three of five tasks. The initial scorer used the wrong shape for expected
 edits. We rescored the saved proposals and checked request fingerprints.
 No candidate was affected.
 
-[Guidance](examples/guided.jsonl) explicitly requested durable component
+Guidance explicitly requested durable component
 limits. Both candidates were correct. The fixture rejected one for repeating
-the same number. The [corrected run](examples/guided2.jsonl) accepted both
+the same number. The corrected run accepted both
 through MCP feedback and finished four tasks for $0.016040. This fixture
 check uses known answers and cannot validate arbitrary production lessons.
 
-[Selective replay](examples/select-learning.jsonl) required two common
+Selective replay required two common
 terms. It included one lesson per relevant request and zero for the control,
 down from two each. Both approaches fixed the catalog client and left the
 importer unchanged. Naming the legacy queue recovered the correct limit
@@ -362,7 +360,7 @@ evaluation above. Their fields are specific to these examples.
 
 ## Cross-project capture pilot
 
-The [16 synthetic observations](examples/general.jsonl) compare Sol with
+The 16 synthetic observations compare Sol with
 memory enabled under the current prompt and the general instruction above.
 Each of eight projects had a separate local store namespace per condition.
 The model saw a short contract and one issue. Both arms used MCP investigate
@@ -413,7 +411,7 @@ selected lesson. Identical choices reuse measurements. All semantic policies
 chose the same lessons on the nine new tasks. On the six missing-fact
 requests they completed six versus four for keyword and zero for empty
 memory. All other outcomes were abstentions. Two explicit controls were
-ambiguous about units. All six [reverse-order control attempts](examples/retrieval-controls.jsonl)
+ambiguous about units. All six reverse-order control attempts
 passed after clarifying units, with and without unrelated context.
 
 Windows x64, Python 3.14.7. Local quantized MiniLM ran on CPU. A single
@@ -482,7 +480,7 @@ tiers. One call per condition cannot separate model variation from prompt
 effects. MiniLM offered a caption rule for a painting reproduction question.
 Jev rejected it but could not recover the missing approval rule.
 
-The [63 live calls](examples/jev-pilot.jsonl) used 32,994 input tokens
+The 63 live calls used 32,994 input tokens
 ($0.001386 estimated). Median request times were 141, 137 and 147 ms in
 the three conditions. Replaying nine prior Sol tasks with matching Jev
 charges gives $0.024299 for MiniLM plus scope and $0.024121 with relevance.
@@ -497,7 +495,7 @@ unseen cases and test whether a second candidate recovers missed facts.
 Three fictional projects each had 27 lessons. Local MiniLM supplied the
 closest one or three without a threshold. Jev 1.14.0 judged each candidate
 individually. The highest-ranked accepted lesson was the only one passed
-to the working model. Nine [settings tasks](examples/shortlist.jsonl)
+to the working model. Nine settings tasks
 included six missing facts and three explicit values. All routed to Luna.
 
 | Policy | Relevant lessons / 6 | Correct edits / 9 | Jev median ms | Estimated USD |
@@ -509,7 +507,7 @@ included six missing facts and three explicit values. All routed to Luna.
 
 The separate replay sums sequential classification times and charges the
 original route plus an independent relevance call. Each policy reuses
-identical [measured proposals](examples/shortlist-work.jsonl). Missing
+identical measured proposals. Missing
 edits were abstentions. Luna declined two explicit values due to uncertainty
 about units. It also declined to treat an air circulator as a ventilation
 fan. The fixture assumes equivalence, so that abstention is defensible.
@@ -517,7 +515,7 @@ The cinema cancellation rule ranked second behind the reservation opening
 rule. Using three candidates recovered the correct edit.
 
 Route-only repeats and both combined variants agreed on the model for all
-18 requests including nine [mixed tasks](examples/shortlist-mixed.jsonl)
+18 requests including nine mixed tasks
 with routing only. This contrasts with the earlier 7/21 changes. Combined
 selection attached an irrelevant offline draft lesson to a cinema migration
 in the mixed set. Stability and relevance need independent checks.
@@ -612,11 +610,6 @@ considering persistent vectors.
 
 The question was whether cheaper routing survives one corrective call,
 and whether memory saves work when a project convention is missing.
-Replay the measurements offline with
-`python -B cost_pilot.py examples/delegation-cost.jsonl`. A new paid
-run requires `--live`, the MCP environment, MiniLM assets, both provider
-keys and a new output path in an existing private directory.
-
 Each path attempted the same four synthetic JSON repairs twice. The tasks
 covered an explicit override, an omitted project convention, timeout arithmetic
 and matching a restated quarter across five files. The memory path alone had
@@ -819,7 +812,7 @@ model follows them correctly or that pooling reduces cost.
 #### December 19 lesson capture trials
 
 Can the agent identify a reusable rule while answering a normal question?
-The [paired capture pilot](capture_pilot.py) used 48 fresh Sol investigations
+The paired capture pilot used 48 fresh Sol investigations
 through MCP with memory enabled, isolated local projects and no prior lessons.
 Each pair used the same synthetic source and task. Only the lesson
 instruction changed. Each set had eight established constraints and four
@@ -844,16 +837,9 @@ One run per task, a single reviewer and short synthetic sources limit
 the result. The experiment measured proposed rules before verification.
 It did not test ordinary nondelegated work, real reuse or net savings.
 
-To repeat, use `python -B capture_pilot.py .evals/run-a --collect strict`
-or choose a fresh folder with `--collect concrete` for set B. Each collection
-makes 24 billed calls. Replace the collection option and its value with
-`--blind` to assess the outputs offline and `--reveal` to recover assignments.
-The current runner reserves against the remaining $1 per run. The initial
-set A runner applied limits separately per project.
+**Follow-up evidence**
 
-**Next experiment, before changing defaults**
-
-The [public release replay](CAPTURE_PILOT.md#public-release-replay-december-19)
+The [public release replay](#public-release-replay-december-19)
 found 28 supported concrete proposals versus five original proposals over
 30 positive attempts per arm. Two concrete proposals failed the scope check.
 Treat this as a controlled replay. Ordinary capture remains unmeasured.
@@ -864,7 +850,7 @@ delivery and event shape before changing the matcher. Existing local counts
 cannot identify all completed ordinary tasks or distinguish missing signals
 from deliberate abstention.
 
-After [checking hook delivery](CAPTURE_PILOT.md#hook-investigation-and-rollout),
+After [checking hook delivery](#hook-investigation-and-rollout),
 we added a fallback for plain unittest and pytest output. The hook still
 only reminds the agent. We adopted the concrete instruction for the local
 development trial. Offline reconstruction matched all 12 concrete and 12
@@ -898,3 +884,75 @@ usage with device coverage. Keep unobserved learning opportunities unknown.
    Measure cold and warm latency, storage, indexing cost and recall at
    realistic sizes. Consider hosted indexing only if local scans miss a
    measured latency or resource budget. Keep router-only use independent.
+
+## Public release replay, December 19
+
+Field fixtures paraphrase changes in
+[Flask](https://flask.palletsprojects.com/en/stable/changes/),
+[Requests](https://requests.readthedocs.io/en/latest/community/updates/)
+and [pytest](https://docs.pytest.org/en/stable/changelog.html).
+The questions and incomplete-evidence controls are constructed. No private
+repositories, live user tasks or production memory were used.
+
+Each run used 40 calls. The reviewer graded proposals before revealing prompt assignments.
+
+| Run | Original supported / 10 | Concrete supported / 10 | Original USD | Concrete USD |
+|---|---:|---:|---:|---:|
+| 1 | 2 | 9 | 0.052402 | 0.054182 |
+| 2 | 2 | 9 | 0.051522 | 0.054112 |
+| 3 | 1 | 10 | 0.050622 | 0.053782 |
+
+These are three repeats of the same 20 tasks. Each arm stayed silent
+on all 30 control attempts. All five original candidates met the expected
+decision. The concrete prompt produced 30 candidates. Two failed on
+Requests #7328 (masked positions 0 and 5). One shifted responsibility
+to the walker and the other added an unsupported exception. Both versions
+sometimes qualified the underlying answer, so assess answer quality separately.
+Keep verification before activation.
+
+The three runs overlapped, with alternating arm order by case. The ledger
+contained 120 distinct completed responses. Estimated additional cost for
+the concrete prompt was $0.007530 over 60 calls. We did not measure speed,
+real task correctness or later savings. Repetitions share the same sources.
+The operator reviewed proposed lessons with labels hidden. The controls
+cover unresolved or incidental facts, leaving duplicate handling untested.
+
+## Hook investigation and rollout
+
+The [Codex unified exec implementation](https://github.com/openai/codex/blob/rust-v0.179.0-alpha.5.1/codex-rs/core/src/tools/context.rs#L530)
+can deliver plain command output to the hook, while the code-mode tool
+result separately exposes an exit code. ReviewKit previously rejected
+all text responses. A real unittest failure and two passes replayed through
+an isolated MCP listener produced exactly one reminder on the first pass.
+After the December 19 desktop restart, a live unittest run failed on a
+missing fixture. Creating that fixture and repeating the identical command
+triggered one automatic reminder. A third run passed without a reminder.
+This verifies desktop delivery for unittest. Exclude the probe from field counts.
+
+New memory-enabled development requests record the constraint prompt
+version. Saved requests without a version retain their old instructions.
+The restarted session's development preview contained the concrete instruction
+and made zero provider requests. A pre-upgrade process can keep serving the old prompt.
+
+## Field trial before broader rollout
+
+1. **Delegated work.** Beyond the release replay, freeze 20 independent, sanitized examples from
+   completed fixes across at least three projects. Include ten durable
+   rules and ten controls with duplicates, one-off facts and ambiguous
+   evidence. With sharing permission, replay each example under both
+   prompts three times in isolated stores. Keep model and context fixed.
+   Blindly score the answers as well as the rules and record total cost.
+2. **Ordinary work.** Use the [seven-day activity report](worker/README.md#seven-day-activity-across-devices)
+   across projects and devices. The workspace counter was retired. Treat
+   unobserved learning opportunities as unknown. No raw session logs are needed.
+3. **Decide where to intervene.** The Stop hook can rate recalled advice
+   and defer a reminder. The test recovery reminder expects a Bash
+   event with a numeric code or a recognized summary. Check the host event
+   shape with a synthetic failing then passing test before adding another
+   matcher. Change a hook only for a reproducible missed signal. Leave
+   verification with the agent using existing evidence.
+4. **Measure reuse.** For later applicable tasks compare accepted repairs,
+   retries and total spend with memory enabled and disabled. Revisit the
+   trial prompt if unsupported proposals increase or answers get worse.
+   Require lower cost per accepted repair before claiming
+   savings. Report inconclusive results when there are too few matches.
