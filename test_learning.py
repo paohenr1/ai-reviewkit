@@ -45,9 +45,9 @@ class Learning(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        env = patch.dict(os.environ, REVIEW_HOME=folder.name)
-        env.start()
-        self.addCleanup(env.stop)
+        home = patch.object(review, "review_home", return_value=self.root)
+        home.start()
+        self.addCleanup(home.stop)
         self.db = review.db_open()
         self.addCleanup(self.db.close)
 
@@ -514,7 +514,7 @@ class Learning(unittest.TestCase):
         path = self.root / "hooks.json"
         original = {"hooks": [{"type": "command", "command": "echo unrelated"}]}
         path.write_text(json.dumps({"hooks": {"Stop": [original]}}))
-        env = dict(os.environ, CODEX_HOME=str(self.root))
+        env = dict(os.environ, CODEX_HOME=str(self.root), REVIEW_HOME=str(self.root))
         cmd = [sys.executable, "-I", "-B", str(script), "--install"]
         subprocess.check_output(cmd, env=env)
         before = settings.read_bytes(), path.read_bytes()
