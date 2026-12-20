@@ -44,7 +44,7 @@ After a test recovers, prompt the agent once to capture a reusable decision
 and an independent observation in one call. Unverified suggestions stay
 local. The hook never turns a test exit code into a verified rule.
 
-Local evidence cleanup is opt-in per database. Keep accounting and unresolved
+Local evidence cleanup defaults to seven days per database. Keep accounting and unresolved
 work. Remove expired unused previews and compact settled development proposals.
 Leave old records without trustworthy completion or settlement data alone.
 Production D1 retention remains separate from this local policy.

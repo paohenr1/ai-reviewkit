@@ -296,7 +296,10 @@ python -B review.py cleanup --automatic on --days 7
 python -B review.py cleanup --automatic off
 ```
 
-Automatic cleanup is off by default. It runs on the first normal database
+Automatic cleanup defaults to seven days when ReviewKit creates the retention
+table. Existing policies stay unchanged. If an earlier version already created
+an empty table, use the on command above to enable cleanup. An empty table
+can mean a prior opt-out. Cleanup runs on the first normal database
 open each UTC day. Seven days is the minimum. It removes unused first-round
 previews with no routing attempt and clears the task, file list, memory
 context and result of old completed development proposals. A compacted
