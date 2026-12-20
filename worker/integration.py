@@ -130,12 +130,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert entry["id"] == saved["id"] and entry["note"] == json.loads(note.read_text())
     assert cli("notes", project="two") == [] and cli("budget") == before
     assert cli("lessons") == []
+    assert cloud.request("two", "bank") == []
     try: cli("import-note", entry["id"], "--confirm", "stale")
     except ValueError as err: assert "fingerprint" in str(err)
     else: raise AssertionError("accepted stale note")
     args = ("import-note", entry["id"], "--confirm", entry["confirm"])
     assert cli(*args) == {"imported":1} and cli(*args) == {"imported":0}
     assert cli("lessons", project="two") == []
+    assert cloud.request("two", "bank") == [dict(domain="engineering", text=lesson)]
     check = cli("code", "example.py", "--task", "Check total")
     assert lesson in json.dumps(cli("payload", check["id"]))
     assert os.environ["TEST_ORIGIN"].startswith("http://127.0.0.1:")
@@ -200,11 +202,13 @@ with tempfile.TemporaryDirectory() as tmp:
         review.feedback(db, "cloud:one", "a"*16, "verified", "Rounding test passed", publish=True)
         cloud.sync_lessons(db, "one")
         cloud.sync_lessons(db, "one")
+    assert cloud.request("one", "bank") == [dict(domain="engineering", text="Check unit rounding")]
     first = next(x for x in cli("lessons") if x["text"] == "Check unit rounding")
     cli("retire", str(first["number"]))
     retired_note = next(x for x in cli("lessons") if x["text"] == lesson)
     cli("restore", str(retired_note["number"]))
     device("B")
+    assert cloud.request("two", "bank") == [dict(domain="engineering", text=lesson)]
     with closing(review.db_open()) as db:
         cloud.sync_lessons(db, "one")
         cloud.sync_lessons(db, "one")
@@ -218,6 +222,7 @@ with tempfile.TemporaryDirectory() as tmp:
     synced = [x for x in cli("lessons") if x["text"] == "Check unit rounding"]
     assert len(synced) == 1 and synced[0]["retired"]
     assert cli("lessons", project="two") == []
+    assert cloud.request("two", "bank") == [dict(domain="engineering", text=lesson)]
     cli("restore", str(synced[0]["number"]))
     assert "Check unit rounding" in prompt()
     with closing(review.db_open()) as db:

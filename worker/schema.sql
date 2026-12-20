@@ -4,6 +4,9 @@ CREATE TABLE IF NOT EXISTS grants (
   project TEXT NOT NULL,
   PRIMARY KEY(token_hash, project)
 );
+-- Device-wide access to verified guidance only.
+CREATE TABLE IF NOT EXISTS bank_readers (token_hash TEXT PRIMARY KEY);
+
 CREATE TABLE IF NOT EXISTS budgets (
   period TEXT PRIMARY KEY,
   cap INTEGER NOT NULL CHECK (cap > 0)

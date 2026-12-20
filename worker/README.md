@@ -70,6 +70,20 @@ INSERT INTO grants(token_hash,project) VALUES ('DEVICE_HASH','sample');
 
 ## Operations
 
+For a private single-operator database, apply `schema.sql` and enroll each
+device once with `INSERT OR IGNORE INTO bank_readers VALUES ('DEVICE_HASH');`.
+The authenticated project's `GET /projects/PROJECT/bank` returns only domain
+and active verified text across the database. Project grants still control
+private history and edits. Remove the device from `bank_readers` to revoke
+bank access. Remove that row too when decommissioning a credential.
+
+With `--cloud --shared-budget`, set the default and current UTC month in
+`budgets` to the same cap (100000000 units per dollar). This leaves spent
+amounts and holds intact. The optional `task` row caps each task across
+rounds. For $5 per task use `INSERT INTO budgets VALUES ('task',500000000)
+ON CONFLICT(period) DO UPDATE SET cap=excluded.cap;` The Worker checks both
+limits atomically, including a prior round's actual spend.
+
 Delete a single grant with `DELETE FROM grants WHERE token_hash='DEVICE_HASH' AND project='sample';`. Delete all grants for that hash to revoke a computer completely. Revoking device access leaves historical records intact. Model credentials are managed separately at their providers.
 
 D1 uses a single conditional insert to claim each approved round. It counts unsettled holds against the shared monthly cap and enforces the per-review limit across both rounds. Verification requires a settled first round and the current decision count. A duplicate claim never authorizes another call. History lists the most recent 100 rounds, with an export command for the entire project. Use D1 SQL export for full backups. Protect database backups because they include access metadata and review excerpts.

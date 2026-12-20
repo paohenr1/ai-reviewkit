@@ -28,11 +28,15 @@ test("two devices share holds across projects and honor revocation", async t => 
       {method:data?"POST":"GET",headers:{Authorization:"Bearer "+key},body:data?JSON.stringify(data):undefined});
   const reserve = async (key,project,id,n=1,digest=hash(id+n)) =>
       (await call(key,project+"/reserve/"+id,{round:n,digest,model:"terra",role:"code",version:0,
-        bytes:1000,ceiling:9000000})).status;
+        bytes:1000,ceiling:10000000})).status;
   const history = async (key,project)=>(await call(key,project+"/history")).json();
   assert.equal(await reserve(a,"two",z),403);
   assert.equal(await reserve(a,"one",x,2),409);
   assert.equal((await (await call(a,"one/budget")).json()).limit_usd,0.13);
+  await sql("INSERT INTO budgets VALUES ('task',7572799)");
+  assert.equal(await reserve(a,"one",x),409);
+  assert.equal(await reserve(b,"two",z),409);
+  await sql("UPDATE budgets SET cap=7572800 WHERE period='task'");
   const pair=await Promise.all([reserve(a,"one",x),reserve(b,"one",y)]);
   assert.deepEqual([...pair].sort(),[200,409]);
   const [winner,device]=pair[0]===200?[x,a]:[y,b];
@@ -54,13 +58,16 @@ test("two devices share holds across projects and honor revocation", async t => 
   assert.equal((await call(device,endpoint,{...finish,actual:1})).status,409);
   assert.equal(await reserve(b,"one",winner,2),409);
   assert.deepEqual(await (await call(b,"two/budget")).json(),
-    {period:month,limit_usd:0.13,held_usd:0,spent_usd:0.02,available_usd:0.11});
+    {period:month,limit_usd:0.13,task_limit_usd:0.075728,held_usd:0,spent_usd:0.02,available_usd:0.11});
+  await sql("UPDATE budgets SET cap=9572800 WHERE period='task'");
+  assert.equal(await reserve(b,"one",winner,2),200);
+  await sql("DELETE FROM budgets WHERE period='task'");
+  await sql("UPDATE budgets SET cap=1000000000 WHERE period=?",month);
   await sql("DELETE FROM grants WHERE token_hash=?",hash(a));
   assert.equal((await call(a,"one/history")).status,403);
   assert.equal(await reserve(a,"one",z),403);
   assert.equal(await reserve(b,"two",z),200);
   assert.equal((await history(b,"two"))[0].id,z);
-  await sql("UPDATE budgets SET cap=1000000000 WHERE period=?",month);
   await sql("INSERT INTO grants VALUES (?, 'one')",hash(a));
   const luna=await call(b,"two/reserve/"+ "d".repeat(16),{round:1,digest:hash("luna"),
     model:"luna",role:"code",version:0,bytes:1000,ceiling:9000000});
@@ -91,12 +98,18 @@ test("two devices share holds across projects and honor revocation", async t => 
   assert.equal((await call(b,lessonPath,collection)).status,405);
   assert.equal((await (await call(b,lessonPath)).json()).content,body);
   assert.equal((await (await call(b,"one/memory")).json())[0].digest,digest);
+  assert.equal((await call(a,"one/bank")).status,403);
+  await sql("INSERT INTO bank_readers VALUES (?), (?)",hash(a),hash(b));
+  assert.equal((await call(a,"two/bank")).status,403);
   const url=await runtime.ready;
   url.hostname="127.0.0.1";
   const {stdout}=await promisify(execFile)("python",["-B","integration.py"],{
     env:{...process.env,TEST_ORIGIN:url.origin,TEST_A:a,TEST_B:b}});
   assert.match(stdout,/Shared workflow passed/);
   assert.match(stdout,/Verified D1 memory/);
+  await sql("DELETE FROM bank_readers WHERE token_hash=?",hash(a));
+  assert.equal((await call(a,"one/bank")).status,403);
+  assert.equal((await call(a,"one/notes")).status,200);
   const insert = (token,project,id,domain="engineering") => call(token,project+"/notes/"+id,{
     domain,summary:"reviewkit/verified/"+id,evidence:"Observed "+id,lessons:["Compare the signed totals."]});
   const race=await Promise.all([insert(a,"one",x),insert(b,"one",y)]);
