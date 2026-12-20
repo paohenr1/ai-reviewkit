@@ -1154,7 +1154,7 @@ def operate(db, root, a, transport=None, *, project=None):
                 raise ValueError("Cloud pricing changed. Review the reservation before continuing.")
         current.update(status="in_flight", client_request_id=uuid.uuid4().hex,
                        started=datetime.now(timezone.utc).isoformat())
-        if getattr(a, "limits", None) or getattr(a, "shared_budget", False):
+        if getattr(a, "delegation", False):
             current["delegation"] = {"lessons": len(lessons)}
         save()
     try:

@@ -209,11 +209,13 @@ async def check_execution(root, state):
             limited = review_mcp.build_server(root, "billing", limits=limits)
             assert (await limited.call_tool("delegate", args))[1]["status"] == "handoff"
         assert send.call_count == 1
-        shared = review_mcp.build_server(root, "billing", shared=True, limits=(100000000,)*3)
-        with patch.object(review.cloud, "request", side_effect=review.cloud.ReservationConflict("Hold")):
+        shared = review_mcp.build_server(root, "billing", shared=True)
+        with patch.object(review.cloud, "request", return_value={"limit_usd": 0}) as remote:
             assert (await shared.call_tool("delegate", args))[1]["status"] == "handoff"
+            remote.assert_called_once_with("billing", "budget")
+        with patch.object(review.cloud, "request", side_effect=[{"limit_usd": 100}, review.cloud.ReservationConflict("Hold")]):
+            assert (await shared.call_tool("delegate", args))[1]["reason"] == "Hold"
             assert send.call_count == 1
-        shared = review_mcp.build_server(root, "billing", shared=True, shared_budget=True)
         def ledger(project, path, body=None):
             assert project == "billing"
             if path == "budget":

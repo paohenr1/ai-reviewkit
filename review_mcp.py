@@ -1,4 +1,4 @@
-"""ReviewKit MCP. Paid delegates require server-side USD limits."""
+"""ReviewKit MCP. Cloud delegates use the D1 budget."""
 import argparse
 import os
 import sqlite3
@@ -6,7 +6,6 @@ import sys
 from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
-import re
 from typing import Any, Literal
 
 from mcp.server.fastmcp import FastMCP
@@ -20,12 +19,6 @@ Role = Literal["develop", "code", "project", "finance"]
 Action = Literal["investigate", "design", "implement"]
 Mode = Literal["economy", "standard", "deep", "intelligent"]
 ReviewType = Literal["financial", "qualification", "architecture"]
-
-
-def dollars(value):
-    if not re.fullmatch(r"[0-9]{1,7}(?:\.[0-9]{1,8})?", value) or Decimal(value) <= 0:
-        raise argparse.ArgumentTypeError("Use positive USD amounts with up to eight decimals")
-    return int(Decimal(value) * router.UNIT)
 
 
 def usage(db, project):
@@ -55,9 +48,10 @@ def usage(db, project):
 
 
 def build_server(root: Path, project: str, shared=False, *, limits=None, memory=False, allow_jev=False,
-                 sync_lessons=False, jev_lessons=False, vault=None, shared_budget=False):
-    if shared_budget and (not shared or limits):
-        raise ValueError("Shared budget requires --cloud and replaces --limits-usd")
+                 sync_lessons=False, jev_lessons=False, vault=None):
+    # Only isolated evaluation harnesses supply local limits.
+    if shared and limits is not None:
+        raise ValueError("Cloud projects use the D1 budget")
     if jev_lessons and not (memory and allow_jev):
         raise ValueError("--jev-lessons requires --memory and --allow-jev")
     server = FastMCP("AI ReviewKit")
@@ -150,19 +144,19 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         Development defaults to temporary OpenAI background storage. Set background=false to opt out.
         If resume is returned, use history(view="resume", id=resume) instead of resubmitting.
         Only use feedback for evidence already observed. Explicit model bypasses routing."""
-        if not (limits or shared_budget):
+        if not (shared or limits):
             return dict(status="handoff", reason="Paid delegation disabled")
         try:
             draft = prepare(task, files, role, action, answer, model, mode, review_type, cache, False, False, background)
             if draft.get("reused"):
                 return draft
             # D1 atomically checks remaining funds at reservation, including concurrent holds.
-            approval = (Decimal(str(cloud.request(project, "budget")["limit_usd"])) if shared_budget
+            approval = (Decimal(str(cloud.request(project, "budget")["limit_usd"])) if shared
                         else Decimal(limits[0])/router.UNIT)
             if approval <= 0:
-                return dict(status="handoff", reason="Shared budget disabled")
+                return dict(status="handoff", reason="D1 budget disabled")
             return execute("run", id=draft["id"], confirm=draft["confirm"], limits=limits,
-                           shared_budget=shared_budget, approve_usd=approval, cloud=project if shared else None)
+                           delegation=True, approve_usd=approval, cloud=project if shared else None)
         except review.LessonRoutingError as exc:
             return dict(status="handoff", reason=str(exc))
         except (review.BudgetExceeded, cloud.ReservationConflict) as exc:
@@ -269,7 +263,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         if view == "memory":
             return execute("activity") if memory else dict(status="disabled")
         if view == "resume":
-            if not id or not (limits or shared_budget):
+            if not id or not (shared or limits):
                 raise ValueError("Resume requires a review ID and delegation enabled")
             return execute("resume", id=id, cloud=project if shared else None)
         if view == "local":
@@ -289,15 +283,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--project-id", required=True)
-    parser.add_argument("--cloud", action="store_true", help="Share project history and enforce the Worker cap")
+    parser.add_argument("--cloud", action="store_true", help="Enable delegation under the D1 budget and share project history")
     parser.add_argument("--memory", action="store_true", help="Use project lessons and collect local candidates")
     parser.add_argument("--sync-lessons", action="store_true", help="Use D1 as the verified lesson store for this project")
     parser.add_argument("--allow-jev", action="store_true", help="Allow separately billed TypeSafe classification")
     parser.add_argument("--jev-lessons", action="store_true",
                         help="Route development through Jev and allow sending up to three project lessons to TypeSafe")
-    parser.add_argument("--shared-budget", action="store_true", help="Authorize submissions under the D1 task and monthly caps")
-    parser.add_argument("--limits-usd", nargs=3, type=dollars, metavar=("TASK", "DAY", "MONTH"),
-                        help="Authorize OpenAI submissions within all three caps")
     args = parser.parse_args()
     if not args.root.is_dir() or not args.project_id.strip():
         parser.error("Choose an existing project directory and a nonempty project ID")
@@ -305,7 +296,7 @@ if __name__ == "__main__":
         from memory_semantic import preload_before_stdio
         preload_before_stdio()
     vault = os.getenv("REVIEWKIT_VAULT")
-    build_server(args.root.resolve(), args.project_id, args.cloud, limits=args.limits_usd, shared_budget=args.shared_budget,
+    build_server(args.root.resolve(), args.project_id, args.cloud,
                  vault=Path(vault) if vault else None,
                  memory=args.memory, allow_jev=args.allow_jev, sync_lessons=args.sync_lessons,
                  jev_lessons=args.jev_lessons).run(transport="stdio")

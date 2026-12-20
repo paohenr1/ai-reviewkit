@@ -82,7 +82,7 @@ another source already owns the text. No foreign evidence is returned. Project g
 private history and edits. Remove the device from `bank_readers` to revoke
 bank access. Remove that row too when decommissioning a credential.
 
-With `--cloud --shared-budget`, set the default and current UTC month in
+With `--cloud`, set the default and current UTC month in
 `budgets` to the same cap (100000000 units per dollar). This leaves spent
 amounts and holds intact. The optional `task` row caps each task across
 rounds. For $5 per task use `INSERT INTO budgets VALUES ('task',500000000)
