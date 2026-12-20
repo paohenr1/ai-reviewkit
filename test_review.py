@@ -138,8 +138,13 @@ class ReviewTest(unittest.TestCase):
             return json.dumps(dict(version=2, source="a"*64, cases=[dict(example, id=key, check=check)])).encode()
         files = {sha256(b).hexdigest(): b for b in
                  (data("first", "Check the first edge"), data("second", "Check the second edge"))}
-        def fetch(project, path):
+        def fetch(project, path, body=None):
             self.assertEqual(project, "sample")
+            if path == "notes":
+                return []
+            if body:
+                self.assertEqual(json.loads(body["evidence"]), sorted(files))
+                return {"id": path.split("/")[1]}
             return {"content": files[path.split("/")[1]].decode()}
         cmd = ("--cloud", "sample")
         with patch("cloud.request", side_effect=fetch), patch.object(

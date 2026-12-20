@@ -113,7 +113,9 @@ class Learning(unittest.TestCase):
                                          "125 cents displayed as 1.25 dollars.")["status"], "activated")
         self.assertEqual(review.recall(self.db, self.project, task, "engineering"), [case["check"], self.lesson])
         number = self.db.execute("SELECT id FROM lessons WHERE basis='collection'").fetchone()[0]
-        review_memory.change_lesson(self.db, self.project, argparse.Namespace(cmd="retire", number=number))
+        with patch.object(cloud, "notes", return_value=[]), patch.object(
+                cloud, "request", side_effect=lambda project, path, body: {"id": path.split("/")[1]}):
+            review_memory.change_lesson(self.db, self.project, argparse.Namespace(cmd="retire", number=number))
         self.assertEqual(review.recall(self.db, self.project, task, "engineering"), [self.lesson])
 
     def test_recall_ratings_expire_and_do_not_store_prompts(self):
@@ -229,6 +231,119 @@ class Learning(unittest.TestCase):
         with patch.object(cloud, "split_notes", return_value=({origin: (revision, note)}, [])), \
                 patch.object(cloud, "request", side_effect=AssertionError):
             cloud.sync_lessons(self.db, "example")
+
+    def test_cache_cannot_publish_or_override_d1(self):
+        number = self.verify()["lesson"]
+        with patch.object(cloud, "split_notes", return_value=({}, [])), patch.object(
+                cloud, "request", side_effect=AssertionError):
+            cloud.sync_lessons(self.db, "example")
+        self.assertFalse(review.project_lessons(self.db, self.project))
+        origin = self.db.execute("SELECT origin FROM lessons WHERE id=?", (number,)).fetchone()[0]
+        self.db.execute("INSERT OR REPLACE INTO lesson_versions VALUES(?, 9)", (number,))
+        self.sync(origin, 0)
+        self.assertEqual(review.project_lessons(self.db, self.project), [self.lesson])
+
+    def test_cloud_verification_waits_for_confirmation(self):
+        origin = self.propose()["id"]
+        with patch.object(cloud, "split_notes", return_value=({}, [])), patch.object(
+                cloud, "request", side_effect=OSError("offline")):
+            result = review.feedback(self.db, self.project, origin, "verified", "Changed one input.", publish=True)
+        self.assertEqual(result, {"status": "pending", "sync": "pending"})
+        self.assertFalse(review.project_lessons(self.db, self.project))
+        self.assertEqual(self.db.execute("SELECT origin FROM candidates").fetchone()[0], origin)
+        self.sync(origin, 0)
+        self.assertEqual(review.project_lessons(self.db, self.project), [self.lesson])
+        self.assertFalse(review.memory_activity(self.db, self.project)["pending"])
+
+    def test_verified_queue_survives_restart_and_lost_acknowledgement(self):
+        origin = self.propose()["id"]
+        remote = {}
+
+        def interrupted(project, path, note):
+            remote[origin] = (0, note)
+            raise OSError("lost response")
+
+        with patch.object(cloud, "split_notes", return_value=(remote, [])), \
+                patch.object(cloud, "request", side_effect=interrupted) as sends:
+            result = review.feedback(self.db, self.project, origin, "verified", "Changed one input.", publish=True)
+            self.assertEqual(result["sync"], "pending")
+            self.assertFalse(review.project_lessons(self.db, self.project))
+            self.db.execute("UPDATE candidates SET expires=datetime('now','-1 day')")
+            with closing(review.db_open()) as recovered:
+                self.assertIsNone(review.memory_activity(recovered, self.project)["pending"][0]["expires"])
+                cloud.sync_lessons(recovered, "example")
+                cloud.sync_lessons(recovered, "example")
+                self.assertEqual(review.project_lessons(recovered, self.project), [self.lesson])
+                self.assertFalse(review.memory_activity(recovered, self.project)["pending"])
+            self.assertEqual(sends.call_count, 1)
+
+    def test_retirement_requires_current_d1_confirmation(self):
+        origin = self.propose()["id"]
+        self.sync(origin, 0)
+        number = review.memory_activity(self.db, self.project)["active"][0]["number"]
+        args = argparse.Namespace(cmd="retire", number=number)
+        current = cloud.feedback_note(origin, 0, "engineering", self.lesson, "Changed one input.")
+        with patch.object(cloud, "split_notes", return_value=({origin: (0, current)}, [])), \
+                patch.object(cloud, "request", side_effect=OSError("offline")):
+            with self.assertRaises(OSError):
+                review_memory.change_lesson(self.db, self.project, args)
+        self.assertEqual(review.project_lessons(self.db, self.project), [self.lesson])
+        with patch.object(cloud, "split_notes", return_value=({origin: (2, current)}, [])), \
+                patch.object(cloud, "request", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "Sync before editing"):
+                review_memory.change_lesson(self.db, self.project, args)
+        self.assertEqual(review.project_lessons(self.db, self.project), [self.lesson])
+
+    def test_enabling_sources_does_not_restore_legacy_retirements(self):
+        pin = "a"*64
+        case = dict(id="cache", check="Check collector cache inputs.", title="Cache inputs",
+                    category="cache", component="Collector", keywords=[])
+        review_memory.index_collection(self.db, self.project, pin, [case])
+        note = dict(id="b"*16, confirm="b"*64, note=dict(summary="Cache", domain="engineering",
+                    lessons=[self.lesson, "Compare cache keys."], evidence="Changed inputs."))
+        cloud.cache_note(self.db, self.project, note)
+        # The prior client only set retired. No lesson_versions or cloud decisions existed.
+        self.db.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP WHERE text IN (?,?)",
+                        (case["check"], self.lesson))
+        self.db.execute("DELETE FROM guidance")
+        def decision(key, value, revision=1):
+            return dict(note=dict(summary=f"reviewkit/state/{key}/{revision}", lessons=[],
+                                  evidence=json.dumps(value)))
+
+        rows = [note, decision("collections", [pin]), decision("note-"+note["id"], note["confirm"])]
+        with patch.object(cloud, "split_notes", return_value=({}, rows)), patch.object(
+                review_memory, "load_collection", return_value=(pin, [case])), patch.object(
+                cloud, "request", side_effect=AssertionError):
+            for _ in range(2):
+                cloud.sync_lessons(self.db, "example")
+                self.assertEqual(review_memory.guidance(self.db, self.project)[1], [])
+                self.assertEqual(review.project_lessons(self.db, self.project), ["Compare cache keys."])
+                self.assertEqual(review.recall(self.db, self.project, "compare collector cache inputs", "engineering"),
+                                 ["Compare cache keys."])
+            def confirm(project, path, body):
+                rows.append(dict(note=body))
+                return dict(id=path.split("/")[1])
+
+            number = self.db.execute("SELECT id FROM lessons WHERE basis='collection'").fetchone()[0]
+            args = argparse.Namespace(cmd="restore", number=number)
+            with patch.object(cloud, "request", side_effect=confirm):
+                review_memory.change_lesson(self.db, self.project, args)
+            self.assertTrue(rows[-1]["note"]["summary"].endswith("/2"))
+            origin = "note:" + note["id"]
+            rows.append(decision("lesson-"+cloud.engine.fingerprint([origin, self.lesson]), False, 2))
+            cloud.sync_lessons(self.db, "example")
+            self.assertEqual([c["check"] for c in review_memory.guidance(self.db, self.project)[1]], [case["check"]])
+            self.assertIn(self.lesson, review.project_lessons(self.db, self.project))
+
+    def test_cloud_collection_keeps_source_ids_and_vectors(self):
+        source, compact = "a" * 64, "b" * 64
+        case = dict(id="total", check="Use the total.", title="Total", category="cash", component="flow")
+        review_memory.index_collection(self.db, self.project, source, [dict(case, archive=source, vector="saved")])
+        number = review_memory.guidance(self.db, self.project)[1][0]["number"]
+        review_memory.index_collection(self.db, self.project, compact, [dict(case, archive=compact, source=source)])
+        pin, cases, _ = review_memory.guidance(self.db, self.project)
+        self.assertEqual((pin, cases[0]["number"], cases[0]["vector"]), (compact, number, "saved"))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM lessons").fetchone()[0], 1)
 
     def test_retired_first_sync_and_stale_candidate(self):
         origin = self.propose()["id"]
