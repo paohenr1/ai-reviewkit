@@ -107,8 +107,6 @@ def db_open(home=None, *, maintain=True):
     home.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(home / "history.sqlite3", isolation_level=None)
     db.executescript("""
-        CREATE TABLE IF NOT EXISTS retention(
-          id INTEGER PRIMARY KEY CHECK(id=1), days INTEGER NOT NULL CHECK(days>=7), last_run TEXT);
         CREATE TABLE IF NOT EXISTS reviews(
           id TEXT PRIMARY KEY, project TEXT, body TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS guidance(
@@ -142,6 +140,11 @@ def db_open(home=None, *, maintain=True):
         DELETE FROM memory_events WHERE created < datetime('now','-7 days');
     """)
     with db:
+        # Seed only once. An existing empty table can mean an explicit opt-out.
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention'").fetchone():
+            db.execute("""CREATE TABLE retention(
+                id INTEGER PRIMARY KEY CHECK(id=1), days INTEGER NOT NULL CHECK(days>=7), last_run TEXT)""")
+            db.execute("INSERT INTO retention(id,days) VALUES(1,7)")
         if not db.execute("SELECT 1 FROM pragma_table_info('candidates') WHERE name='verification'").fetchone():
             db.execute("ALTER TABLE candidates ADD COLUMN verification TEXT")
         if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='max_lesson_id'").fetchone():
@@ -1151,7 +1154,7 @@ def operate(db, root, a, transport=None, *, project=None):
                 raise ValueError("Cloud pricing changed. Review the reservation before continuing.")
         current.update(status="in_flight", client_request_id=uuid.uuid4().hex,
                        started=datetime.now(timezone.utc).isoformat())
-        if getattr(a, "limits", None) or getattr(a, "shared_budget", False):
+        if getattr(a, "delegation", False):
             current["delegation"] = {"lessons": len(lessons)}
         save()
     try:

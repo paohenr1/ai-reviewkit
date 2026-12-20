@@ -44,7 +44,7 @@ After a test recovers, prompt the agent once to capture a reusable decision
 and an independent observation in one call. Unverified suggestions stay
 local. The hook never turns a test exit code into a verified rule.
 
-Local evidence cleanup is opt-in per database. Keep accounting and unresolved
+Local evidence cleanup defaults to seven days per database. Keep accounting and unresolved
 work. Remove expired unused previews and compact settled development proposals.
 Leave old records without trustworthy completion or settlement data alone.
 Production D1 retention remains separate from this local policy.
@@ -100,7 +100,7 @@ an installed runtime between computers remain outside this build.
 | --- | --- |
 | Router | Published in commit `1a4dc59`. Fixed choices run offline. Jev requires opt-in. |
 | Agent interface | MCP exposes `delegate`, `inspect`, `route`, `feedback`, `history`, `learn` and `recall`. Historical preparation stays in the CLI. |
-| Spending | Central task and monthly Worker caps across devices with `--shared-budget`. Local limits remain optional for standalone use. TypeSafe usage is separate. |
+| Spending | All cloud projects use one D1 monthly budget and optional task cap. Local MCP connections allow previews only for OpenAI work. TypeSafe usage is separate. |
 | Memory | Local SQLite by default when enabled. Unverified candidates expire after seven days. With D1 sync enabled, verified candidates remain queued until confirmed. |
 | Memory reporting | PR #9 added activity and Markdown export. Local follow-up adds retired lessons, opt-in automatic project notes and read-only D1 catalogs for Obsidian. Inclusion counts measure exposure only. |
 | Lesson lifecycle | D1 records project collection selections, note approvals and individual retirement or restore decisions. Local numbers, replacement links and recall ratings stay on each device. Approving a source preserves legacy retirements until an explicit restore. |

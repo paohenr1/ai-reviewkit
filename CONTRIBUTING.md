@@ -29,8 +29,7 @@ local history. Pulling code does not refresh a running MCP process.
    their code or settings changed. Verify the running project's identity.
 
 For each checkout, use its source project ID and `--cloud --memory --sync-lessons`.
-Use `--shared-budget` in place of local `--limits-usd` when the Worker controls
-paid access. Enroll each device once in D1. Keep device tokens private.
+The Worker enforces one D1 budget for all cloud connections. Enroll each device once in D1. Keep device tokens private.
 After upgrading, use `history(view="sync")` to retry verified uploads.
 Check `history(view="budget")` and verify that `recall` reports `scope=bank`
 for a known rule originating in another project. Compare `bank_number` and

@@ -45,7 +45,7 @@ Set-Location ai-reviewkit
 
 The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `ai-reviewkit`. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. To use your own project instead, run `./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks` from the ReviewKit checkout. Choose your own directory and project ID. Local reminders work without an API key.
 
-Use `./install.ps1 -SkipCodex` for tests without registration. To register a shared project, first follow the [shared ledger setup](worker/README.md), then run `./install.ps1 -ProjectId sample -Cloud` with your authorized project name. Existing connections keep their settings. Use a different project ID for a second connection.
+Use `./install.ps1 -SkipCodex` for tests without registration. To register a shared project, first follow the [shared ledger setup](worker/README.md), then run `./install.ps1 -ProjectId sample -Cloud` with your authorized project name. Cloud connections use the D1 budget automatically. Use a different project ID for a second connection.
 
 ### Keep computers in sync
 
@@ -119,7 +119,7 @@ Choose a mode or use `--model` to select an alias directly. Verification reuses 
 ## Delegate through MCP
 
 Start with a trusted project root and a stable, unique project ID. A server
-started without spending limits can inspect and route offline. It returns
+started without `--cloud` can inspect and route offline. It returns
 `handoff` for delegation. Use this command for a local example.
 
 ```sh
@@ -149,21 +149,16 @@ proposals. The calling agent applies edits and runs tests. Use `role` of
 
 ### Permissions and upgrades
 
-- For one monthly OpenAI budget across all devices and projects, use
-  `--cloud --shared-budget` (installer `-Cloud -SharedBudget`). Set the amount
-  once in D1. The Worker counts spending and outstanding holds together.
-  An optional D1 task cap covers the initial request and verification
-  together. There is no daily cap. TypeSafe is separate.
-- For local spending controls instead, append `--limits-usd 2 5 20`
-  for example. This authorizes up to $2 per task, $5 per UTC day and $20 per
-  UTC month for the local project namespace. The installer accepts
-  `-LimitsUSD 2,5,20` for a new connection. Limits use conservative reservations
-  and actual usage at configured rates. Unsettled attempts hold their reservation.
-  Other applications and direct CLI calls can bypass MCP limits.
-- `--cloud` adds a shared Worker budget and history. Findings may include
-  quotations. The Worker cap is shared across devices. Local daily caps are
-  separate on each machine. On budget handoff, continue locally without
-  asking the developer or automatically retrying.
+- `--cloud` (installer `-Cloud`) enables paid OpenAI delegation under one
+  D1 budget across all projects and devices. Set the monthly amount once
+  in D1. The Worker counts spending and outstanding holds together. An
+  optional D1 task cap covers the initial request and verification together.
+  TypeSafe is billed separately. Findings in cloud history may include
+  quotations. On budget handoff, continue locally without retrying.
+- When upgrading, remove `--shared-budget` and `--limits-usd` with its three
+  amounts from existing server arguments before restarting Codex. All cloud
+  connections can now delegate. Local-only connections support offline
+  inspection without paid OpenAI submissions.
 - `--memory` enables project guidance and optional lesson candidates in the same
   model response. It is off by default. Normal task history and result reuse
   are separate. The memory-free `route` tool opens no database.
@@ -296,7 +291,10 @@ python -B review.py cleanup --automatic on --days 7
 python -B review.py cleanup --automatic off
 ```
 
-Automatic cleanup is off by default. It runs on the first normal database
+Automatic cleanup defaults to seven days when ReviewKit creates the retention
+table. Existing policies stay unchanged. If an earlier version already created
+an empty table, use the on command above to enable cleanup. An empty table
+can mean a prior opt-out. Cleanup runs on the first normal database
 open each UTC day. Seven days is the minimum. It removes unused first-round
 previews with no routing attempt and clears the task, file list, memory
 context and result of old completed development proposals. A compacted

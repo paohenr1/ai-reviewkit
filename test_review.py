@@ -918,7 +918,9 @@ class ReviewTest(unittest.TestCase):
             db.execute("""INSERT INTO reviews SELECT ?,project,json_set(body,'$.rounds[0].status',?),created
                           FROM reviews WHERE id=?""", (status,status,key))
         self.assertEqual(len(self.command("history")), 4)
-        self.command("cleanup","--automatic","on")
+        db.execute("UPDATE retention SET last_run='2000-01-01'")
+        review.db_open(maintain=False).close()
+        self.assertEqual(db.execute("SELECT count(*) FROM reviews").fetchone(), (4,))
         self.assertEqual(len(self.command("history")), 3)
         self.assertEqual({x[0] for x in db.execute("SELECT id FROM reviews")},
                          {"needs_reconciliation","in_flight","incomplete"})
@@ -927,6 +929,9 @@ class ReviewTest(unittest.TestCase):
         key = self.preview()["id"]
         db.execute("UPDATE reviews SET created='2000-01-01'")
         self.assertEqual(self.command("show", key)["id"], key)
+        self.command("cleanup","--automatic","on","--days","30")
+        self.assertEqual(len(self.command("history")), 3)
+        self.assertEqual(db.execute("SELECT days FROM retention").fetchone(), (30,))
 
     def test_development_proposals(self):
         args = ["develop", "example.py", "--cache", "--task", "Correct the sum", "--action"]
