@@ -57,10 +57,12 @@ def bank_number(domain, text):
     return 2**52 + int(engine.fingerprint([domain, text])[:13], 16)
 
 
-def load_bank(db, project):
+def load_bank(db, project, *, refresh=False):
     """One connection, one snapshot. Offline, omit guidance whose state cannot be checked."""
     if db.execute("SELECT 1 FROM sqlite_temp_master WHERE name='bank'").fetchone():
-        return True
+        if not refresh:
+            return True
+        db.execute("DROP TABLE temp.bank")
     try:
         rules = request(project, "bank?state=1")
     except (OSError, ValueError):

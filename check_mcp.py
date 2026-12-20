@@ -256,8 +256,9 @@ async def check_sync(root, state):
 
         def confirm(project, path, note=None):
             if path == "bank?state=1":
-                return [dict(domain="finance", text=text), dict(domain="engineering", text="Check unit rounding.")]
-            remote[proposal["id"]] = (0, note)
+                return [dict(domain="engineering", text="Check unit rounding."),
+                        *(dict(domain=n["domain"], text=n["lessons"][0]) for _, n in remote.values())]
+            remote[note["summary"].split("/")[2]] = (0, note)
             return {"id": path.split("/")[1]}
 
         send.side_effect = confirm
@@ -282,6 +283,14 @@ async def check_sync(root, state):
             missed = dict(id=omitted["lookup"], lesson_number=number, outcome="missed")
             assert (await server.call_tool("feedback", missed))[1]["status"] == "missed"
             assert (await server.call_tool("recall", dict(args, domain="finance")))[1]["lessons"] == [text]
+        observed = dict(lesson="Reopen a database after switching its path because open handles keep the old file.",
+                        verification="The original handle returned the previous row. Reopening returned the replacement.")
+        result = (await server.call_tool("learn", observed))[1]
+        assert result["sync"] == "complete" and result["status"] == "activated"
+        assert remote[result["id"]][1]["evidence"] == observed["verification"]
+        assert observed["lesson"] in (state / "vault" / "ReviewKit-cloud-publish-memory.md").read_text(encoding="utf8")
+        assert (await server.call_tool("learn", observed))[1]["status"] == "duplicate"
+        assert len(remote) == 2
 
 
 async def check_ordinary(a, b, state):
@@ -318,6 +327,15 @@ async def check_ordinary(a, b, state):
         week = (await client.call_tool("history", {"view":"memory"})).structuredContent["week"]
         assert week["useful"] == 2 and week["useful_learned_rules"] == 1
         assert (await client.call_tool("history", {"view": "usage"})).structuredContent["groups"] == []
+        observed = dict(lesson="When importing a ledger, keep decimal units until the final rounding step.",
+                        verification="Two half-cent entries summed to one cent before rounding.", domain="finance")
+        invalid = dict(observed, verification=observed["lesson"])
+        assert (await client.call_tool("learn", invalid)).isError
+        assert not (await client.call_tool("history", {"view":"memory"})).structuredContent["pending"]
+        assert (await client.call_tool("learn", observed)).structuredContent["status"] == "activated"
+        assert (await client.call_tool("learn", observed)).structuredContent["status"] == "duplicate"
+        found = await client.call_tool("recall", dict(task="ledger decimal rounding", domain="finance"))
+        assert found.structuredContent["lessons"] == [observed["lesson"]]
     async with connect(b, "elsewhere", state, "--memory") as client:
         assert (await client.call_tool("feedback", rating)).isError
         assert not (await client.call_tool("recall", task)).structuredContent["lessons"]

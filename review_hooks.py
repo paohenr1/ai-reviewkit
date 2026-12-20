@@ -141,6 +141,10 @@ def handle(db, project, event):
         record_decisions(db, project, session, message)
         return {}
     messages = []
+    learn_tool = event.get("feedback_tool", "feedback").removesuffix("feedback") + "learn"
+    capture = (f"If a reusable fix is established, call {learn_tool}(lesson=rule, verification=observed_result) "
+               "once. State the trigger, action and reason. Use independent evidence already seen. "
+               "Skip guesses, private details and routine passes.")
     if kind == "UserPromptSubmit":
         db.execute("DELETE FROM recall_seen WHERE token=?", (review_token,))
         prompt = event["prompt"]
@@ -162,7 +166,7 @@ def handle(db, project, event):
                             f"Optional {event.get('feedback_tool', 'feedback')}(id={receipt['lookup']}, lesson_number=N, outcome=...).\n" +
                             json.dumps(lessons, ensure_ascii=False))
         if db.execute("DELETE FROM recall_seen WHERE token=?", (deferred,)).rowcount:
-            messages.append("If the preceding fix established a reusable rule, use learn with its scope and reason. Verify separately with feedback only from existing evidence.")
+            messages.append("For the preceding fix: " + capture)
     elif kind == "PostToolUse":
         if event["tool_name"] == "Bash":
             command = event["tool_input"]["command"]
@@ -177,7 +181,7 @@ def handle(db, project, event):
                 return {}
             key = review.e.fingerprint([project, session, failed])
             if db.execute("DELETE FROM recall_seen WHERE token=?", (key,)).rowcount:
-                messages.append("The same test command reports it now passes. Verify the result and root cause before considering a lesson.")
+                messages.append("The same test command reports it now passes. Verify the cause first. " + capture)
             if (event.get("root") and not db.execute("SELECT 1 FROM recall_seen WHERE token=?", (review_token,)).fetchone()
                     and substantial_change(event["root"]) and review.first_notice(db, project, session, review_check)):
                 messages.append("Before finishing, consider an independent review with ReviewKit for the current diff. "
@@ -191,7 +195,7 @@ def handle(db, project, event):
     else:
         return {}
     reminders = 0
-    for origin, in db.execute("""SELECT origin FROM candidates WHERE project=? AND expires>CURRENT_TIMESTAMP
+    for origin, in db.execute("""SELECT origin FROM candidates WHERE project=? AND verification IS NULL AND expires>CURRENT_TIMESTAMP
                                  ORDER BY expires, rowid""", (project,)):
         if review.first_notice(db, project, session, ["pending", origin]):
             messages.append("Review pending lesson " + origin + " via history(memory). Use feedback only with existing evidence.")
