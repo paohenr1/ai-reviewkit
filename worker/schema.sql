@@ -35,6 +35,38 @@ CREATE TABLE IF NOT EXISTS review_notes (
 );
 CREATE INDEX IF NOT EXISTS period_index ON rounds(period);
 CREATE INDEX IF NOT EXISTS unresolved ON rounds(project,digest) WHERE actual IS NULL;
+
+-- Operator reporting only. Never expose all projects to a project credential.
+CREATE VIEW IF NOT EXISTS project_activity_7d AS
+WITH work AS (
+  SELECT project, count(DISTINCT owner) AS clients,
+    count(outcome) FILTER (WHERE round=1 AND role='develop') AS delegations,
+    count(outcome) FILTER (WHERE round=1 AND role<>'develop') AS reviews,
+    count(outcome) FILTER (WHERE round=2) AS verifications,
+    sum(actual IS NOT NULL AND outcome IS NULL) AS incomplete,
+    sum(actual IS NULL) AS pending, total(actual)/1e8 AS spent_usd,
+    total(reserve) FILTER (WHERE actual IS NULL)/1e8 AS held_usd
+  FROM rounds WHERE created>=datetime('now','-7 days') GROUP BY project
+), first_sync AS (
+  SELECT project, json_extract(body,'$.summary') AS tag, min(created) AS uploaded
+  FROM review_notes
+  WHERE json_array_length(body,'$.lessons')=1
+  GROUP BY project, tag
+), learned AS (
+  SELECT project, count(*) AS verified_uploads FROM first_sync
+  WHERE uploaded>=datetime('now','-7 days')
+    AND tag GLOB 'reviewkit/verified/????????????????'
+    AND substr(tag,20) NOT GLOB '*[^0-9a-f]*'
+  GROUP BY project
+), projects AS (
+  SELECT project FROM grants UNION SELECT project FROM work UNION SELECT project FROM learned
+)
+SELECT project, coalesce(clients,0) AS clients, coalesce(delegations,0) AS delegations,
+  coalesce(reviews,0) AS reviews, coalesce(verifications,0) AS verifications,
+  coalesce(incomplete,0) AS incomplete, coalesce(pending,0) AS pending,
+  coalesce(spent_usd,0) AS spent_usd, coalesce(held_usd,0) AS held_usd,
+  coalesce(verified_uploads,0) AS verified_uploads
+FROM projects LEFT JOIN work USING(project) LEFT JOIN learned USING(project);
 CREATE TABLE IF NOT EXISTS memory_grants (
   token_hash TEXT NOT NULL,
   project TEXT NOT NULL,
