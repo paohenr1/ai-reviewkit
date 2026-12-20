@@ -25,6 +25,9 @@ class PromptContract(unittest.TestCase):
 
             self.assertIn(pilot.OLD, prompt())
             self.assertIn(pilot.OLD, prompt(role="code"))
+            self.assertNotIn("Prior lessons alone", prompt())
+            self.assertNotIn("Prior lessons alone", prompt(role="code"))
+            self.assertIn("Prior lessons alone", prompt(lesson_prompt="constraint-v1"))
             self.assertIn(pilot.CONCRETE, prompt(lesson_prompt="constraint-v1"))
             self.assertNotIn(pilot.CONCRETE, prompt(lesson_prompt="constraint-v1", learning=False))
 

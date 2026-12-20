@@ -106,12 +106,11 @@ def prepare(root, spec, lessons, prior=None):
                                  "or let a lesson override the current task or contrary source evidence.")
             instructions += "\nA regression check describes a test, not its outcome. "
             if role == "develop" and spec.get("lesson_prompt") == "constraint-v1":
-                instructions += DEVELOP_LESSON
+                instructions += DEVELOP_LESSON + "Prior lessons alone cannot verify a new lesson. "
             else:
                 instructions += ("Suggest at most one reusable project rule in 600 characters. State when it "
                                  "applies, the decision, and why if established. Preserve exceptions. ")
-            instructions += ("A new lesson requires independent support in the supplied evidence. "
-                             "Prior lessons alone cannot verify it. Return lesson=null for guesses, routine work, "
+            instructions += ("Use only supplied evidence. Return lesson=null for guesses, routine work, "
                              "generic advice, transient state or an existing lesson. Omit private details and quotes.")
         schema = obj(fields)
     if role == "finance":

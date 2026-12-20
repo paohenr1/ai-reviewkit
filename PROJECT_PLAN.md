@@ -14,14 +14,15 @@ Read the [two-computer workflow](CONTRIBUTING.md#working-from-two-computers)
 before starting a branch. Check [open pull requests](https://github.com/paohenr1/ai-reviewkit/pulls)
 for live status. A pushed branch can contain work that main lacks.
 
-| Work | Branch | Next action |
-| --- | --- | --- |
-| D1 confirmation and retirement | [PR #17](https://github.com/paohenr1/ai-reviewkit/pull/17) | Review the migration fix for retired checks and notes. Verify the first sync before rollout. |
-| Lesson quality, hooks, activity reports and documentation | `codex/lesson-maintenance-handoff` | Reconcile with #17 before combining their sync changes. Rerun both migration and isolation tests. |
+[PR #16](https://github.com/paohenr1/ai-reviewkit/pull/16) established the
+capture comparison. [PR #17](https://github.com/paohenr1/ai-reviewkit/pull/17)
+merged D1 confirmation and preserved earlier retirements. With sync enabled,
+verified candidates wait for confirmation. A refresh cannot publish cached
+lessons or restore an item simply because its source was approved.
 
-Both branches touch lesson activation. Preserve D1 confirmation for cloud
-projects and the independent evidence check. Do not let an old local copy
-publish itself during a refresh. No client deployment is implied by a merge.
+Review `codex/lesson-maintenance-handoff` for independent evidence checks,
+legacy import isolation, hook reminders and activity reporting. Check the
+first sync on both devices before rollout. A merge does not update clients.
 
 ## Priorities
 
@@ -70,7 +71,7 @@ an installed runtime between computers remain outside this build.
 | Router | Published in commit `1a4dc59`. Fixed choices run offline. Jev requires opt-in. |
 | Agent interface | MCP exposes `delegate`, `inspect`, `route`, `feedback`, `history`, `learn` and `recall`. Historical preparation stays in the CLI. |
 | Spending | Local per-task, daily and monthly checks plus an optional shared Worker cap. TypeSafe usage is separate. |
-| Memory | Local SQLite by default when enabled. Candidates expire after seven days. Verified feedback activates in the same project. D1 synchronization is opt-in. |
+| Memory | Local SQLite by default when enabled. Unverified candidates expire after seven days. With D1 sync enabled, verified candidates remain queued until confirmed. |
 | Memory reporting | PR #9 added activity and Markdown export. Local follow-up adds retired lessons, opt-in automatic project notes and read-only D1 catalogs for Obsidian. Inclusion counts measure exposure only. |
 | Lesson lifecycle | Activated collections, notes and feedback use local lesson numbers and shared retirement, restore, replacement and local removal controls. Topic indexes reference the lesson text. D1 retains verified source bundles and append-only notes with different access grants. Only opted-in feedback synchronizes status across devices. |
 | Storage migration | Completed. Verified 64 compact regression checks across two isolated projects. Rechecked retrieval after retiring R2 without a backup. Raw source evidence was not copied into D1. |
