@@ -280,6 +280,23 @@ class Learning(unittest.TestCase):
                 patch.object(cloud, "request", side_effect=AssertionError):
             cloud.sync_lessons(self.db, "example")
 
+    def test_losing_a_publication_race_requires_d1_readback(self):
+        other = "b"*16
+        key = self.propose()["id"]
+        winner = cloud.feedback_note(other, 0, "engineering", self.lesson, "Original observation.")
+        with patch.object(cloud, "request", return_value={"duplicate": True}), patch.object(
+                cloud, "split_notes", side_effect=[({}, []), ({}, [])]):
+            with self.assertRaisesRegex(ValueError, "did not confirm"):
+                review.feedback(self.db, self.project, key, "verified", "Other result.", publish=True)
+        self.assertEqual(review.project_lessons(self.db, self.project), [])
+        with patch.object(cloud, "request", side_effect=AssertionError), patch.object(
+                cloud, "split_notes", return_value=({other: (0, winner)}, [])):
+            result = review.feedback(self.db, self.project, key, "verified", "Other result.", publish=True)
+        self.assertEqual(result["status"], "duplicate")
+        self.assertEqual(self.db.execute("SELECT origin,evidence FROM lessons").fetchall(),
+                         [(other, "Original observation.")])
+        self.assertEqual(review.memory_activity(self.db, self.project)["pending"], [])
+
     def test_cache_cannot_publish_or_override_d1(self):
         number = self.verify()["lesson"]
         with patch.object(cloud, "split_notes", return_value=({}, [])), patch.object(

@@ -860,6 +860,10 @@ candidates remain queued beyond the ordinary seven-day expiry. Startup and
 `history(view="sync")` retry them. Retirement and restoration require a
 current D1 revision and an online write. Refresh before retrying a stale edit.
 A refresh never uploads a cached lesson merely because it exists locally.
+If two tasks verify identical feedback in the same project and domain,
+the first saved rule keeps its evidence and retirement status. Reconnecting
+with another copy cannot restore it. Use an explicit restore to reactivate
+the rule. Similar wording still requires review.
 Local recall ratings, private case evidence, replacement links and search
 vectors stay on the device.
 

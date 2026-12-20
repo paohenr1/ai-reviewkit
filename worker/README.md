@@ -13,6 +13,19 @@ npm test
 
 The test runs the TypeScript checks, starts a temporary Worker and D1 database, and uses Python to exercise two devices with synthetic OpenAI responses. It tests concurrent claims, settlement, project access, revocation, stale approvals and export.
 
+## Concurrent lesson submissions
+
+The Worker checks for an existing initial feedback record in the same
+insert that claims a rule. The comparison uses project, domain and exact
+lesson text. A duplicate response requires the client to read the saved
+record and confirm its identity before clearing queued evidence. An exact
+retry of the original request still returns its saved ID.
+
+Use the updated client and Worker together for concurrent publication.
+The check uses existing project notes and requires no schema migration.
+Keep historical revisions until a deletion policy can preserve retirement
+decisions without relying on the initial record.
+
 ## Seven-day activity across devices
 
 The D1 operator can run the following read-only query. The view recalculates

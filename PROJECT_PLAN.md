@@ -20,9 +20,10 @@ merged D1 confirmation and preserved earlier retirements. With sync enabled,
 verified candidates wait for confirmation. A refresh cannot publish cached
 lessons or restore an item simply because its source was approved.
 
-Review `codex/lesson-maintenance-handoff` for independent evidence checks,
-legacy import isolation, hook reminders and activity reporting. Check the
-first sync on both devices before rollout. A merge does not update clients.
+[PR #18](https://github.com/paohenr1/ai-reviewkit/pull/18) merged independent
+evidence checks, import isolation, maintenance checks and activity reporting.
+The next change covers identical feedback queued under different task IDs.
+Test the Worker and client together before rollout. A merge does not update clients.
 
 ## Priorities
 

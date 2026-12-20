@@ -175,11 +175,26 @@ export default {
           || !Array.isArray(lessons) || lessons.length > 10 || !lessons.every(valid)
           || Object.keys(body).length !== 4) return invalid();
       const note = JSON.stringify({domain,summary,evidence,lessons});
-      const saved = await DB.prepare(`INSERT INTO review_notes(project,id,body) VALUES (?,?,?)
-        ON CONFLICT(project,id) DO NOTHING`).bind(project,id,note).run();
-      if (!saved.meta.changes && !await DB.prepare(
-          "SELECT 1 FROM review_notes WHERE project=? AND id=? AND body=?").bind(project,id,note).first())
-        return invalid(409);
+      // Serialize first publication across devices. Later revisions and curated
+      // notes have their own identities and must still be accepted.
+      const initial = lessons.length === 1 && typeof summary === "string"
+        && /^reviewkit\/verified\/[a-f0-9]{16}$/.test(summary);
+      const saved = await DB.prepare(`INSERT INTO review_notes(project,id,body)
+        SELECT ?1,?2,?3 WHERE ?4=0 OR NOT EXISTS (
+          SELECT 1 FROM review_notes WHERE project=?1
+          AND json_extract(body,'$.summary') GLOB 'reviewkit/verified/????????????????'
+          AND substr(json_extract(body,'$.summary'),20) NOT GLOB '*[^0-9a-f]*'
+          AND json_array_length(body,'$.lessons')=1
+          AND (json_extract(body,'$.summary')=json_extract(?3,'$.summary') OR
+              (json_extract(body,'$.domain')=json_extract(?3,'$.domain') AND
+               json_extract(body,'$.lessons[0]')=json_extract(?3,'$.lessons[0]'))))
+        ON CONFLICT(project,id) DO NOTHING`).bind(project,id,note,Number(initial)).run();
+      if (!saved.meta.changes) {
+        const existing = await DB.prepare("SELECT body FROM review_notes WHERE project=? AND id=?")
+          .bind(project,id).first<{body:string}>();
+        if (!existing && initial) return reply({duplicate:true});
+        if (existing?.body !== note) return invalid(409);
+      }
       return reply({id});
     }
     const {round,digest,version} = body;

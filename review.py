@@ -266,13 +266,15 @@ def feedback(db, project, origin, outcome, verification, *, publish=False):
     if result["status"] != "pending":
         return result
     try:
-        cloud.sync_lessons(db, project.removeprefix("cloud:"))
+        duplicates = cloud.sync_lessons(db, project.removeprefix("cloud:"))
     except OSError:
         return result
-    row = db.execute("SELECT id,retired FROM lessons WHERE project=? AND origin=?", (project, origin)).fetchone()
+    row = db.execute("SELECT id,retired FROM lessons WHERE project=? AND origin=?",
+                     (project, duplicates.get(origin, origin))).fetchone()
     if not row:
         return result
-    return dict(status="retired" if row[1] else "activated", lesson=row[0], sync="complete")
+    status = "duplicate" if origin in duplicates else "activated"
+    return dict(status="retired" if row[1] else status, lesson=row[0], sync="complete")
 
 
 def _apply_feedback(db, project, origin, outcome, verification, publish):

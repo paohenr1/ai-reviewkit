@@ -97,5 +97,15 @@ test("two devices share holds across projects and honor revocation", async t => 
     env:{...process.env,TEST_ORIGIN:url.origin,TEST_A:a,TEST_B:b}});
   assert.match(stdout,/Shared workflow passed/);
   assert.match(stdout,/Verified D1 memory/);
+  const insert = (token,project,id,domain="engineering") => call(token,project+"/notes/"+id,{
+    domain,summary:"reviewkit/verified/"+id,evidence:"Observed "+id,lessons:["Compare the signed totals."]});
+  const race=await Promise.all([insert(a,"one",x),insert(b,"one",y)]);
+  const results=await Promise.all(race.map(r=>r.json()));
+  assert.equal(results.filter(r=>r.duplicate).length,1);
+  const saved=results.find(r=>r.id);
+  assert.ok(saved);
+  assert.deepEqual(await (await insert(a,"one",saved.id)).json(),saved);
+  assert.deepEqual(await (await insert(b,"two",x)).json(),{id:x});
+  assert.deepEqual(await (await insert(a,"one",z,"finance")).json(),{id:z});
   console.log(stdout);
 });

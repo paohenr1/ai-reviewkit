@@ -119,8 +119,12 @@ def catalog(project):
 
 def publish(project, note):
     key = engine.fingerprint(note)[:16]
-    if request(project, "notes/" + key, note).get("id") != key:
+    response = request(project, "notes/" + key, note)
+    if response.get("duplicate") is True and (tag := sync_tag(note)) and tag[1] == 0:
+        return False  # A concurrent writer won. Confirm the winning row on refresh.
+    if response.get("id") != key:
         raise ValueError("D1 did not confirm the lesson")
+    return True
 
 
 def feedback_note(origin, revision, domain, text, evidence):
@@ -205,14 +209,22 @@ def sync_lessons(db, project):
     remote, curated = split_notes(project)
     queued = db.execute("""SELECT origin,domain,lesson,verification FROM candidates
         WHERE project=? AND verification IS NOT NULL""", (namespace,)).fetchall()
-    submitted = {origin for origin, *_ in queued if origin not in remote}
-    for origin, domain, text, evidence in queued:
-        if origin not in remote:
-            publish(project, feedback_note(origin, 0, domain, text, evidence))
+    submitted, duplicates = set(), {}
     if queued:
+        # A task ID identifies the source. Another device can learn the same rule
+        # from a different task while offline. Include retired rules in this lookup.
+        known = {(n["domain"], n["lessons"][0]) for _, n in remote.values()}
+        for origin, domain, text, evidence in queued:
+            if origin not in remote and (domain, text) not in known:
+                if publish(project, feedback_note(origin, 0, domain, text, evidence)):
+                    submitted.add(origin)
+                known.add((domain, text))
         remote, curated = split_notes(project)
+        owners = {(n["domain"], n["lessons"][0]): key for key, (_, n) in remote.items()}
         for origin, domain, text, _ in queued:
-            if origin not in remote or (remote[origin][1]["domain"], remote[origin][1]["lessons"]) != (domain, [text]):
+            if origin not in remote and (domain, text) in owners:
+                duplicates[origin] = owners[domain, text]
+            elif origin not in remote or (remote[origin][1]["domain"], remote[origin][1]["lessons"]) != (domain, [text]):
                 raise ValueError("D1 did not confirm the candidate")
 
     import review_memory
@@ -228,6 +240,8 @@ def sync_lessons(db, project):
     with db:
         if db.execute("PRAGMA data_version").fetchone() != version:
             raise OSError("Local history changed during refresh. Retry sync.")
+        db.executemany("DELETE FROM candidates WHERE project=? AND origin=?",
+                       [(namespace, origin) for origin in duplicates])
         if collection:
             review_memory.index_collection(db, namespace, *collection)
         elif pins == []:
@@ -265,6 +279,7 @@ def sync_lessons(db, project):
                     continue
                 number = added.lastrowid
             set_revision(db, number, revision)
+    return duplicates
 
 
 def set_revision(db, number, revision):
