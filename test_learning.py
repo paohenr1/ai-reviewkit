@@ -294,6 +294,47 @@ class Learning(unittest.TestCase):
                 review_memory.change_lesson(self.db, self.project, args)
         self.assertEqual(review.project_lessons(self.db, self.project), [self.lesson])
 
+    def test_enabling_sources_does_not_restore_legacy_retirements(self):
+        pin = "a"*64
+        case = dict(id="cache", check="Check collector cache inputs.", title="Cache inputs",
+                    category="cache", component="Collector", keywords=[])
+        review_memory.index_collection(self.db, self.project, pin, [case])
+        note = dict(id="b"*16, confirm="b"*64, note=dict(summary="Cache", domain="engineering",
+                    lessons=[self.lesson, "Compare cache keys."], evidence="Changed inputs."))
+        cloud.cache_note(self.db, self.project, note)
+        # The prior client only set retired. No lesson_versions or cloud decisions existed.
+        self.db.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP WHERE text IN (?,?)",
+                        (case["check"], self.lesson))
+        self.db.execute("DELETE FROM guidance")
+        def decision(key, value, revision=1):
+            return dict(note=dict(summary=f"reviewkit/state/{key}/{revision}", lessons=[],
+                                  evidence=json.dumps(value)))
+
+        rows = [note, decision("collections", [pin]), decision("note-"+note["id"], note["confirm"])]
+        with patch.object(cloud, "split_notes", return_value=({}, rows)), patch.object(
+                review_memory, "load_collection", return_value=(pin, [case])), patch.object(
+                cloud, "request", side_effect=AssertionError):
+            for _ in range(2):
+                cloud.sync_lessons(self.db, "example")
+                self.assertEqual(review_memory.guidance(self.db, self.project)[1], [])
+                self.assertEqual(review.project_lessons(self.db, self.project), ["Compare cache keys."])
+                self.assertEqual(review.recall(self.db, self.project, "compare collector cache inputs", "engineering"),
+                                 ["Compare cache keys."])
+            def confirm(project, path, body):
+                rows.append(dict(note=body))
+                return dict(id=path.split("/")[1])
+
+            number = self.db.execute("SELECT id FROM lessons WHERE basis='collection'").fetchone()[0]
+            args = argparse.Namespace(cmd="restore", number=number)
+            with patch.object(cloud, "request", side_effect=confirm):
+                review_memory.change_lesson(self.db, self.project, args)
+            self.assertTrue(rows[-1]["note"]["summary"].endswith("/2"))
+            origin = "note:" + note["id"]
+            rows.append(decision("lesson-"+cloud.engine.fingerprint([origin, self.lesson]), False, 2))
+            cloud.sync_lessons(self.db, "example")
+            self.assertEqual([c["check"] for c in review_memory.guidance(self.db, self.project)[1]], [case["check"]])
+            self.assertIn(self.lesson, review.project_lessons(self.db, self.project))
+
     def test_cloud_collection_keeps_source_ids_and_vectors(self):
         source, compact = "a" * 64, "b" * 64
         case = dict(id="total", check="Use the total.", title="Total", category="cash", component="flow")

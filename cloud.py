@@ -162,7 +162,8 @@ def change_status(db, namespace, number, retired):
         FROM lessons LEFT JOIN lesson_versions ON lesson_id=id WHERE project=? AND id=?""",
         (namespace, number)).fetchone()
     remote, curated = split_notes(project)
-    if bool(revision % 2) == retired:
+    legacy_restore = basis in ("collection", "reviewed_note") and not retired and revision == 0
+    if not legacy_restore and bool(revision % 2) == retired:
         raise ValueError("Local lesson state changed. Sync before editing.")
     if basis in ("feedback", "synced"):
         current, note = remote.get(origin, (-1, None))
@@ -174,6 +175,12 @@ def change_status(db, namespace, number, retired):
         key = "lesson-" + engine.fingerprint([origin, text])
         if states.get(key, (0, False))[0] != revision:
             raise ValueError("Cloud lesson changed. Sync before editing.")
+        if legacy_restore:
+            # The previous client retired locally. The first explicit restore is even.
+            publish(project, dict(domain="engineering", summary=f"reviewkit/state/{key}/2",
+                                  evidence="false", lessons=[]))
+            set_revision(db, number, 2)
+            return
         record(project, key, retired, states)
     set_revision(db, number, revision + 1)
 
@@ -230,9 +237,9 @@ def sync_lessons(db, project):
         for number, origin, text in db.execute("""SELECT id,origin,text FROM project_lessons
                 WHERE project=? AND basis IN ('collection','reviewed_note')""", (namespace,)):
             key = "lesson-" + engine.fingerprint([origin, text])
-            if key in states or (origin.startswith("collection:") and pins) or (
-                    origin.startswith("note:") and "note-" + origin[5:] in states):
-                set_revision(db, number, states.get(key, (0, False))[0])
+            # Enabling a source is not a decision to restore its retired lessons.
+            if key in states:
+                set_revision(db, number, states[key][0])
         local = {origin: (number, text) for number, origin, text in db.execute("""
             SELECT id,origin,text FROM lessons WHERE project=? AND basis IN ('feedback','synced','deleted')""",
             (namespace,))}
