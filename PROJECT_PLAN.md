@@ -73,7 +73,7 @@ an installed runtime between computers remain outside this build.
 | Spending | Local per-task, daily and monthly checks plus an optional shared Worker cap. TypeSafe usage is separate. |
 | Memory | Local SQLite by default when enabled. Unverified candidates expire after seven days. With D1 sync enabled, verified candidates remain queued until confirmed. |
 | Memory reporting | PR #9 added activity and Markdown export. Local follow-up adds retired lessons, opt-in automatic project notes and read-only D1 catalogs for Obsidian. Inclusion counts measure exposure only. |
-| Lesson lifecycle | Activated collections, notes and feedback use local lesson numbers and shared retirement, restore, replacement and local removal controls. Topic indexes reference the lesson text. D1 retains verified source bundles and append-only notes with different access grants. Only opted-in feedback synchronizes status across devices. |
+| Lesson lifecycle | D1 records project collection selections, note approvals and individual retirement or restore decisions. Local numbers, replacement links and recall ratings stay on each device. Approving a source preserves legacy retirements until an explicit restore. |
 | Storage migration | Completed. Verified 64 compact regression checks across two isolated projects. Rechecked retrieval after retiring R2 without a backup. Raw source evidence was not copied into D1. |
 | Retrieval | Ordinary MCP requests, prompt hooks and local recall prioritize the first two matching checks and include relevant guidance when available, up to three items. CLI reviews retain recent lessons. Direct embeddings remain experimental. |
 

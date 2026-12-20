@@ -880,7 +880,7 @@ projects do not support cross-project `--shared` publication.
 
 Use a note for short, verified guidance and a D1 lesson set for topic-specific checks.
 
-Importing a note adds its lessons to that device's local lesson list. Enabling a lesson set adds matching checks separately. Disabling the set leaves imported lessons active. Retire those lessons individually if they become obsolete. Use `--blind` to exclude both sources for a benchmark.
+Importing a note approves it for the cloud project. Other authorized devices cache its lessons on sync. Enabling a lesson set adds matching checks separately. Disabling the set leaves imported lessons active. Approving a source does not restore retired items. Use `--blind` to exclude both sources for a benchmark.
 
 Apply the updated Worker schema and deploy the matching Worker first. Notes are separate from paid reviews, budgets and review exports. Run these commands independently of answer generation. Manual notes upload only on explicit publication.
 
