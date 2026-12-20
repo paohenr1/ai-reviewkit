@@ -20,7 +20,7 @@ import review_memory
 class PromptContract(unittest.TestCase):
     def test_pre_upgrade_and_review_payloads_keep_original_instruction(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             (root / "source.md").write_text("Example", encoding="utf8")
             spec = dict(role="develop", action="investigate", model="sol", task="Assess the change",
                         files=["source.md"], learning=True)
