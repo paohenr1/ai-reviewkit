@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
 import sys
 import uuid
 
@@ -96,11 +97,42 @@ def test_passed(command, response):
     return None
 
 
+def substantial_change(root):
+    """Count staged and unstaged edits without reading the patch into ReviewKit."""
+    try:
+        # Git must not inherit the MCP listener’s busy stdin on Windows.
+        diff = subprocess.run(
+            ["git", "diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "HEAD", "--", "."],
+            cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=1, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    files = lines = 0
+    for row in diff.stdout.rstrip(b"\0").split(b"\0"):
+        if not row:
+            continue
+        added, removed, path = row.split(b"\t", 2)
+        if added == b"-" or path.lower().endswith((b".md", b".rst", b".txt", b".lock", b"package-lock.json")):
+            continue
+        files += 1
+        lines += int(added) + int(removed)
+    return files >= 2 or lines >= 20
+
+
+def completed_review(response):
+    if not isinstance(response, dict) or response.get("isError"):
+        return False
+    result = response.get("structuredContent") or response.get("structured_content") or response
+    return isinstance(result, dict) and result.get("role") == "code" and result.get("status") == "complete"
+
+
 def handle(db, project, event):
     kind = event["hook_event_name"]
     session = event["session_id"]
     if not isinstance(session, str) or not session:
         return {}
+    review_check = "independent-review"
+    review_token = review.e.fingerprint([project, session, review_check])
     deferred = review.e.fingerprint([project, session, "stop-reminder"])
     if kind == "Stop":
         message = event.get("last_assistant_message") or ""
@@ -110,6 +142,7 @@ def handle(db, project, event):
         return {}
     messages = []
     if kind == "UserPromptSubmit":
+        db.execute("DELETE FROM recall_seen WHERE token=?", (review_token,))
         prompt = event["prompt"]
         if len(review_memory.terms(prompt) - {'thank', 'thanks', 'you', 'please', 'okay', 'continue'}) < 2:
             return {}
@@ -143,7 +176,15 @@ def handle(db, project, event):
             key = review.e.fingerprint([project, session, failed])
             if db.execute("DELETE FROM recall_seen WHERE token=?", (key,)).rowcount:
                 messages.append("The same test command reports it now passes. Verify the result and root cause before considering a lesson.")
-        elif not event["tool_name"].endswith(("__delegate", "__history")):
+            if (event.get("root") and not db.execute("SELECT 1 FROM recall_seen WHERE token=?", (review_token,)).fetchone()
+                    and substantial_change(event["root"]) and review.first_notice(db, project, session, review_check)):
+                messages.append("Before finishing, consider an independent review with ReviewKit for the current diff. "
+                                "Skip low-risk or already reviewed work. Follow existing approval rules for paid calls.")
+        elif event["tool_name"].endswith(("__delegate", "__history")):
+            submitted = event["tool_name"].endswith("__delegate") or event.get("tool_input", {}).get("view") == "resume"
+            if submitted and completed_review(event.get("tool_response")):
+                review.first_notice(db, project, session, review_check)
+        else:
             return {}
     else:
         return {}
@@ -206,7 +247,7 @@ def dispatch(roots, event):
                 }:
                     return {}
                 with closing(review.db_open(home)) as db:
-                    return handle(db, project, dict(event, feedback_tool=f"mcp__{name}__feedback"))
+                    return handle(db, project, dict(event, root=directory, feedback_tool=f"mcp__{name}__feedback"))
             if (directory / ".git").exists() or (directory / ".codex" / "hooks.json").exists():
                 break
     except (OSError, sqlite3.Error, ValueError, KeyError, IndexError, TypeError, AttributeError):

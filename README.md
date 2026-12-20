@@ -310,6 +310,14 @@ reminders.
   supplied. For plain shell output it recognizes standard Python unittest
   and pytest summaries. Ambiguous output is ignored. A reminder cannot
   create or verify a lesson.
+- After a recognized test pass, the agent gets one nonblocking reminder per
+  prompt to consider an independent ReviewKit review if the registered Git
+  root has at least 20 changed lines or two changed files. The count uses
+  staged and unstaged changes against HEAD, excluding binary files, Markdown,
+  plain text, reStructuredText and common lockfiles. Stage new files to count
+  them. A completed code delegation or resumed code review in the same
+  project and turn suppresses the reminder. The hook never submits a review,
+  authorizes spending or establishes that a review covered the current diff.
 - A final message mentioning a root cause or regression can leave one reminder
   for the next substantive prompt. The Stop hook also records explicit lesson
   decisions as described below. It never blocks completion.
