@@ -25,6 +25,19 @@ evidence checks, import isolation, maintenance checks and activity reporting.
 The next change covers identical feedback queued under different task IDs.
 Test the Worker and client together before rollout. A merge does not update clients.
 
+## Shared bank rollout
+
+Use one monthly budget with a per-task cap. Check that a new MCP process
+retrieves a rule from another project, preserves its rating and suppresses
+retired guidance when offline. Verify both devices after updating the clients.
+The three user hooks still need host trust on each machine. A successful
+handler test alone cannot confirm host delivery.
+
+Reconcile outstanding holds on the originating device against saved provider
+usage. Never release a hold based on age. Poll interrupted jobs by their
+existing response ID. Preserve the source fingerprint and selected numbers
+until completion so that unrelated bank edits cannot block recovery.
+
 ## Priorities
 
 1. **Keep retired guidance out of prompts.** Test a previously offline client

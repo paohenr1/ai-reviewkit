@@ -257,10 +257,12 @@ def dispatch(roots, event):
     return {}
 
 
-def install(home, config, adapter):
+def install(home, config, adapter, include_root=None):
     args = ["-I", "-B", str(SCRIPT), "--serve"]
     if adapter:
         args.extend(["--adapter", str(adapter.resolve(strict=True))])
+    if include_root:
+        args.extend(["--include-root", str(include_root.resolve(strict=True))])
     server = dict(command=sys.executable, args=args)
     current = config.get("mcp_servers", {}).get(SERVER)
     if current is not None and current != server:
@@ -307,10 +309,11 @@ def main():
     mode.add_argument("--install", action="store_true")
     mode.add_argument("--serve", action="store_true")
     parser.add_argument("--project", nargs=2, action="append", metavar=("ID", "FOLDER"))
+    parser.add_argument("--include-root", type=Path, help="Also use the scoped ReviewKit registration at this root")
     parser.add_argument("--adapter", type=Path, help="Also recognize projects using this local ReviewKit launcher")
     args = parser.parse_args()
     home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
-    if args.project and (args.install or args.adapter):
+    if args.project and (args.install or args.adapter or args.include_root):
         parser.error("Explicit project bindings require a standalone listener")
     if args.project:
         roots = {}
@@ -322,10 +325,17 @@ def main():
     else:
         config = read_config(home)
         roots = projects(config, args.adapter)
+        if args.include_root:
+            root = args.include_root.resolve()
+            scoped = root / ".codex"
+            if (scoped / "config.toml").is_file():
+                binding = projects(read_config(scoped), args.adapter).get(root)
+                if binding and binding[2] == review.review_home():
+                    roots[root] = None if root in roots else binding
     if args.install:
         if not any(roots.values()):
             parser.error("Register a ReviewKit server with --memory and an absolute project root first.")
-        install(home, config, args.adapter)
+        install(home, config, args.adapter, args.include_root)
         print("Restart Codex and trust the three user hooks. Active project roots:")
         for path, binding in roots.items():
             print(path, binding[1] if binding else "ambiguous, skipped")
@@ -339,7 +349,7 @@ def main():
 
     @server.tool()
     def notice(event: dict) -> dict:
-        """Handle a local Codex lifecycle event. No remote calls."""
+        """Handle a local event. Cloud recall fetches guidance without sending the prompt."""
         return dispatch(roots, event)
 
     server.run(transport="stdio")

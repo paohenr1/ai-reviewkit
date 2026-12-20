@@ -51,6 +51,21 @@ class Learning(unittest.TestCase):
         self.db = review.db_open()
         self.addCleanup(self.db.close)
 
+    def test_bank_retirement_offline_then_explicit_restore(self):
+        self.db.execute("""INSERT INTO lessons(project,domain,text,basis,origin) VALUES
+            (?,'engineering',?,'synced','original')""", (self.project,self.lesson))
+        def visible(response):
+            with closing(review.db_open()) as db, patch.object(cloud, "request", side_effect=[response]):
+                cloud.load_bank(db, "example")
+                return review.project_lessons(db, self.project)
+        rule = dict(domain="engineering", text=self.lesson)
+        self.assertEqual(visible([rule]), [self.lesson])
+        self.assertEqual(visible([]), [])
+        self.assertEqual(visible(OSError("offline")), [])
+        self.db.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP")
+        self.assertEqual(visible([rule]), [])
+        self.assertEqual(visible([dict(rule, restored=True)]), [self.lesson])
+
     def test_collection_indexed_after_proposal(self):
         origin = self.propose()["id"]
         finance = review.propose(self.db, self.project, "finance", self.lesson)["id"]
@@ -577,7 +592,10 @@ class Learning(unittest.TestCase):
         original = {"hooks": [{"type": "command", "command": "echo unrelated"}]}
         path.write_text(json.dumps({"hooks": {"Stop": [original]}}))
         env = dict(os.environ, CODEX_HOME=str(self.root), REVIEW_HOME=str(self.root))
-        cmd = [sys.executable, "-I", "-B", str(script), "--install"]
+        scoped = other / ".codex"
+        scoped.mkdir()
+        (scoped / "config.toml").write_text(registration("example", other, ["--cloud"]), encoding="utf8")
+        cmd = [sys.executable, "-I", "-B", str(script), "--install", "--include-root", str(other)]
         subprocess.check_output(cmd, env=env)
         before = settings.read_bytes(), path.read_bytes()
         subprocess.check_output(cmd, env=env)
@@ -585,8 +603,6 @@ class Learning(unittest.TestCase):
         hooks = json.loads(path.read_bytes())["hooks"]
         self.assertEqual(hooks["Stop"][0], original)
         self.assertEqual(set(hooks), {"UserPromptSubmit", "Stop", "PostToolUse"})
-        with settings.open("a", encoding="utf8") as f:
-            f.write(registration("example", other, ["--cloud"]))
         number = self.verify()["lesson"]
         origin = review.propose(self.db, "mcp:books", "engineering", "Check cache invalidation on changed prices.")["id"]
         server = tomllib.loads(settings.read_text(encoding="utf8"))["mcp_servers"]["reviewkit-hooks"]
