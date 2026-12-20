@@ -242,6 +242,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not reconcile("A")["retired"] and not reconcile("B")["retired"]
     cli("retire", str(synced[0]["number"]))
     assert reconcile("B")["retired"] and reconcile("A")["retired"]
+    device("B")
+    with closing(review.db_open()) as db:
+        key = review.propose(db, "cloud:two", "engineering", "Check unit rounding")["id"]
+        duplicate = review.feedback(db, "cloud:two", key, "verified", "Decimal fixture passed.", publish=True)
+        assert duplicate == dict(status="duplicate", sync="complete")
+        assert not review.memory_activity(db, "cloud:two")["pending"]
+        assert cloud.load_bank(db, "two")
+        assert "Check unit rounding" not in review.project_lessons(db, "cloud:two")
+        assert lesson in review.project_lessons(db, "cloud:two")
+        assert not cli("notes", project="two")
     copies = [x for x in cli("activity", "--include-d1")["catalog"] if x["text"] == "Check unit rounding"]
     assert len(copies) == 1 and copies[0]["status"] == "retired"
     print("Shared workflow passed")

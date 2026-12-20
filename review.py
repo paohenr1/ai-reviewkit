@@ -141,6 +141,8 @@ def db_open(home=None):
             db.execute("ALTER TABLE recall_results ADD COLUMN max_lesson_id INTEGER")
         if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='session_hash'").fetchone():
             db.execute("ALTER TABLE recall_results ADD COLUMN session_hash TEXT")
+        if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='pool_digest'").fetchone():
+            db.execute("ALTER TABLE recall_results ADD COLUMN pool_digest TEXT")
         if not db.execute("SELECT 1 FROM pragma_table_info('recall_seen') WHERE name='project'").fetchone():
             db.execute("ALTER TABLE recall_seen ADD COLUMN project TEXT NOT NULL DEFAULT ''")
     db.execute("DELETE FROM recall_seen WHERE created < datetime('now','-7 days')")
@@ -242,6 +244,10 @@ def propose(db, project, domain, text, origin=None):
     number = collection_duplicate(db, project, text)
     if number is not None:
         return dict(status="duplicate", lesson=number)
+    banked = db.execute("""SELECT id FROM available_lessons WHERE project=? AND domain=? AND text=?
+                          AND id>=4503599627370496""", (project, domain, text)).fetchone()
+    if banked:
+        return dict(status="duplicate", lesson=banked[0])
     identity = e.fingerprint(["ordinary", project, domain, text])[:16]
     saved = db.execute("""SELECT id,retired,basis FROM lessons
         WHERE project=? AND domain=? AND (text=? OR origin=?)""",
@@ -271,6 +277,8 @@ def feedback(db, project, origin, outcome, verification, *, publish=False):
         duplicates = cloud.sync_lessons(db, project.removeprefix("cloud:"))
     except OSError:
         return result
+    if origin in duplicates and duplicates[origin] is None:
+        return dict(status="duplicate", sync="complete")
     row = db.execute("SELECT id,retired FROM lessons WHERE project=? AND origin=?",
                      (project, duplicates.get(origin, origin))).fetchone()
     if not row:
@@ -350,8 +358,26 @@ def memory_activity(db, project):
         """SELECT origin,lesson,CASE WHEN verification IS NULL THEN expires END
            FROM candidates WHERE project=? AND (expires>? OR verification IS NOT NULL) ORDER BY expires""",
         (project, now))]
+    if db.execute("SELECT 1 FROM sqlite_temp_master WHERE name='bank'").fetchone():
+        # A bank lookup uses a stable number, while edits still use the source's local number.
+        indexed = {(item["domain"], item["text"]): item for item in active if item["kind"] == "guidance"}
+        visible = set()
+        for number, domain, text in db.execute("""SELECT id,domain,text FROM available_lessons
+                WHERE project=? AND id>=4503599627370496 ORDER BY domain,text""", (project,)):
+            visible.add((domain, text))
+            item = indexed.get((domain, text))
+            if item is None:
+                item = dict(number=number, domain=domain, text=text, basis="bank", origin="", evidence="",
+                            created="", inclusions=0, ratings={}, kind="guidance")
+                active.append(item)
+            item["bank_number"] = number
+            item["inclusions"] += uses.get(number, 0)
+            for outcome, count in ratings.get(number, {}).items():
+                item["ratings"][outcome] = item["ratings"].get(outcome, 0) + count
+        active = [item for item in active if item["basis"] not in ("synced","feedback","reviewed_note")
+                  or (item["domain"], item["text"]) in visible]
     useful_rules = sum(1 for item in active + inactive
-                       if item["basis"] in ("feedback", "synced") and item["ratings"].get("useful"))
+                       if item["basis"] in ("feedback", "synced", "bank", "reviewed_note") and item["ratings"].get("useful"))
     completed = dict(db.execute("""SELECT json_extract(body,'$.spec.role'),
         count(DISTINCT coalesce(json_extract(body,'$.rounds[0].response_id'), id))
         FROM reviews WHERE project=? AND json_extract(body,'$.rounds[0].status')='complete'
@@ -399,9 +425,16 @@ def activity_markdown(report, wording=None):
     for kind, items in groups.items():
         check = kind == "check"
         label = "Regression checks" if check else "Project guidance"
+        if not check and any("bank_number" in item for item in items):
+            label = "Shared guidance"
         lines.append(f"## {label} ({len(items)})")
-        for item in items:
+        for index, item in enumerate(items, 1):
             text = item["text"]
+            if item["basis"] == "bank":
+                lines.extend(["", f"{index}. **{plain(item['domain'].capitalize())}**", f"    {plain(wording.get(text, text))}"])
+                if item["ratings"]:
+                    lines.append("    " + ", ".join(f"{n} {k}" for k,n in item["ratings"].items()))
+                continue
             name = (f"{plain(item['component'])} · {plain(item['title'])}" if check
                     else plain(item["domain"].capitalize()))
             lines.extend(["", f"**{name} · Lesson {item['number']}**", "", plain(wording.get(text, text)), "",
@@ -539,8 +572,9 @@ def recall(db, project, task, domain, ranker=None, session=None, *, track=True, 
                 (project, domain, text)).fetchone()[0] for text in selected]
             max_id, = db.execute("SELECT coalesce(max(id),0) FROM lessons").fetchone()
             session_hash = e.fingerprint([project, session]) if session else None
-            db.executemany("""INSERT INTO recall_results(project,lookup,domain,lesson_id,max_lesson_id,session_hash)
-                              VALUES(?,?,?,?,?,?)""", [(project,lookup,domain,n,max_id,session_hash) for n in numbers or [0]])
+            db.executemany("""INSERT INTO recall_results(project,lookup,domain,lesson_id,max_lesson_id,session_hash,pool_digest)
+                              VALUES(?,?,?,?,?,?,?)""", [(project,lookup,domain,n,max_id,session_hash,e.fingerprint(pool))
+                                                        for n in numbers or [0]])
             receipt.update(lookup=lookup, lesson_numbers=numbers)
         if selected and track:
             db.execute("INSERT INTO memory_events(project,kind) VALUES(?,'recall')", (project,))
@@ -552,12 +586,12 @@ def rate_recall(db, project, lookup, number, outcome):
         raise ValueError("Supply the lookup ID and a positive lesson_number")
     db.execute("BEGIN IMMEDIATE")
     with db:
-        rows = db.execute("""SELECT domain,lesson_id,outcome,created,max_lesson_id FROM recall_results
+        rows = db.execute("""SELECT domain,lesson_id,outcome,created,max_lesson_id,pool_digest FROM recall_results
             WHERE project=? AND lookup=? AND created>=datetime('now','-7 days')""", (project, lookup)).fetchall()
         if not rows:
             raise ValueError("Unknown or expired lookup in this project")
-        domain, _, _, created, max_id = rows[0]
-        shown = {n: verdict for _,n,verdict,_,_ in rows}
+        domain, _, _, created, max_id, digest = rows[0]
+        shown = {n: verdict for _,n,verdict,_,_,_ in rows}
         if number in shown and shown[number] == outcome:
             return dict(status=outcome)
         if outcome == "missed":
@@ -565,6 +599,9 @@ def rate_recall(db, project, lookup, number, outcome):
                 AND retired IS NULL AND created<=? AND (id<=? OR (? IS NULL AND created<?))
                 AND (domain=? OR (?='engineering' AND basis='collection'))""",
                 (project, number, created, max_id, max_id, created, domain, domain)).fetchone()
+            if number >= 2**52:
+                pool = project_lessons(db, project, domain)
+                eligible = digest == e.fingerprint(pool) and any(cloud.bank_number(domain, text) == number for text in pool)
             if number in shown or not eligible:
                 raise ValueError("Choose an omitted active lesson from this project and domain")
             db.execute("""INSERT INTO recall_results(project,lookup,domain,lesson_id,outcome,created,max_lesson_id)

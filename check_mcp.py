@@ -245,16 +245,17 @@ async def check_sync(root, state):
         server = review_mcp.build_server(root, "publish", shared=True, memory=True, sync_lessons=True,
                                          vault=state / "vault")
         proposal = (await server.call_tool("learn", dict(lesson=text, domain="finance")))[1]
-        assert not send.called
+        assert all(len(c.args) == 2 for c in send.call_args_list)
         proof = dict(id=proposal["id"], outcome="verified", verification="Crossed quarter was withheld.")
         result = (await server.call_tool("feedback", proof))[1]
         assert result["sync"] == "pending"
         assert result["status"] == "pending"
         assert not (await server.call_tool("history", dict(view="memory")))[1]["active"]
-        assert send.call_count == 1
+        assert sum(len(c.args) == 3 for c in send.call_args_list) == 1
+        send.reset_mock()
 
         def confirm(project, path, note=None):
-            if path == "bank":
+            if path == "bank?state=1":
                 return [dict(domain="finance", text=text), dict(domain="engineering", text="Check unit rounding.")]
             remote[proposal["id"]] = (0, note)
             return {"id": path.split("/")[1]}
@@ -262,14 +263,24 @@ async def check_sync(root, state):
         send.side_effect = confirm
         assert (await server.call_tool("history", dict(view="sync")))[1]["status"] == "synced"
         assert send.call_count == 2
-        assert send.call_args.args[2] == dict(domain="finance", lessons=[text], evidence=proof["verification"],
+        assert send.call_args_list[0].args[2] == dict(domain="finance", lessons=[text], evidence=proof["verification"],
                                               summary="reviewkit/verified/" + proposal["id"])
         assert text in (state / "vault" / "ReviewKit-cloud-publish-memory.md").read_text(encoding="utf8")
         with patch("memory_semantic.embeddings", side_effect=FileNotFoundError):
             shared = (await server.call_tool("recall", dict(task="unit rounding")))[1]
             assert shared["scope"] == "bank" and shared["lessons"] == ["Check unit rounding."]
+            number, = shared["lesson_numbers"]
+            await server.call_tool("feedback", dict(id=shared["lookup"], lesson_number=number, outcome="useful"))
+            report = (await server.call_tool("history", dict(view="memory")))[1]
+            assert report["week"]["useful_learned_rules"] == 1
+            assert any(x["number"] == number and x["ratings"] == {"useful":1} for x in report["active"])
+            assert (await server.call_tool("learn", dict(lesson="Check unit rounding.")))[1]["status"] == "duplicate"
+            assert "Check unit rounding." in (state / "vault" / "ReviewKit-cloud-publish-memory.md").read_text(encoding="utf8")
             args = dict(task="quarterly heading fiscal dates")
-            assert not (await server.call_tool("recall", args))[1]["lessons"]
+            omitted = (await server.call_tool("recall", args))[1]
+            assert not omitted["lessons"]
+            missed = dict(id=omitted["lookup"], lesson_number=number, outcome="missed")
+            assert (await server.call_tool("feedback", missed))[1]["status"] == "missed"
             assert (await server.call_tool("recall", dict(args, domain="finance")))[1]["lessons"] == [text]
 
 

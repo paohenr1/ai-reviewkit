@@ -81,23 +81,23 @@ async function lessons(db: D1Database, project: string, key: string, pin?: strin
 }
 
 // Resolve decisions at their source. Only domain and check text leave this function.
-async function bank(db: D1Database, key: string) {
+async function bank(db: D1Database, key: string, lifecycle: boolean) {
   if (!await db.prepare("SELECT 1 FROM bank_readers WHERE token_hash=?").bind(key).first())
     return invalid(403);
-  const {results}=await db.prepare("SELECT project,id,body FROM review_notes ORDER BY rowid DESC")
-    .all<{project:string;id:string;body:string}>();
-  const states=new Map<string,string>();
-  const feedback=new Map<string,{revision:number;domain:string;text:string}>();
+  const {results}=await db.prepare("SELECT rowid AS seq,project,id,body FROM review_notes ORDER BY rowid DESC")
+    .all<{seq:number;project:string;id:string;body:string}>();
+  const states=new Map<string,{value:string;seq:number}>();
+  const feedback=new Map<string,{revision:number;domain:string;text:string;seq:number}>();
   const curated=[];
   const digest=(value:unknown)=>sha256(new TextEncoder().encode(JSON.stringify(value)));
-  for (const {project,id,body} of results) {
+  for (const {seq,project,id,body} of results) {
     const {domain,evidence,lessons,summary}: {
       domain:string;evidence:string;lessons:string[];summary:string
     }=JSON.parse(body);
     const prefix=project+"/";
     if (!lessons.length) {
       const state=/^reviewkit\/state\/([a-z0-9-]+)\/\d+$/.exec(summary);
-      if (state && !states.has(prefix+state[1])) states.set(prefix+state[1],evidence);
+      if (state && !states.has(prefix+state[1])) states.set(prefix+state[1],{value:evidence,seq});
       continue;
     }
     const confirm=await digest({domain,evidence,lessons,summary});
@@ -108,22 +108,26 @@ async function bank(db: D1Database, key: string) {
       const origin=prefix+tag[2];
       if (revision%2!==Number(tag[1]==="retired")) return invalid(503);
       if ((feedback.get(origin)?.revision ?? -1)<revision)
-        feedback.set(origin,{revision,domain,text:lessons[0]});
+        feedback.set(origin,{revision,domain,text:lessons[0],seq});
     } else curated.push({prefix,id,domain,lessons,confirm});
   }
-  const active=new Map<string,{domain:string;text:string}>();
-  function add(domain:string,text:string) {
-    active.set(domain+"/"+text,{domain,text});
+  // A second source is not an explicit restore. Only the latest decision can revive a rule.
+  const rules=new Map<string,{domain:string;text:string;seq:number;retired:boolean}>();
+  function include(domain:string,text:string,seq:number,retired:boolean) {
+    const identity=domain+"/"+text;
+    if ((rules.get(identity)?.seq ?? -1)<seq) rules.set(identity,{domain,text,seq,retired});
   }
-  for (const {revision,domain,text} of feedback.values()) if (!(revision%2)) add(domain,text);
+  for (const {revision,domain,text,seq} of feedback.values())
+    include(domain,text,revision ? seq : 0,revision%2===1);
   for (const {prefix,id,domain,lessons,confirm} of curated) {
-    if (states.get(prefix+"note-"+id)!==JSON.stringify(confirm)) continue;
+    if (states.get(prefix+"note-"+id)?.value!==JSON.stringify(confirm)) continue;
     for (const text of lessons) {
-      const retired=states.get(prefix+"lesson-"+await digest(["note:"+id,text]));
-      if (retired===undefined || retired==="false") add(domain,text);
+      const state=states.get(prefix+"lesson-"+await digest(["note:"+id,text]));
+      include(domain,text,state?.seq ?? 0,!!state && state.value!=="false");
     }
   }
-  return reply([...active.values()]);
+  return reply([...rules.values()].filter(r=>!r.retired).map(({domain,text,seq})=>
+    lifecycle && seq ? {domain,text,restored:true} : {domain,text}));
 }
 
 export default {
@@ -139,7 +143,7 @@ export default {
     if (!project) return invalid(404);
     if (!await DB.prepare("SELECT 1 FROM grants WHERE project=? AND token_hash=?").bind(project,key).first())
       return invalid(403);
-    if (action==="bank" && request.method==="GET" && !id) return bank(DB,key);
+    if (action==="bank" && request.method==="GET" && !id) return bank(DB,key,url.searchParams.get("state")==="1");
     if (action==="memory") {
       if (id && id.length!==64) return invalid(404);
       if (request.method !== "GET") return invalid(405);
@@ -226,24 +230,32 @@ export default {
           || !Array.isArray(lessons) || lessons.length > 10 || !lessons.every(valid)
           || Object.keys(body).length !== 4) return invalid();
       const note = JSON.stringify({domain,summary,evidence,lessons});
+      const fingerprint=await sha256(new TextEncoder().encode(JSON.stringify({domain,evidence,lessons,summary})));
+      if (fingerprint.slice(0,16)!==id) return invalid();
       // Serialize first publication across devices. Later revisions and curated
       // notes have their own identities and must still be accepted.
       const initial = lessons.length === 1 && typeof summary === "string"
         && /^reviewkit\/verified\/[a-f0-9]{16}$/.test(summary);
       const saved = await DB.prepare(`INSERT INTO review_notes(project,id,body)
         SELECT ?1,?2,?3 WHERE ?4=0 OR NOT EXISTS (
-          SELECT 1 FROM review_notes WHERE project=?1
+          SELECT 1 FROM review_notes WHERE
+          (project=?1 OR EXISTS (SELECT 1 FROM bank_readers WHERE token_hash=?5))
           AND json_extract(body,'$.summary') GLOB 'reviewkit/verified/????????????????'
           AND substr(json_extract(body,'$.summary'),20) NOT GLOB '*[^0-9a-f]*'
           AND json_array_length(body,'$.lessons')=1
-          AND (json_extract(body,'$.summary')=json_extract(?3,'$.summary') OR
+          AND ((project=?1 AND json_extract(body,'$.summary')=json_extract(?3,'$.summary')) OR
               (json_extract(body,'$.domain')=json_extract(?3,'$.domain') AND
                json_extract(body,'$.lessons[0]')=json_extract(?3,'$.lessons[0]'))))
-        ON CONFLICT(project,id) DO NOTHING`).bind(project,id,note,Number(initial)).run();
+        ON CONFLICT(project,id) DO NOTHING`).bind(project,id,note,Number(initial),key).run();
       if (!saved.meta.changes) {
         const existing = await DB.prepare("SELECT body FROM review_notes WHERE project=? AND id=?")
           .bind(project,id).first<{body:string}>();
-        if (!existing && initial) return reply({duplicate:true});
+        if (!existing && initial) {
+          const same=await DB.prepare(`SELECT 1 FROM review_notes WHERE project=?1
+            AND json_extract(body,'$.summary')=?2`).bind(project,summary).first();
+          if (same) return invalid(409);
+          return reply({duplicate:true,confirmed:id});
+        }
         if (existing?.body !== note) return invalid(409);
       }
       return reply({id});

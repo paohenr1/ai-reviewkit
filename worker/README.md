@@ -73,7 +73,12 @@ INSERT INTO grants(token_hash,project) VALUES ('DEVICE_HASH','sample');
 For a private single-operator database, apply `schema.sql` and enroll each
 device once with `INSERT OR IGNORE INTO bank_readers VALUES ('DEVICE_HASH');`.
 The authenticated project's `GET /projects/PROJECT/bank` returns only domain
-and active verified text across the database. Project grants still control
+and active verified text across the database. With `?state=1`, an explicit
+restore adds `restored: true` so old caches can distinguish it from initial
+approval. The latest explicit decision governs identical domain and text.
+The Worker serializes exact initial feedback duplicates across bank projects.
+An enrolled device receives a confirmation for its own submission hash when
+another source already owns the text. No foreign evidence is returned. Project grants still control
 private history and edits. Remove the device from `bank_readers` to revoke
 bank access. Remove that row too when decommissioning a credential.
 

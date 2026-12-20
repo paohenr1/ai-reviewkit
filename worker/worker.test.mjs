@@ -110,15 +110,21 @@ test("two devices share holds across projects and honor revocation", async t => 
   await sql("DELETE FROM bank_readers WHERE token_hash=?",hash(a));
   assert.equal((await call(a,"one/bank")).status,403);
   assert.equal((await call(a,"one/notes")).status,200);
-  const insert = (token,project,id,domain="engineering") => call(token,project+"/notes/"+id,{
-    domain,summary:"reviewkit/verified/"+id,evidence:"Observed "+id,lessons:["Compare the signed totals."]});
-  const race=await Promise.all([insert(a,"one",x),insert(b,"one",y)]);
+  await sql("INSERT INTO bank_readers VALUES (?)",hash(a));
+  const insert = (token,project,origin,domain="engineering") => {
+    const body={domain,evidence:"Observed "+origin,lessons:["Compare the signed totals."],
+      summary:"reviewkit/verified/"+origin};
+    return call(token,project+"/notes/"+hash(JSON.stringify(body)).slice(0,16),body);
+  };
+  const first=hash("first").slice(0,16),second=hash("second").slice(0,16);
+  const race=await Promise.all([insert(a,"one",first),insert(b,"two",second)]);
+  assert.deepEqual(race.map(r=>r.status),[200,200]);
   const results=await Promise.all(race.map(r=>r.json()));
-  assert.equal(results.filter(r=>r.duplicate).length,1);
-  const saved=results.find(r=>r.id);
-  assert.ok(saved);
-  assert.deepEqual(await (await insert(a,"one",saved.id)).json(),saved);
-  assert.deepEqual(await (await insert(b,"two",x)).json(),{id:x});
-  assert.deepEqual(await (await insert(a,"one",z,"finance")).json(),{id:z});
+  assert.equal(results.filter(r=>r.duplicate && r.confirmed).length,1);
+  const [token,project,origin]=results[0].id?[a,"one",first]:[b,"two",second];
+  assert.deepEqual(await (await insert(token,project,origin)).json(),results.find(r=>r.id));
+  assert.ok((await (await insert(a,"one",z,"finance")).json()).id);
+  const bank=await (await call(a,"one/bank")).json();
+  assert.equal(bank.filter(r=>r.text==="Compare the signed totals.").length,2);
   console.log(stdout);
 });

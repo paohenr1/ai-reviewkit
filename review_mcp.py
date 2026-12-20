@@ -71,11 +71,14 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
             try:
                 cloud.sync_lessons(db, project)
             except OSError as exc:
-                print(f"Lesson sync offline, using cached lessons: {exc}", file=sys.stderr)
+                print(f"Lesson sync offline, shared guidance requires live confirmation: {exc}", file=sys.stderr)
 
     def refresh(db, result):
         if memory and vault:
             try:
+                if sync_lessons and (result.get("scope") == "offline" or not cloud.load_bank(db, project)):
+                    result["snapshot_warning"] = "Bank offline. Kept previous snapshot."
+                    return
                 if not db.in_transaction:
                     db.execute("BEGIN IMMEDIATE")
                 snapshot = result if "as_of_utc" in result else review.memory_activity(db, namespace)
@@ -92,9 +95,12 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
 
     def execute(command, **arguments):
         with closing(review.db_open()) as db:
-            if sync_lessons and command in (*review.e.ROLES, "run", "payload", "resume") and not arguments.get("blind"):
-                cloud.load_bank(db, project)
+            pooled = None
+            if sync_lessons and command in (*review.e.ROLES, "run", "payload", "resume", "activity") and not arguments.get("blind"):
+                pooled = cloud.load_bank(db, project)
             result = review.operate(db, root, argparse.Namespace(cmd=command, **arguments), project=namespace)
+            if command == "activity" and pooled is not None:
+                result["scope"] = "bank" if pooled else "offline"
             if command == "activity" or (command in ("run", "resume") and result["status"] == "complete"):
                 refresh(db, result)
             return result
@@ -185,6 +191,8 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         if not memory:
             return dict(status="disabled")
         with closing(review.db_open()) as db:
+            if sync_lessons:
+                cloud.load_bank(db, project)
             db.execute("BEGIN IMMEDIATE")
             with db:
                 result = review.propose(db, namespace, domain, lesson)
@@ -196,12 +204,12 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
     @server.tool()
     def recall(task: str, domain: Literal["engineering", "finance"] = "engineering") -> dict[str, Any]:
         """Find relevant lessons. lesson_numbers align with lessons. Rate known outcomes via feedback
-        with id=lookup and lesson_number. For missed use an omitted number from history(memory)."""
+        with id=lookup and lesson_number. For missed use bank_number when present, otherwise number from history(memory)."""
         if not memory:
             return dict(status="disabled")
         with closing(review.db_open()) as db:
             pooled = sync_lessons and cloud.load_bank(db, project)
-            receipt = {"scope": "bank" if pooled else "local"}
+            receipt = {"scope": "bank" if pooled else "offline" if sync_lessons else "local"}
             lessons = review.recall(db, namespace, task, domain, ranker, receipt=receipt)
             return dict(lessons=lessons, **receipt)
 
@@ -228,6 +236,8 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
             return dict(status="disabled")
         with closing(review.db_open()) as db:
             if outcome in ("useful", "ignored", "missed"):
+                if outcome == "missed" and sync_lessons:
+                    cloud.load_bank(db, project)
                 result = review.rate_recall(db, namespace, id, lesson_number, outcome)
                 refresh(db, result)
                 return result
