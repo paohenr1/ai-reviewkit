@@ -12,6 +12,23 @@ import capture_pilot as pilot
 import engine
 
 
+class PromptContract(unittest.TestCase):
+    def test_pre_upgrade_and_review_payloads_keep_original_instruction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "source.md").write_text("Example", encoding="utf8")
+            spec = dict(role="develop", action="investigate", model="sol", task="Assess the change",
+                        files=["source.md"], learning=True)
+            def prompt(**overrides):
+                payload, _, _ = engine.prepare(root, dict(spec, **overrides), [])
+                return payload["input"][0]["content"]
+
+            self.assertIn(pilot.OLD, prompt())
+            self.assertIn(pilot.OLD, prompt(role="code"))
+            self.assertIn(pilot.CONCRETE, prompt(lesson_prompt="constraint-v1"))
+            self.assertNotIn(pilot.CONCRETE, prompt(lesson_prompt="constraint-v1", learning=False))
+
+
 @unittest.skipUnless(find_spec("mcp"), "requires the optional MCP package")
 class CapturePilot(unittest.TestCase):
     def test_paired_requests_and_masked_report(self):

@@ -115,9 +115,9 @@ def catalog(project):
     return rows
 
 
-def sync_lessons(db, project):
+def sync_lessons(db, project, *, namespace=None):
     """Exchange feedback only. Newer revisions win, including explicit restores."""
-    namespace = "cloud:" + project
+    namespace = namespace or "cloud:" + project
     remote, _ = split_notes(project)
     pending = []
     db.execute("BEGIN IMMEDIATE")

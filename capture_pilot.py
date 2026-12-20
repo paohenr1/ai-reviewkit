@@ -89,22 +89,12 @@ CONCRETE = ("If the source establishes a lasting constraint that could prevent a
             "required behavior and any exception in at most 600 characters. ")
 
 
-def collect(folder, alternative):
+def collect(folder, alternative, cases=None):
     import engine
     import review_mcp
     folder.mkdir()
-    prepare = engine.prepare
-
-    def paired(root, *args, **kwargs):
-        payload, sources, reserve = prepare(root, *args, **kwargs)
-        instruction = payload["input"][0]
-        if OLD not in instruction["content"]:
-            raise ValueError("Rebaseline the capture instructions before spending.")
-        if root.name.endswith("-new"):
-            instruction["content"] = instruction["content"].replace(OLD, alternative)
-            extra = max(0, len(alternative.encode()) - len(OLD.encode()))
-            reserve += engine.MODELS["sol"].cost_units(extra, 0, long_context=True)
-        return payload, sources, reserve
+    if engine.DEVELOP_LESSON != CONCRETE:
+        raise ValueError("Rebaseline the capture instructions before spending.")
 
     def run(case, arm, remaining):
         source, task, _ = cases[case]
@@ -122,15 +112,16 @@ def collect(folder, alternative):
         return int(Decimal(str(row["cost"])) * review_mcp.router.UNIT)
 
     remaining = review_mcp.router.UNIT
-    cases = CASES if alternative == NEW else FRESH
+    if cases is None:
+        cases = CASES if alternative == NEW else FRESH
     (folder / "alternative.txt").write_text(alternative, encoding="utf8")
     original = os.environ.get("REVIEW_HOME")
     os.environ["REVIEW_HOME"] = str(folder / "state")
     try:
-        with patch.object(engine, "prepare", paired):
-            for i, case in enumerate(cases):
-                arms = ("old", "new") if i % 2 == 0 else ("new", "old")
-                for arm in arms:
+        for i, case in enumerate(cases):
+            arms = ("old", "new") if i % 2 == 0 else ("new", "old")
+            for arm in arms:
+                with patch.object(engine, "DEVELOP_LESSON", OLD if arm == "old" else alternative):
                     remaining -= run(case, arm, remaining)
     finally:
         if original is None:

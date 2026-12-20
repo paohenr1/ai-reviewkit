@@ -208,6 +208,11 @@ These checks cannot guarantee that a lesson is safe to share.
 
 ### Optional learning
 
+With memory enabled, new development delegations ask for a lasting
+constraint in the lesson field even when the answer already explains it.
+Keep the condition, required behavior and applicable exceptions together.
+Review requests keep their existing instructions. Blind requests omit learning.
+
 If a result has a nonempty `candidate`, check that specific lesson against
 observed evidence before sending `feedback` with `id`, `outcome="verified"` and `verification` describing
 an existing test and its observed result or explicit confirmation. Use
@@ -217,6 +222,13 @@ not execute tests. Verified lessons become active only in that project.
 Candidates stay local, do not enter prompts and expire after seven days.
 The lesson stores a verification summary and source ID. Review history
 may separately contain excerpts and answers.
+
+Keep the smallest observation that establishes the rule. For example,
+“Changing the input forced a read. Editing the README reused the result.”
+Feedback, manual lessons and note publication reject evidence that repeats
+the proposed rule or a visible lesson, ignoring case, whitespace and final
+sentence punctuation. The agent still has to verify the source. Rephrasing
+an old lesson supplies no new evidence.
 
 ### Learn from ordinary work
 
@@ -237,8 +249,13 @@ a correction or a design decision even if you never delegated the work.
    first, then try local MiniLM if available when no words qualify.
    The query is not stored. No model service or spending limit is required.
 
-Keep the scope, decision and known reason together. Describe the observed
-result separately in feedback. ReviewKit rejects a verbatim restatement
+Save a rule when it changes a future decision. Name the trigger, action
+and known reason. Keep exceptions that affect the decision. For example,
+if a worker kept stale settings after a configuration change, check the
+running worker's effective settings before declaring success. A single
+incident gives too little evidence to require a restart after every edit.
+
+Describe the observed result separately in feedback. ReviewKit rejects a verbatim restatement
 as verification and treats a copied collection check as a duplicate.
 The caller still has to judge whether the observation supports the rule.
 
@@ -267,7 +284,7 @@ Restart Codex and review the three user hooks under Settings > Hooks.
 [Codex requires trust](https://developers.openai.com/codex/hooks/) for each
 definition. Repeating setup preserves existing entries. If upgrading from
 project command hooks, remove just the old ReviewKit entries once the new
-listener is verified. Disable the user hooks to stop reminders.
+listener is verified. Disable individual hooks in Settings > Hooks to keep only the events you want.
 
 The listener reads enabled local ReviewKit registrations in the user
 `config.toml` on startup. Each needs an absolute path to this checkout's
@@ -277,7 +294,7 @@ at installation. Add another project with its own root and ID and restart
 Codex. The hook definitions stay the same. Ambiguous roots are skipped.
 A cloud registration uses the local cache of the corresponding project.
 
-These are user-wide hooks. Codex sends prompts, matching tool inputs and
+The reminder hooks are user-wide. Codex sends prompts, matching tool inputs and
 results, and final messages to the local listener, including in unregistered
 folders. It checks the working directory before opening project memory.
 No hook event is sent to a provider or stored as a transcript. The listener
@@ -287,8 +304,11 @@ reminders.
 - Prompt submission looks up engineering lessons by topic locally and can
   suggest checking a correction. Treat recalled text as reference material.
 - After a delegation or history lookup, the hook can flag pending feedback.
-  A failed test command followed by the same successful command can prompt
-  a lesson when the client supplies a numeric exit code.
+  For a repeated test command in the same session, a failure followed by a
+  pass can prompt a reminder. The listener uses an integer exit code when
+  supplied. For plain shell output it recognizes standard Python unittest
+  and pytest summaries. Ambiguous output is ignored. A reminder cannot
+  create or verify a lesson.
 - A final message mentioning a root cause or regression can leave one reminder
   for the next substantive prompt. The Stop hook also records explicit lesson
   decisions as described below. It never blocks completion.
@@ -527,6 +547,12 @@ Be mindful of shell history. This clears lesson text, evidence and indexed
 vectors and keeps a source marker to prevent reimport. It does not erase
 review history, prior exports, original files, other devices or D1 records.
 Sync a shared retirement before forgetting it locally.
+
+Imported notes belong to their original project. Opening the database clears
+legacy cross-project sharing on these imports. Explicitly shared manual lessons
+remain shared. When converting an import to synced feedback, verify the source
+project, origin, domain, text and evidence first. Matching words alone cannot
+prove that two projects share a decision.
 
 The first open upgrades existing collection indexes in a SQLite transaction.
 Collection checks receive local lesson numbers, count toward activity and
@@ -824,6 +850,8 @@ Start MCP with `--cloud --project-id sample` to use the matching shared project.
 ### Synchronize verified feedback
 
 Use `--cloud --memory --sync-lessons` on trusted devices for the same project.
+Devices must use the same cloud project ID. Projects that share a D1
+database still retrieve their own lessons by default.
 This opt-in exchanges local feedback lessons, their review IDs, domains,
 verification summaries and retirements through D1 project notes at server
 startup and after successful activation. It includes prior verified feedback

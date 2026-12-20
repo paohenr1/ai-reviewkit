@@ -91,6 +91,54 @@ class Learning(unittest.TestCase):
         result = review.feedback(self.db, self.project, origin, "verified", "Changed one input.")
         self.assertEqual(result["status"], "activated")
 
+    def test_legacy_import_cannot_bypass_cloud_retirement(self):
+        self.db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
+            VALUES('legacy','engineering',1,'note:old',?,'reviewed_note','Checked inputs.')""", (self.lesson,))
+        spec = dict(role="develop", learning=True, task=self.lesson)
+        def selected(project):
+            return review.active_lessons(self.db, project, spec, {})[0]
+        with closing(review.db_open()) as reopened:
+            self.assertEqual(selected("legacy"), [self.lesson])
+            note = dict(domain="engineering", lessons=[self.lesson], evidence="Checked inputs.")
+            for rev in (0, 1, 1, 2):
+                with patch.object(cloud, "split_notes", return_value=({"a"*16: (rev, note)}, [])):
+                    cloud.sync_lessons(reopened, "example")
+                self.assertEqual(selected(self.project), [] if rev == 1 else [self.lesson])
+                self.assertEqual(selected("cloud:other"), [])
+
+    def test_prior_guidance_is_not_verification(self):
+        self.verify()
+        key = review.propose(self.db, self.project, "engineering", "Check changed files before reuse.")["id"]
+        with self.assertRaisesRegex(ValueError, "observation"):
+            review.feedback(self.db, self.project, key, "verified", self.lesson.upper().rstrip("."))
+        self.assertEqual(review.feedback(self.db, self.project, key, "verified",
+            "Replaced one file and observed a cache miss.")["status"], "activated")
+
+    def test_existing_local_session_exchanges_only_its_verified_lessons(self):
+        legacy = "mcp:old"
+        for project in (legacy, "mcp:unrelated"):
+            candidate = review.propose(self.db, project, "engineering", self.lesson)
+            review.feedback(self.db, project, candidate["id"], "verified", "Replayed stale inputs.")
+        review.propose(self.db, legacy, "engineering", "Unverified observation.")
+        records = []
+
+        def worker(project, action, data=None):
+            self.assertEqual(project, "example")
+            if action == "notes":
+                return list(records)
+            records.append(dict(id=action.split("/")[1], note=data))
+
+        with patch.object(cloud, "request", worker):
+            cloud.sync_lessons(self.db, "example", namespace=legacy)
+            self.assertEqual([row["note"]["lessons"] for row in records], [[self.lesson]])
+            other = review.propose(self.db, self.project, "engineering", "Check input units before conversion.")
+            review.feedback(self.db, self.project, other["id"], "verified", "Confirmed with cent values.")
+            cloud.sync_lessons(self.db, "example")
+            cloud.sync_lessons(self.db, "example", namespace=legacy)
+            self.assertEqual(len(records), 2)
+            self.assertEqual(self.db.execute("SELECT text FROM lessons WHERE project=? AND basis='synced'",
+                                             (legacy,)).fetchall(), [("Check input units before conversion.",)])
+
     def test_check_recall_and_learning_require_distinct_evidence(self):
         case = dict(id="price", title="Closing price units", component="Quotes",
                     category="numbers", keywords=[], check="Compare cents against dollars.")
@@ -281,6 +329,31 @@ class Learning(unittest.TestCase):
         self.assertEqual(counts, {"other": 512, self.project: 2})
         self.assertEqual(review.memory_activity(self.db, self.project)["week"]["recalls"], 1)
         self.assertNotIn("private-code", " ".join(self.db.iterdump()))
+
+    def test_recovery_from_shell_text_is_only_a_reminder(self):
+        def send(command, output, session="run"):
+            event = dict(hook_event_name="PostToolUse", session_id=session, tool_name="Bash",
+                         tool_input={"command": command}, tool_response=output)
+            return review_hooks.handle(self.db, self.project, event)
+
+        for command, failed, passed in (
+            ("python -m unittest discover", "Ran 1 test in 0.02s\r\n\r\nFAILED (failures=1)\r\n",
+             "Ran 1 test in 0.02s\n\nOK\n"),
+            ("pytest -q", "1 failed, 2 passed in 0.14s", "3 passed in 0.12s"),
+            ("python -m pytest", "=== 1 error in 0.02s ===", "=== 1 passed in 0.01s ==="),
+        ):
+            self.assertEqual(send(command, passed), {})
+            self.assertEqual(send(command, "private-output\n" + failed), {})
+            self.assertEqual(send(command, passed, "other"), {})
+            self.assertEqual(send(command + " test_other", passed), {})
+            for unknown in ("OK", "Ran 0 tests in 0.01s\n\nOK", "2 passed in 1.2s\nincomplete",
+                            "Ran 1 test in 0.01s\n\nOK (skipped=1)", "0 passed in 1.2s",
+                            {"exit_code": False}, "Process exited with code 0"):
+                self.assertEqual(send(command, unknown), {})
+            self.assertIn("verify", str(send(command, passed)).lower())
+            self.assertEqual(send(command, passed), {})
+        self.assertFalse(self.db.execute("SELECT 1 FROM candidates").fetchall())
+        self.assertNotIn("private-output", " ".join(self.db.iterdump()))
 
     def test_only_active_relevant_lessons_are_recalled(self):
         for n in range(5):
