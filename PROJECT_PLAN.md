@@ -20,15 +20,29 @@ merged D1 confirmation and preserved earlier retirements. With sync enabled,
 verified candidates wait for confirmation. A refresh cannot publish cached
 lessons or restore an item simply because its source was approved.
 
-Review `codex/lesson-maintenance-handoff` for independent evidence checks,
-legacy import isolation, hook reminders and activity reporting. Check the
-first sync on both devices before rollout. A merge does not update clients.
+[PR #18](https://github.com/paohenr1/ai-reviewkit/pull/18) merged independent
+evidence checks, import isolation, maintenance checks and activity reporting.
+The next change covers identical feedback queued under different task IDs.
+Test the Worker and client together before rollout. A merge does not update clients.
+
+## Shared bank rollout
+
+Use one monthly budget with a per-task cap. Check that a new MCP process
+retrieves a rule from another project, preserves its rating and suppresses
+retired guidance when offline. Verify both devices after updating the clients.
+The three user hooks still need host trust on each machine. A successful
+handler test alone cannot confirm host delivery.
+
+Reconcile outstanding holds on the originating device against saved provider
+usage. Never release a hold based on age. Poll interrupted jobs by their
+existing response ID. Preserve the source fingerprint and selected numbers
+until completion so that unrelated bank edits cannot block recovery.
 
 ## Priorities
 
 1. **Keep retired guidance out of prompts.** Test a previously offline client
    reconnecting after retirement, then an explicit restore. Exercise collection
-   checks, reviewed notes and verified feedback. Verify project isolation on
+   checks, reviewed notes and verified feedback. Verify evidence isolation on
    both computers. Use source identities across devices.
 2. **Reduce stale evidence.** Keep the trigger, action, exceptions and one
    independent observation. Review similar rules for different scopes before
@@ -37,8 +51,8 @@ first sync on both devices before rollout. A merge does not update clients.
 3. **Measure savings.** Compare matched repairs with routing alone and with
    memory. Include retries, verification, rework, latency and agent usage.
    Require lower cost per accepted repair without reducing quality.
-4. **Test wider retrieval.** Hold out entire projects. Compare project-only
-   and permissioned pooled retrieval on both relevant and unrelated tasks.
+4. **Measure pooled retrieval.** Hold out entire projects. Compare project-only
+   and pooled retrieval on both relevant and unrelated tasks.
    Test keyword matching, local MiniLM and direct embeddings before adding
    hosted indexing. Any unauthorized disclosure blocks rollout.
 
@@ -46,7 +60,6 @@ first sync on both devices before rollout. A merge does not update clients.
 
 - `retrieval_pilot.py` — retire when the held-out retrieval comparison no longer uses its development fixtures, scoring and downstream runner.
 - `threshold_pilot.py` — retire when the held-out comparison selects a retrieval policy and its abstention thresholds.
-- `transfer_pilot.py` — retire when the project-only versus approved pooling decision is recorded and its isolation checks have permanent coverage.
 
 ## Product decisions
 
@@ -61,9 +74,9 @@ first sync on both devices before rollout. A merge does not update clients.
   cannot force the host to delegate or read unrelated sessions.
 - Learning is optional. Use existing outcomes for feedback. Avoid extra tests,
   user prompts and a second model call for routine lesson production.
-- Test whether one private pool of verified lessons reduces the cost of
-  work across trusted projects. Keep current project access rules in place
-  during evaluation.
+- Use one private D1 bank across projects. Match verified rules by domain
+  and relevance. Keep raw work, evidence, proposals and checks at the source.
+  Give devices access once. New projects need no bank membership.
 
 ## Delivery status
 
@@ -76,7 +89,7 @@ an installed runtime between computers remain outside this build.
 | --- | --- |
 | Router | Published in commit `1a4dc59`. Fixed choices run offline. Jev requires opt-in. |
 | Agent interface | MCP exposes `delegate`, `inspect`, `route`, `feedback`, `history`, `learn` and `recall`. Historical preparation stays in the CLI. |
-| Spending | Local per-task, daily and monthly checks plus an optional shared Worker cap. TypeSafe usage is separate. |
+| Spending | Central task and monthly Worker caps across devices with `--shared-budget`. Local limits remain optional for standalone use. TypeSafe usage is separate. |
 | Memory | Local SQLite by default when enabled. Unverified candidates expire after seven days. With D1 sync enabled, verified candidates remain queued until confirmed. |
 | Memory reporting | PR #9 added activity and Markdown export. Local follow-up adds retired lessons, opt-in automatic project notes and read-only D1 catalogs for Obsidian. Inclusion counts measure exposure only. |
 | Lesson lifecycle | D1 records project collection selections, note approvals and individual retirement or restore decisions. Local numbers, replacement links and recall ratings stay on each device. Approving a source preserves legacy retirements until an explicit restore. |

@@ -13,6 +13,19 @@ npm test
 
 The test runs the TypeScript checks, starts a temporary Worker and D1 database, and uses Python to exercise two devices with synthetic OpenAI responses. It tests concurrent claims, settlement, project access, revocation, stale approvals and export.
 
+## Concurrent lesson submissions
+
+The Worker checks for an existing initial feedback record in the same
+insert that claims a rule. The comparison uses project, domain and exact
+lesson text. A duplicate response requires the client to read the saved
+record and confirm its identity before clearing queued evidence. An exact
+retry of the original request still returns its saved ID.
+
+Use the updated client and Worker together for concurrent publication.
+The check uses existing project notes and requires no schema migration.
+Keep historical revisions until a deletion policy can preserve retirement
+decisions without relying on the initial record.
+
 ## Seven-day activity across devices
 
 The D1 operator can run the following read-only query. The view recalculates
@@ -56,6 +69,25 @@ INSERT INTO grants(token_hash,project) VALUES ('DEVICE_HASH','sample');
 6. Verify access with `python review.py --cloud sample budget`. Each computer that submits paid reviews also needs a local OpenAI key. Devices used only for history need no model key.
 
 ## Operations
+
+For a private single-operator database, apply `schema.sql` and enroll each
+device once with `INSERT OR IGNORE INTO bank_readers VALUES ('DEVICE_HASH');`.
+The authenticated project's `GET /projects/PROJECT/bank` returns only domain
+and active verified text across the database. With `?state=1`, an explicit
+restore adds `restored: true` so old caches can distinguish it from initial
+approval. The latest explicit decision governs identical domain and text.
+The Worker serializes exact initial feedback duplicates across bank projects.
+An enrolled device receives a confirmation for its own submission hash when
+another source already owns the text. No foreign evidence is returned. Project grants still control
+private history and edits. Remove the device from `bank_readers` to revoke
+bank access. Remove that row too when decommissioning a credential.
+
+With `--cloud --shared-budget`, set the default and current UTC month in
+`budgets` to the same cap (100000000 units per dollar). This leaves spent
+amounts and holds intact. The optional `task` row caps each task across
+rounds. For $5 per task use `INSERT INTO budgets VALUES ('task',500000000)
+ON CONFLICT(period) DO UPDATE SET cap=excluded.cap;` The Worker checks both
+limits atomically, including a prior round's actual spend.
 
 Delete a single grant with `DELETE FROM grants WHERE token_hash='DEVICE_HASH' AND project='sample';`. Delete all grants for that hash to revoke a computer completely. Revoking device access leaves historical records intact. Model credentials are managed separately at their providers.
 

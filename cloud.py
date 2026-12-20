@@ -40,7 +40,7 @@ def request(project, action, data=None):
     req = urllib.request.Request(url, data=data,
         headers={"User-Agent": "AI-ReviewKit/1.0", "Authorization": "Bearer " + cfg["token"], "Content-Type": "application/json"})
     try:
-        with urllib.request.build_opener(engine.NoRedirect()).open(req, timeout=20) as response:
+        with urllib.request.build_opener(engine.NoRedirect()).open(req, timeout=3 if action.startswith("bank") else 20) as response:
             return json.load(response)
     except urllib.error.HTTPError as err:
         if err.code == 409 and action.startswith("reserve"):
@@ -50,6 +50,44 @@ def request(project, action, data=None):
         if err.code >= 500:
             raise OSError(f"Cloud unavailable (HTTP {err.code})") from None
         raise ValueError(f"Cloud request stopped (HTTP {err.code})") from None
+
+
+def bank_number(domain, text):
+    # Stable across devices and safe in JavaScript. Local source IDs remain editable.
+    return 2**52 + int(engine.fingerprint([domain, text])[:13], 16)
+
+
+def load_bank(db, project):
+    """One connection, one snapshot. Offline, omit guidance whose state cannot be checked."""
+    if db.execute("SELECT 1 FROM sqlite_temp_master WHERE name='bank'").fetchone():
+        return True
+    try:
+        rules = request(project, "bank?state=1")
+    except (OSError, ValueError):
+        db.execute("DROP VIEW IF EXISTS temp.available_lessons")
+        db.execute("""CREATE TEMP VIEW available_lessons AS
+            SELECT id,project,domain,text,retired,shared FROM project_lessons
+            WHERE basis NOT IN ('feedback','synced','reviewed_note')""")
+        return False
+    rows = []
+    for rule in rules:
+        domain, text = rule["domain"], rule["text"]
+        if domain in ("engineering", "finance") and 0 < len(text) <= 600 and not engine.sensitive(text):
+            rows.append((bank_number(domain, text), "cloud:" + project, domain, text, rule.get("restored") is True))
+    db.executescript("""
+        CREATE TEMP TABLE bank(id INTEGER PRIMARY KEY, project TEXT, domain TEXT, text TEXT, restored INTEGER);
+        DROP VIEW temp.available_lessons;
+        CREATE TEMP VIEW available_lessons AS
+          SELECT id,project,domain,text,retired,shared FROM project_lessons
+          WHERE basis NOT IN ('feedback','synced','reviewed_note')
+          UNION ALL
+          SELECT id,project,domain,text,NULL,0 FROM bank b
+          WHERE NOT EXISTS (SELECT 1 FROM project_lessons l WHERE l.project=b.project
+            AND l.domain=b.domain AND l.text=b.text AND (l.basis NOT IN ('feedback','synced','reviewed_note')
+              OR (l.retired IS NOT NULL AND NOT b.restored)));
+    """)
+    db.executemany("INSERT INTO bank VALUES(?,?,?,?,?)", rows)
+    return True
 
 
 def notes(project):
@@ -119,8 +157,12 @@ def catalog(project):
 
 def publish(project, note):
     key = engine.fingerprint(note)[:16]
-    if request(project, "notes/" + key, note).get("id") != key:
+    response = request(project, "notes/" + key, note)
+    if response.get("duplicate") is True and (tag := sync_tag(note)) and tag[1] == 0:
+        return None if response.get("confirmed") == key else False
+    if response.get("id") != key:
         raise ValueError("D1 did not confirm the lesson")
+    return True
 
 
 def feedback_note(origin, revision, domain, text, evidence):
@@ -205,14 +247,27 @@ def sync_lessons(db, project):
     remote, curated = split_notes(project)
     queued = db.execute("""SELECT origin,domain,lesson,verification FROM candidates
         WHERE project=? AND verification IS NOT NULL""", (namespace,)).fetchall()
-    submitted = {origin for origin, *_ in queued if origin not in remote}
-    for origin, domain, text, evidence in queued:
-        if origin not in remote:
-            publish(project, feedback_note(origin, 0, domain, text, evidence))
+    submitted, duplicates = set(), {}
     if queued:
+        # A task ID identifies the source. Another device can learn the same rule
+        # from a different task while offline. Include retired rules in this lookup.
+        known = {(n["domain"], n["lessons"][0]) for _, n in remote.values()}
+        for origin, domain, text, evidence in queued:
+            if origin not in remote and (domain, text) not in known:
+                result = publish(project, feedback_note(origin, 0, domain, text, evidence))
+                if result is None:
+                    duplicates[origin] = None  # Worker confirmed an exact duplicate outside this project.
+                elif result:
+                    submitted.add(origin)
+                known.add((domain, text))
         remote, curated = split_notes(project)
+        owners = {(n["domain"], n["lessons"][0]): key for key, (_, n) in remote.items()}
         for origin, domain, text, _ in queued:
-            if origin not in remote or (remote[origin][1]["domain"], remote[origin][1]["lessons"]) != (domain, [text]):
+            if origin not in remote and (domain, text) in owners:
+                duplicates[origin] = owners[domain, text]
+            elif origin in duplicates:
+                continue
+            elif origin not in remote or (remote[origin][1]["domain"], remote[origin][1]["lessons"]) != (domain, [text]):
                 raise ValueError("D1 did not confirm the candidate")
 
     import review_memory
@@ -228,6 +283,8 @@ def sync_lessons(db, project):
     with db:
         if db.execute("PRAGMA data_version").fetchone() != version:
             raise OSError("Local history changed during refresh. Retry sync.")
+        db.executemany("DELETE FROM candidates WHERE project=? AND origin=?",
+                       [(namespace, origin) for origin in duplicates])
         if collection:
             review_memory.index_collection(db, namespace, *collection)
         elif pins == []:
@@ -265,6 +322,7 @@ def sync_lessons(db, project):
                     continue
                 number = added.lastrowid
             set_revision(db, number, revision)
+    return duplicates
 
 
 def set_revision(db, number, revision):

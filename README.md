@@ -149,7 +149,12 @@ proposals. The calling agent applies edits and runs tests. Use `role` of
 
 ### Permissions and upgrades
 
-- To authorize automatic OpenAI submissions, append `--limits-usd 2 5 20`
+- For one monthly OpenAI budget across all devices and projects, use
+  `--cloud --shared-budget` (installer `-Cloud -SharedBudget`). Set the amount
+  once in D1. The Worker counts spending and outstanding holds together.
+  An optional D1 task cap covers the initial request and verification
+  together. There is no daily cap. TypeSafe is separate.
+- For local spending controls instead, append `--limits-usd 2 5 20`
   for example. This authorizes up to $2 per task, $5 per UTC day and $20 per
   UTC month for the local project namespace. The installer accepts
   `-LimitsUSD 2,5,20` for a new connection. Limits use conservative reservations
@@ -281,6 +286,12 @@ that has ReviewKit installed.
 python -B review_hooks.py --install
 ```
 
+If a server is scoped to a checkout's `.codex/config.toml`, include that
+registration with `--include-root C:\work\bookstore` during hook installation.
+The listener reads only the matching root and also discovers user-level
+ReviewKit registrations. Keep one listener. A user-level hook receives
+events from all workspaces and filters them locally before reading memory.
+
 Restart Codex and review the three user hooks under Settings > Hooks.
 [Codex requires trust](https://developers.openai.com/codex/hooks/) for each
 definition. Repeating setup preserves existing entries. If upgrading from
@@ -302,7 +313,7 @@ No hook event is sent to a provider or stored as a transcript. The listener
 requires a connected MCP server. If unavailable, Codex can continue without
 reminders.
 
-- Prompt submission looks up engineering lessons by topic locally and can
+- Prompt submission reads available guidance, ranks engineering lessons locally and can
   suggest checking a correction. Treat recalled text as reference material.
 - After a delegation or history lookup, the hook can flag pending feedback.
   For a repeated test command in the same session, a failure followed by a
@@ -858,9 +869,18 @@ Start MCP with `--cloud --project-id sample` to use the matching shared project.
 ### Use D1 as the project lesson store
 
 Use `--cloud --memory --sync-lessons` with the same authorized project ID on
-each trusted device. Different projects retain separate lessons. Recall reads the
-last confirmed SQLite cache without a network call. Obsidian displays a
-snapshot of that cache. A proposal stays private until verification.
+each device. A device with bank access reads active verified lessons and
+approved notes across all projects automatically. Recall and delegation
+match the task locally by domain and relevance. The bank request sends no
+task or files. Only lesson text and domain travel across projects. Write
+lessons without private details because selected text can reach another
+project's configured model. Reviews, evidence, proposals, regression checks
+and Obsidian snapshots stay with their source. Manage retirements there.
+Cloud recall omits bank guidance during an outage. It can still select
+local regression checks. The recall response reports `scope` as `bank`,
+`offline` or `local`. The previous vault snapshot stays intact when offline.
+A bank entry has a stable `bank_number` for ratings. Edit the original
+lesson using its local number from the source project's CLI.
 
 Verification sends the lesson, domain, origin and evidence summary to D1.
 Only confirmed lessons enter recall. If the network is down, verified
@@ -868,6 +888,10 @@ candidates remain queued beyond the ordinary seven-day expiry. Startup and
 `history(view="sync")` retry them. Retirement and restoration require a
 current D1 revision and an online write. Refresh before retrying a stale edit.
 A refresh never uploads a cached lesson merely because it exists locally.
+If two bank projects verify identical feedback in the same domain,
+the first saved rule keeps its evidence and retirement status. Reconnecting
+with another copy cannot restore it. Use an explicit restore to reactivate
+the rule. Similar wording still requires review.
 Local recall ratings, private case evidence, replacement links and search
 vectors stay on the device.
 
@@ -900,7 +924,7 @@ python review.py --cloud sample notes
 python review.py --cloud sample import-note ID --confirm FULL_FINGERPRINT
 ```
 
-Inspect the text returned by `notes` before approving a note for the project. Publishing identical content is safe to retry. Import records approval in D1 and caches lessons for the selected project and domain. New previews can use them without fetching notes again. Existing local-only reviews and other projects are unaffected. Reimport skips duplicates and retired lessons. Publishing revised text creates a separate note. Retire outdated lessons for the project with `python review.py --cloud sample retire NUMBER`.
+Inspect the text returned by `notes` before approving a note for the project. Publishing identical content is safe to retry. Import records approval in D1 and caches lessons for the selected project and domain. New previews can use them without fetching notes again. Bank readers can retrieve the approved text across projects. Reimport skips duplicates and retired lessons. Publishing revised text creates a separate note. Retire outdated lessons for the project with `python review.py --cloud sample retire NUMBER`.
 
 ## Benchmark delegation
 

@@ -130,12 +130,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert entry["id"] == saved["id"] and entry["note"] == json.loads(note.read_text())
     assert cli("notes", project="two") == [] and cli("budget") == before
     assert cli("lessons") == []
+    assert cloud.request("two", "bank") == []
     try: cli("import-note", entry["id"], "--confirm", "stale")
     except ValueError as err: assert "fingerprint" in str(err)
     else: raise AssertionError("accepted stale note")
     args = ("import-note", entry["id"], "--confirm", entry["confirm"])
     assert cli(*args) == {"imported":1} and cli(*args) == {"imported":0}
     assert cli("lessons", project="two") == []
+    assert cloud.request("two", "bank") == [dict(domain="engineering", text=lesson)]
     check = cli("code", "example.py", "--task", "Check total")
     assert lesson in json.dumps(cli("payload", check["id"]))
     assert os.environ["TEST_ORIGIN"].startswith("http://127.0.0.1:")
@@ -170,6 +172,11 @@ with tempfile.TemporaryDirectory() as tmp:
     device("B")
     cli("restore", str(imported["number"]))
     assert case["check"] in prompt()
+    device("A")
+    with closing(review.db_open()) as db:
+        cloud.sync_lessons(db, "one")
+    assert case["check"] in prompt()
+    device("B")
     for excluded in (prompt("--blind"), prompt(project="two")):
         assert lesson not in excluded and case["check"] not in excluded
     cli("memory", "disable")
@@ -178,29 +185,53 @@ with tempfile.TemporaryDirectory() as tmp:
     cli("retire", str(cli("lessons")[0]["number"]))
     assert cli(*args) == {"imported":0}
     assert cli("lessons")[0]["retired"]
+    # A different task on B reaches verification while disconnected.
+    with closing(review.db_open()) as db:
+        review.propose(db, "cloud:one", "engineering", "Check unit rounding", "b"*16)
+        with patch.object(cloud, "request", side_effect=OSError("offline")):
+            queued = review.feedback(db, "cloud:one", "b"*16, "verified", "Second rounding test passed", publish=True)
+        assert queued["status"] == "pending"
     device("A")
     with closing(review.db_open()) as db:
         cloud.sync_lessons(db, "one")
         assert not review.review_memory.guidance(db, "cloud:one")[0]
         assert lesson in {x["text"] for x in review.memory_activity(db, "cloud:one")["retired"]}
+        assert lesson not in prompt()
         db.execute("INSERT INTO candidates(project,origin,domain,lesson) VALUES(?,?,?,?)",
                    ("cloud:one", "a"*16, "engineering", "Check unit rounding"))
         review.feedback(db, "cloud:one", "a"*16, "verified", "Rounding test passed", publish=True)
         cloud.sync_lessons(db, "one")
         cloud.sync_lessons(db, "one")
+    assert cloud.request("one", "bank") == [dict(domain="engineering", text="Check unit rounding")]
+    first = next(x for x in cli("lessons") if x["text"] == "Check unit rounding")
+    cli("retire", str(first["number"]))
+    retired_note = next(x for x in cli("lessons") if x["text"] == lesson)
+    cli("restore", str(retired_note["number"]))
     device("B")
+    assert cloud.request("two", "bank") == [dict(domain="engineering", text=lesson)]
     with closing(review.db_open()) as db:
         cloud.sync_lessons(db, "one")
         cloud.sync_lessons(db, "one")
+        assert not review.memory_activity(db, "cloud:one")["pending"]
+        assert "Check unit rounding" not in review.project_lessons(db, "cloud:one")
+    records, _ = cloud.split_notes("one")
+    assert "b"*16 not in records
+    assert records["a"*16][0] == 1
+    refreshed = prompt()
+    assert lesson in refreshed and "Check unit rounding" not in refreshed
     synced = [x for x in cli("lessons") if x["text"] == "Check unit rounding"]
-    assert len(synced) == 1 and not synced[0]["retired"]
+    assert len(synced) == 1 and synced[0]["retired"]
     assert cli("lessons", project="two") == []
-    cli("retire", str(synced[0]["number"]))
+    assert cloud.request("two", "bank") == [dict(domain="engineering", text=lesson)]
+    cli("restore", str(synced[0]["number"]))
+    assert "Check unit rounding" in prompt()
     with closing(review.db_open()) as db:
         cloud.sync_lessons(db, "one")
     device("A")
     with closing(review.db_open()) as db:
         cloud.sync_lessons(db, "one")
+        assert "Check unit rounding" in review.project_lessons(db, "cloud:one")
+    cli("retire", str(first["number"]))
     assert all(x["retired"] for x in cli("lessons") if x["text"] == "Check unit rounding")
     def reconcile(name):
         device(name)
@@ -211,6 +242,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not reconcile("A")["retired"] and not reconcile("B")["retired"]
     cli("retire", str(synced[0]["number"]))
     assert reconcile("B")["retired"] and reconcile("A")["retired"]
+    device("B")
+    with closing(review.db_open()) as db:
+        key = review.propose(db, "cloud:two", "engineering", "Check unit rounding")["id"]
+        duplicate = review.feedback(db, "cloud:two", key, "verified", "Decimal fixture passed.", publish=True)
+        assert duplicate == dict(status="duplicate", sync="complete")
+        assert not review.memory_activity(db, "cloud:two")["pending"]
+        assert cloud.load_bank(db, "two")
+        assert "Check unit rounding" not in review.project_lessons(db, "cloud:two")
+        assert lesson in review.project_lessons(db, "cloud:two")
+        assert not cli("notes", project="two")
     copies = [x for x in cli("activity", "--include-d1")["catalog"] if x["text"] == "Check unit rounding"]
     assert len(copies) == 1 and copies[0]["status"] == "retired"
     print("Shared workflow passed")

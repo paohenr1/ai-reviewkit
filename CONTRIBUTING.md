@@ -28,10 +28,14 @@ local history. Pulling code does not refresh a running MCP process.
    `git pull --ff-only origin main`. Reload affected services only when
    their code or settings changed. Verify the running project's identity.
 
-For lesson exchange, configure both devices with the same authorized project
-ID and `--cloud --memory --sync-lessons`. Use `history(view="sync")` to
-exchange changes, then `history(view="memory")` to check the active result.
-Compare text and status across devices. Local record numbers can differ.
+For each checkout, use its source project ID and `--cloud --memory --sync-lessons`.
+Use `--shared-budget` in place of local `--limits-usd` when the Worker controls
+paid access. Enroll each device once in D1. Keep device tokens private.
+After upgrading, use `history(view="sync")` to retry verified uploads.
+Check `history(view="budget")` and verify that `recall` reports `scope=bank`
+for a known rule originating in another project. Compare `bank_number` and
+text across devices. Evidence and local edit numbers belong to the source.
+Check all three user hooks in Codex after moving from project-level hooks.
 Refresh any Obsidian export from its own client. Never copy SQLite files
 between active clients.
 

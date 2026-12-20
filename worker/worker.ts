@@ -22,9 +22,12 @@ WHERE EXISTS (SELECT 1 FROM grants WHERE project=?1 AND token_hash=?10)
 AND ?8 <= (SELECT cap FROM budgets WHERE period=?9)
   - (SELECT COALESCE(SUM(COALESCE(actual,reserve)),0) FROM rounds WHERE period=?9)
 AND NOT EXISTS (SELECT 1 FROM rounds WHERE project=?1 AND digest=?6 AND actual IS NULL)
-AND ((?3=1 AND ?8<=?7) OR (?3=2 AND EXISTS (
+AND ?8 + CASE WHEN ?3=2 THEN (
+  SELECT actual FROM rounds WHERE project=?1 AND review_id=?2 AND round=1
+) ELSE 0 END <= min(?7,coalesce((SELECT cap FROM budgets WHERE period='task'),?7))
+AND (?3=1 OR (?3=2 AND EXISTS (
   SELECT 1 FROM rounds WHERE project=?1 AND review_id=?2 AND round=1
-  AND model=?5 AND role=?4 AND ceiling=?7 AND actual+?8<=ceiling
+  AND model=?5 AND role=?4 AND ceiling=?7
   AND json_array_length(decisions)=?11 AND outcome IS NOT NULL)))
 ON CONFLICT DO NOTHING`;
 
@@ -77,6 +80,56 @@ async function lessons(db: D1Database, project: string, key: string, pin?: strin
   return reply({content:row.body});
 }
 
+// Resolve decisions at their source. Only domain and check text leave this function.
+async function bank(db: D1Database, key: string, lifecycle: boolean) {
+  if (!await db.prepare("SELECT 1 FROM bank_readers WHERE token_hash=?").bind(key).first())
+    return invalid(403);
+  const {results}=await db.prepare("SELECT rowid AS seq,project,id,body FROM review_notes ORDER BY rowid DESC")
+    .all<{seq:number;project:string;id:string;body:string}>();
+  const states=new Map<string,{value:string;seq:number}>();
+  const feedback=new Map<string,{revision:number;domain:string;text:string;seq:number}>();
+  const curated=[];
+  const digest=(value:unknown)=>sha256(new TextEncoder().encode(JSON.stringify(value)));
+  for (const {seq,project,id,body} of results) {
+    const {domain,evidence,lessons,summary}: {
+      domain:string;evidence:string;lessons:string[];summary:string
+    }=JSON.parse(body);
+    const prefix=project+"/";
+    if (!lessons.length) {
+      const state=/^reviewkit\/state\/([a-z0-9-]+)\/\d+$/.exec(summary);
+      if (state && !states.has(prefix+state[1])) states.set(prefix+state[1],{value:evidence,seq});
+      continue;
+    }
+    const confirm=await digest({domain,evidence,lessons,summary});
+    if (confirm.slice(0,16)!==id) return invalid(503);
+    const tag=/^reviewkit\/(verified|retired)\/([a-f0-9]{16})(?:\/(\d{1,12}))?$/.exec(summary);
+    if (tag && lessons.length===1 && lessons[0]) {
+      const revision=Number(tag[3] ?? Number(tag[1]==="retired"));
+      const origin=prefix+tag[2];
+      if (revision%2!==Number(tag[1]==="retired")) return invalid(503);
+      if ((feedback.get(origin)?.revision ?? -1)<revision)
+        feedback.set(origin,{revision,domain,text:lessons[0],seq});
+    } else curated.push({prefix,id,domain,lessons,confirm});
+  }
+  // A second source is not an explicit restore. Only the latest decision can revive a rule.
+  const rules=new Map<string,{domain:string;text:string;seq:number;retired:boolean}>();
+  function include(domain:string,text:string,seq:number,retired:boolean) {
+    const identity=domain+"/"+text;
+    if ((rules.get(identity)?.seq ?? -1)<seq) rules.set(identity,{domain,text,seq,retired});
+  }
+  for (const {revision,domain,text,seq} of feedback.values())
+    include(domain,text,revision ? seq : 0,revision%2===1);
+  for (const {prefix,id,domain,lessons,confirm} of curated) {
+    if (states.get(prefix+"note-"+id)?.value!==JSON.stringify(confirm)) continue;
+    for (const text of lessons) {
+      const state=states.get(prefix+"lesson-"+await digest(["note:"+id,text]));
+      include(domain,text,state?.seq ?? 0,!!state && state.value!=="false");
+    }
+  }
+  return reply([...rules.values()].filter(r=>!r.retired).map(({domain,text,seq})=>
+    lifecycle && seq ? {domain,text,restored:true} : {domain,text}));
+}
+
 export default {
   async fetch(request, env) {
     const {DB}=env;
@@ -86,10 +139,11 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     const [,project,action,id] =
-      /^\/projects\/([a-z0-9-]{1,64})\/(history|report|show|reserve|reserve-output|settle|respond|budget|memory|notes)(?:\/([a-f0-9]{16}|[a-f0-9]{64}))?$/.exec(path) ?? [];
+      /^\/projects\/([a-z0-9-]{1,64})\/(history|report|show|reserve|reserve-output|settle|respond|budget|memory|notes|bank)(?:\/([a-f0-9]{16}|[a-f0-9]{64}))?$/.exec(path) ?? [];
     if (!project) return invalid(404);
     if (!await DB.prepare("SELECT 1 FROM grants WHERE project=? AND token_hash=?").bind(project,key).first())
       return invalid(403);
+    if (action==="bank" && request.method==="GET" && !id) return bank(DB,key,url.searchParams.get("state")==="1");
     if (action==="memory") {
       if (id && id.length!==64) return invalid(404);
       if (request.method !== "GET") return invalid(405);
@@ -101,12 +155,13 @@ export default {
       const amounts = await DB.prepare(`
         SELECT COALESCE((SELECT cap FROM budgets WHERE period=?1),
                         (SELECT cap FROM budgets WHERE period='default'),0) AS cap,
+          (SELECT cap FROM budgets WHERE period='task') AS task,
           COALESCE(SUM(actual),0) AS spent,
           COALESCE(SUM(CASE WHEN actual IS NULL THEN reserve ELSE 0 END),0) AS held
-        FROM rounds WHERE period=?1`).bind(period).first<{cap:number;spent:number;held:number}>();
+        FROM rounds WHERE period=?1`).bind(period).first<{cap:number;task:number|null;spent:number;held:number}>();
       if (!amounts) return invalid(503);
-      const {cap,spent,held}=amounts;
-      return reply({period,limit_usd:cap/1e8,spent_usd:spent/1e8,held_usd:held/1e8,
+      const {cap,task,spent,held}=amounts;
+      return reply({period,limit_usd:cap/1e8,task_limit_usd:task===null?undefined:task/1e8,spent_usd:spent/1e8,held_usd:held/1e8,
         available_usd:Math.max(0,cap-spent-held)/1e8});
     }
     if (request.method === "GET" && action === "report" && !id) {
@@ -175,11 +230,34 @@ export default {
           || !Array.isArray(lessons) || lessons.length > 10 || !lessons.every(valid)
           || Object.keys(body).length !== 4) return invalid();
       const note = JSON.stringify({domain,summary,evidence,lessons});
-      const saved = await DB.prepare(`INSERT INTO review_notes(project,id,body) VALUES (?,?,?)
-        ON CONFLICT(project,id) DO NOTHING`).bind(project,id,note).run();
-      if (!saved.meta.changes && !await DB.prepare(
-          "SELECT 1 FROM review_notes WHERE project=? AND id=? AND body=?").bind(project,id,note).first())
-        return invalid(409);
+      const fingerprint=await sha256(new TextEncoder().encode(JSON.stringify({domain,evidence,lessons,summary})));
+      if (fingerprint.slice(0,16)!==id) return invalid();
+      // Serialize first publication across devices. Later revisions and curated
+      // notes have their own identities and must still be accepted.
+      const initial = lessons.length === 1 && typeof summary === "string"
+        && /^reviewkit\/verified\/[a-f0-9]{16}$/.test(summary);
+      const saved = await DB.prepare(`INSERT INTO review_notes(project,id,body)
+        SELECT ?1,?2,?3 WHERE ?4=0 OR NOT EXISTS (
+          SELECT 1 FROM review_notes WHERE
+          (project=?1 OR EXISTS (SELECT 1 FROM bank_readers WHERE token_hash=?5))
+          AND json_extract(body,'$.summary') GLOB 'reviewkit/verified/????????????????'
+          AND substr(json_extract(body,'$.summary'),20) NOT GLOB '*[^0-9a-f]*'
+          AND json_array_length(body,'$.lessons')=1
+          AND ((project=?1 AND json_extract(body,'$.summary')=json_extract(?3,'$.summary')) OR
+              (json_extract(body,'$.domain')=json_extract(?3,'$.domain') AND
+               json_extract(body,'$.lessons[0]')=json_extract(?3,'$.lessons[0]'))))
+        ON CONFLICT(project,id) DO NOTHING`).bind(project,id,note,Number(initial),key).run();
+      if (!saved.meta.changes) {
+        const existing = await DB.prepare("SELECT body FROM review_notes WHERE project=? AND id=?")
+          .bind(project,id).first<{body:string}>();
+        if (!existing && initial) {
+          const same=await DB.prepare(`SELECT 1 FROM review_notes WHERE project=?1
+            AND json_extract(body,'$.summary')=?2`).bind(project,summary).first();
+          if (same) return invalid(409);
+          return reply({duplicate:true,confirmed:id});
+        }
+        if (existing?.body !== note) return invalid(409);
+      }
       return reply({id});
     }
     const {round,digest,version} = body;
