@@ -76,7 +76,8 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
     def refresh(db, result):
         if memory and vault:
             try:
-                if sync_lessons and (result.get("scope") == "offline" or not cloud.load_bank(db, project)):
+                if sync_lessons and (result.get("scope") == "offline" or
+                                     not cloud.load_bank(db, project, refresh=result.get("sync") == "complete")):
                     result["snapshot_warning"] = "Bank offline. Kept previous snapshot."
                     return
                 if not db.in_transaction:
@@ -184,20 +185,20 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         return prepare(task, files, role, action, answer, model, mode, review_type, cache, fresh, blind, background)
 
     @server.tool()
-    def learn(lesson: str, domain: Literal["engineering", "finance"] = "engineering") -> dict[str, Any]:
-        """Propose one reusable rule from ordinary work. State when it applies, the decision and why
-        if known. Preserve exceptions. Skip test instructions, guesses, generic advice and private data.
-        Verify the rule separately with feedback using an observed outcome."""
+    def learn(lesson: str, domain: Literal["engineering", "finance"] = "engineering",
+              verification: str | None = None) -> dict[str, Any]:
+        """Save a reusable decision with its trigger, reason and exceptions. Include verification only
+        for an independent result already observed. This publishes confirmed guidance when sync is on.
+        Omit verification to propose locally. Skip guesses, private details and routine work."""
         if not memory:
             return dict(status="disabled")
         with closing(review.db_open()) as db:
             if sync_lessons:
                 cloud.load_bank(db, project)
-            db.execute("BEGIN IMMEDIATE")
-            with db:
-                result = review.propose(db, namespace, domain, lesson)
+            result = review.learn(db, namespace, domain, lesson, verification, publish=sync_lessons)
             if result["status"] == "proposed":
                 result["related"] = review.recall(db, namespace, lesson, domain, track=False)
+            if result["status"] in ("proposed", "activated", "pending") or result.get("sync") == "complete":
                 refresh(db, result)
             return result
 
@@ -241,6 +242,8 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
                 result = review.rate_recall(db, namespace, id, lesson_number, outcome)
                 refresh(db, result)
                 return result
+            if sync_lessons and outcome == "verified":
+                cloud.load_bank(db, project)
             result = review.feedback(db, namespace, id, outcome, verification, publish=sync_lessons)
             refresh(db, result)
             return result

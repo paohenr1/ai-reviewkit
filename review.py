@@ -53,6 +53,11 @@ def cli():
             s.add_argument("--answer", required=True, help="Answer JSON, optionally wrapped in an answer field")
     sub.add_parser("check-jev", help="Check the local TypeSafe key format offline")
     sub.add_parser("history")
+    cleanup = sub.add_parser("cleanup", help="Preview local evidence cleanup for one project")
+    cleanup.add_argument("--days", type=int, default=7, help="Keep at least seven days")
+    mode = cleanup.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="Remove eligible local evidence in this project")
+    mode.add_argument("--automatic", choices=("on", "off"), help="Configure daily cleanup for this local database")
     sub.add_parser("report", help="Summarize shared costs and finding outcomes by role and model")
     sub.add_parser("budget")
     sub.add_parser("connect").add_argument("origin", help="Create a device credential for this Worker")
@@ -97,11 +102,13 @@ def review_home():
     return Path(os.environ.get("REVIEW_HOME", Path.home() / ".local-review"))
 
 
-def db_open(home=None):
+def db_open(home=None, *, maintain=True):
     home = home or review_home()
     home.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(home / "history.sqlite3", isolation_level=None)
     db.executescript("""
+        CREATE TABLE IF NOT EXISTS retention(
+          id INTEGER PRIMARY KEY CHECK(id=1), days INTEGER NOT NULL CHECK(days>=7), last_run TEXT);
         CREATE TABLE IF NOT EXISTS reviews(
           id TEXT PRIMARY KEY, project TEXT, body TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS guidance(
@@ -151,6 +158,8 @@ def db_open(home=None):
     db.execute("UPDATE lessons SET shared=0 WHERE basis='reviewed_note' AND shared=1")
     db.execute("UPDATE candidates SET expires=datetime('now','+7 days') WHERE expires>datetime('now','+7 days')")
     db.execute("DELETE FROM candidates WHERE expires<=CURRENT_TIMESTAMP AND verification IS NULL")
+    if maintain and db.execute("SELECT 1 FROM retention WHERE last_run IS NOT date('now')").fetchone():
+        cleanup(db, None, None, apply=True)
     return db
 
 
@@ -224,7 +233,8 @@ def check_observation(db, project, lesson, evidence):
 
     observed = normalized(evidence)
     prior = db.execute("""SELECT text FROM lessons WHERE text IS NOT NULL
-                          AND (project=? OR (shared=1 AND retired IS NULL))""", (project,))
+                          AND (project=? OR (shared=1 AND retired IS NULL))
+                          UNION SELECT text FROM available_lessons WHERE project=? AND retired IS NULL""", (project, project))
     if not observed or observed == normalized(lesson) or any(observed == normalized(t) for t, in prior):
         raise ValueError("Describe an independent observation instead of repeating a lesson")
 
@@ -265,12 +275,28 @@ def propose(db, project, domain, text, origin=None):
     return dict(status="proposed", id=key)
 
 
+def learn(db, project, domain, lesson, verification, *, publish=False):
+    """Save an observed rule and its proof together, or leave an unverified proposal."""
+    db.execute("BEGIN IMMEDIATE")
+    with db:
+        result = propose(db, project, domain, lesson)
+        if verification is None or "id" not in result:
+            return result
+        origin = result["id"]
+        result = _apply_feedback(db, project, origin, "verified", verification, publish)
+    return dict(finish_feedback(db, project, origin, result), id=origin)
+
+
 def feedback(db, project, origin, outcome, verification, *, publish=False):
     if publish and not project.startswith("cloud:"):
         raise ValueError("Expected a cloud project")
     db.execute("BEGIN IMMEDIATE")
     with db:
         result = _apply_feedback(db, project, origin, outcome, verification, publish)
+    return finish_feedback(db, project, origin, result)
+
+
+def finish_feedback(db, project, origin, result):
     if result["status"] != "pending":
         return result
     try:
@@ -628,7 +654,7 @@ def matching_review(db, project, root, spec, checks):
     rows = db.execute("SELECT body FROM reviews WHERE project=? ORDER BY rowid DESC", (project,))
     for body, in rows:
         old = json.loads(body)
-        if len(old["rounds"]) != 1 or old["rounds"][0]["status"] != "complete":
+        if old.get("compacted") or len(old["rounds"]) != 1 or old["rounds"][0]["status"] != "complete":
             continue
         saved = old["spec"]
         if any(saved.get(k) != spec.get(k) for k in ("role", "mode", "files", "answer", "task", "action", "lesson_prompt")):
@@ -690,7 +716,7 @@ def summary(r):
                 error=pending.get("error"), client_request_id=pending.get("client_request_id"),
                 action=spec.get("action"), max_output_tokens=spec.get("max_output_tokens", 4096), memory=spec.get("memory"), blind=spec.get("blind", False), usage=usage_summary(r), cache=spec.get("cache", False), id=r["id"], mode=spec.get("mode", "manual"), routing=spec.get("routing"),
                 role=spec["role"], model=spec["model"],
-                round=len(r["rounds"]), status=pending["status"],
+                round=len(r["rounds"]), status=pending["status"], compacted=r.get("compacted", False),
                 spent_usd=sum(x.get("cost", 0) for x in r["rounds"]) / UNIT,
                 pending_reserve_usd=pending["reserve"]/UNIT if pending["status"] in ("pending", "in_flight") else 0,
                 uncertain_usd=(pending["reserve"]/UNIT if pending["status"] == "needs_reconciliation"
@@ -714,6 +740,66 @@ def outcome_report(db, project, record):
                 lessons=[dict(id=n, basis=basis, retired=retired) for n, basis, retired in promoted])
 
 
+def cleanup(db, project, days, *, apply=False):
+    """Keep the accounting record. Never infer settlement from age or a local result."""
+    db.execute("BEGIN IMMEDIATE" if apply else "BEGIN")
+    with db:
+        if project is None:
+            policy = db.execute("SELECT days FROM retention WHERE last_run IS NOT date('now')").fetchone()
+            if not policy:
+                return
+            days, = policy
+            db.execute("UPDATE retention SET last_run=date('now')")
+        if days < 7:
+            raise ValueError("Keep at least seven days for activity reporting")
+        report = dict(days=days, applied=apply, previews=0, proposals=0, bytes_removed=0)
+        rows = db.execute("""
+            SELECT id,project,body FROM reviews r WHERE (?1 IS NULL OR project=?1) AND created<datetime('now',?2)
+            AND json_array_length(body,'$.rounds')=1
+            AND NOT EXISTS (SELECT 1 FROM candidates WHERE project=r.project AND origin=r.id)
+            AND (json_extract(body,'$.rounds[0].status')='pending' OR (
+                json_extract(body,'$.spec.role')='develop'
+                AND json_extract(body,'$.rounds[0].status')='complete'
+                AND json_type(body,'$.rounds[0].result')='object'
+                AND datetime(json_extract(body,'$.rounds[0].started'))<datetime('now',?2)
+                AND datetime(json_extract(body,'$.rounds[0].completed_at'))<datetime('now',?2)))
+        """, (project, f"-{days} days")).fetchall()
+        for key, owner, body in rows:
+            record = json.loads(body)
+            item, = record["rounds"]
+            if item["status"] == "pending":
+                if set(item) != {"status","digest","reserve"} or "routing_attempt" in record:
+                    continue
+                report["previews"] += 1
+                if apply:
+                    db.execute("DELETE FROM reviews WHERE project=? AND id=?", (owner, key))
+                shorter = ""
+            else:
+                if not (item.get("cost") and item.get("usage") and item.get("cache_accounted")):
+                    continue
+                if owner.startswith("cloud:") and not item.get("settled"):
+                    continue
+                del item["result"]
+                for field in ("task", "files", "answer", "memory"):
+                    record["spec"].pop(field, None)
+                record["compacted"] = True
+                shorter = e.encode(record)
+                report["proposals"] += 1
+                if apply:
+                    db.execute("UPDATE reviews SET body=? WHERE project=? AND id=?", (shorter, owner, key))
+            report["bytes_removed"] += len(body.encode()) - len(shorter.encode())
+    return report
+
+
+def settle_review(db, project, record):
+    result = cloud.settle(project, record)
+    if record["spec"]["role"] == "develop" and result.get("settled") is True:
+        db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[0].settled',1)
+                      WHERE project=? AND id=? AND json_extract(body,'$.rounds[0].status')='complete'""",
+                   ("cloud:" + project, record["id"]))
+    return result
+
+
 def operate(db, root, a, transport=None, *, project=None):
     project = project or str(root)
     shared = getattr(a, "cloud", None)
@@ -721,6 +807,20 @@ def operate(db, root, a, transport=None, *, project=None):
         if shared:
             raise ValueError("Use --cloud alone for shared MCP projects")
         project = "mcp:" + a.mcp_project
+    if a.cmd == "cleanup":
+        if a.automatic:
+            if shared or getattr(a, "mcp_project", None):
+                raise ValueError("Automatic cleanup applies to this database. Omit the project ID.")
+            if a.automatic == "off":
+                db.execute("DELETE FROM retention")
+                return dict(automatic=False)
+            if a.days < 7:
+                raise ValueError("Keep at least seven days for activity reporting")
+            db.execute("""INSERT INTO retention(id,days) VALUES(1,?)
+                          ON CONFLICT(id) DO UPDATE SET days=excluded.days,last_run=NULL
+                          WHERE days!=excluded.days""", (a.days,))
+            return dict(automatic=True, days=a.days, scope="local database")
+        return cleanup(db, "cloud:" + shared if shared else project, a.days, apply=a.apply)
     if a.cmd == "memory":
         return review_memory.activation(db, "cloud:" + shared if shared else project, a)
     if a.cmd == "activity" and getattr(a, "include_d1", False):
@@ -908,7 +1008,7 @@ def operate(db, root, a, transport=None, *, project=None):
     domain = "finance" if spec["role"] == "finance" else "engineering"
     if a.cmd == "sync":
         db.commit()
-        result = cloud.settle(shared, r)
+        result = settle_review(db, shared, r)
         if r["rounds"][-1]["status"] == "needs_reconciliation":
             r["rounds"][-1]["status"] = "incomplete"
             save()
@@ -920,6 +1020,8 @@ def operate(db, root, a, transport=None, *, project=None):
     events = decision_history(r)
     if a.cmd == "show":
         return dict(r, responses=latest(events))
+    if r.get("compacted") and a.cmd in ("resume", "payload", "run"):
+        raise ValueError("Proposal expired. Accounting history is still available.")
     if not creating_review and not r["rounds"]:
         raise ValueError("Routing attempt has no review preview. Check TypeSafe usage before retrying.")
     if a.cmd == "resume" and r["rounds"][-1]["status"] == "complete":
@@ -1102,6 +1204,8 @@ def operate(db, root, a, transport=None, *, project=None):
         for number in lesson_ids:
             db.execute("INSERT INTO memory_events(project,kind,lesson_id) VALUES(?,'included',?)", (project, number))
         current.update(status="complete", result=result)
+        if spec["role"] == "develop":
+            current["completed_at"] = datetime.now(timezone.utc).isoformat()
     except Exception as exc:
         current.update(status="needs_reconciliation", error=type(exc).__name__)
         save()
@@ -1118,7 +1222,7 @@ def operate(db, root, a, transport=None, *, project=None):
     save()
     if shared:
         try:
-            cloud.settle(shared, r)
+            settle_review(db, shared, r)
         except (OSError, ValueError) as err:
             raise ValueError(f"Review completed locally. Retry sync {r['id']} without resending to OpenAI.") from err
     return dict(summary(r), result=result, responses=latest(events), candidate=candidate)
@@ -1152,7 +1256,7 @@ def main():
         e.typesafe_key()
         print(json.dumps({"format": "ok", "api_requests": 0}))
         return
-    db = db_open()
+    db = db_open(maintain=a.cmd != "cleanup")
     try:
         result = operate(db, a.project.resolve(strict=True), a)
         if a.cmd == "activity" and a.vault:

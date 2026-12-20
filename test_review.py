@@ -870,6 +870,64 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(self.command("code", "example.py", "--task", "Check addition", "--mode", "intelligent",
                                           "--approve-jev")["model"], "sol")
 
+    def test_cleanup_preserves_accounting_open_work_and_unconfirmed_settlements(self):
+        args = ["develop", "example.py", "--task", "Private detail", "--action", "design"]
+        preview = self.command(*args)
+        unused = self.preview()
+        reply = self.reply(self.command("payload", preview["id"]))
+        reply["output"][0]["content"][0]["text"] = encode(dict(summary="Private proposal", edits=[],
+            assumptions=[], limitations="Not run", checks=["Check sum"]))
+        result = self.execute(preview, transport=lambda _: reply)
+        db = review.db_open()
+        self.addCleanup(db.close)
+        key = preview["id"]
+        self.assertEqual(self.command("cleanup")["proposals"], 0)
+        db.execute("""UPDATE reviews SET created='2000-01-01'""")
+        self.assertEqual(self.command("cleanup")["proposals"], 0)
+        db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[0].started','2000-01-01',
+                      '$.rounds[0].completed_at','2000-01-02') WHERE id=?""", (key,))
+        db.execute("INSERT INTO candidates(project,origin,domain,lesson) VALUES(?,?,?,?)",
+                   (str(self.root.resolve()),key,"engineering","Check the sum"))
+        self.assertEqual(self.command("cleanup")["proposals"], 0)
+        db.execute("DELETE FROM candidates WHERE origin=?", (key,))
+        db.execute("UPDATE reviews SET project='cloud:books' WHERE id=?", (key,))
+        self.assertEqual(self.command("--cloud","books","cleanup","--apply")["proposals"], 0)
+        with patch.object(review.cloud,"request",return_value={"settled": True}):
+            self.command("--cloud","books","sync",key)
+        dry = self.command("--cloud","books","cleanup")
+        self.assertEqual((dry["proposals"],dry["previews"]), (1,0))
+        self.assertIn("Private proposal",db.execute("SELECT body FROM reviews WHERE id=?", (key,)).fetchone()[0])
+        applied = self.command("--cloud","books","cleanup","--apply")
+        self.assertEqual(applied, dict(dry, applied=True))
+        saved = db.execute("SELECT body FROM reviews WHERE id=?", (key,)).fetchone()[0]
+        self.assertNotIn("Private", saved)
+        self.assertEqual(review.summary(json.loads(saved))["spent_usd"], result["spent_usd"])
+        self.assertEqual(self.command("--cloud","books","cleanup","--apply")["bytes_removed"], 0)
+        self.assertEqual(self.command("show",unused["id"])["id"], unused["id"])
+        self.assertEqual(self.command("cleanup","--apply")["previews"], 1)
+        self.assertEqual(self.command("history"), [])
+        with self.assertRaises(ValueError):
+            self.command("cleanup","--days","1","--apply")
+
+    def test_automatic_cleanup_stays_local_and_preserves_unresolved_work(self):
+        key = self.preview()["id"]
+        db = review.db_open()
+        self.addCleanup(db.close)
+        db.execute("UPDATE reviews SET created='2000-01-01'")
+        for status in ("needs_reconciliation","in_flight","incomplete"):
+            db.execute("""INSERT INTO reviews SELECT ?,project,json_set(body,'$.rounds[0].status',?),created
+                          FROM reviews WHERE id=?""", (status,status,key))
+        self.assertEqual(len(self.command("history")), 4)
+        self.command("cleanup","--automatic","on")
+        self.assertEqual(len(self.command("history")), 3)
+        self.assertEqual({x[0] for x in db.execute("SELECT id FROM reviews")},
+                         {"needs_reconciliation","in_flight","incomplete"})
+        self.assertEqual(db.execute("SELECT last_run=date('now') FROM retention").fetchone(), (1,))
+        self.command("cleanup","--automatic","off")
+        key = self.preview()["id"]
+        db.execute("UPDATE reviews SET created='2000-01-01'")
+        self.assertEqual(self.command("show", key)["id"], key)
+
     def test_development_proposals(self):
         args = ["develop", "example.py", "--cache", "--task", "Correct the sum", "--action"]
         prefixes = []

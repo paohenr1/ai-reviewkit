@@ -131,7 +131,7 @@ python -B review_mcp.py --root examples --project-id demo
 | `delegate` | Prepare, reuse or submit a task within configured limits. |
 | `route` | Recommend a model without loading history, evidence or project memory. |
 | `inspect` | Preview a task or pass just its `id` to inspect the outgoing request. |
-| `learn` | Propose a reusable lesson without delegating work. |
+| `learn` | Save a rule with an observed result, or propose it locally without verification. |
 | `recall` | Retrieve relevant project lessons locally. |
 | `feedback` | Record the outcome of a delegation or verify a candidate lesson independently. |
 | `history` | List local summaries, inspect project learning with `view="memory"` or retrieve a pending response with `view="resume"` and its ID. Cloud clients can select `view` of `shared`, `budget` or `show` with an ID. |
@@ -241,19 +241,28 @@ an old lesson supplies no new evidence.
 Start the project MCP with `--memory`. A lesson can come from a verified fix,
 a correction or a design decision even if you never delegated the work.
 
-1. Call `learn(lesson="For collector reuse, invalidate on source input changes because unrelated edits leave the cached result valid.")`.
-   The default domain is `engineering`. Use `domain="finance"` for financial guidance.
-2. Inspect the returned ID and related lessons. Repeating a pending suggestion
-   returns its existing ID. An exact duplicate of an active or retired lesson
-   does not create a candidate. Resolve conflicting advice before verification.
-3. Call `feedback(id=ID, outcome="verified", verification="An unrelated edit preserved the cache. A changed source triggered a new read.")`
-   only after observing that result. Reject incorrect proposals. Leave
-   uncertain ones to expire. The server never runs a check on your behalf.
-4. Use `recall(task="Investigate collector cache invalidation")` for up to
-   three matches. Engineering recall includes active project regression
-   checks. Both domains search their own project guidance by topic words
-   first, then try local MiniLM if available when no words qualify.
-   The query is not stored. No model service or spending limit is required.
+When the agent has already checked the cause and outcome, it can save both
+in one call. The optional hook suggests this after a failed test command
+passes on a later attempt. The agent decides whether the observation supports
+a rule. A passing command alone cannot establish the cause.
+
+```python
+learn(
+    lesson="For collector reuse, invalidate on source changes because unrelated edits leave the cached result valid.",
+    verification="An unrelated edit preserved the cache. A changed source triggered a new read."
+)
+```
+
+Omit `verification` to keep a proposal local. Use `feedback` with its ID once
+the result is known. The default domain is `engineering`. Use `domain="finance"`
+for financial guidance. Repeating a pending suggestion returns its ID. A
+verified submission waits locally if D1 is unavailable. Startup and
+`history(view="sync")` retry it. Neither path needs another model call.
+
+Use `recall(task="Investigate collector cache invalidation")` for up to three
+matches. Engineering recall includes project regression checks. Both domains
+search the relevant bank or local guidance by topic words first, then try
+local MiniLM if available. The query stays local.
 
 Save a rule when it changes a future decision. Name the trigger, action
 and known reason. Keep exceptions that affect the decision. For example,
@@ -261,7 +270,7 @@ if a worker kept stale settings after a configuration change, check the
 running worker's effective settings before declaring success. A single
 incident gives too little evidence to require a restart after every edit.
 
-Describe the observed result separately in feedback. ReviewKit rejects a verbatim restatement
+Describe the observed result in the verification field. ReviewKit rejects a verbatim restatement
 as verification and treats a copied collection check as a duplicate.
 The caller still has to judge whether the observation supports the rule.
 
@@ -269,6 +278,34 @@ Keep lessons and verification summaries at most 600 characters each. Remove
 private data first. Pattern checks catch only some secrets. Verified guidance
 may be included in later model requests. With lesson synchronization enabled,
 verification also shares the lesson and evidence with the project.
+
+### Local evidence cleanup
+
+Preview eligible local records for a single project. Even with `--cloud`,
+cleanup works only on the local database.
+
+```powershell
+python -B review.py --cloud sample cleanup --days 7
+```
+
+Add `--apply` to remove eligible evidence once. To set a policy for all
+projects using the same local database, run one of these commands.
+
+```powershell
+python -B review.py cleanup --automatic on --days 7
+python -B review.py cleanup --automatic off
+```
+
+Automatic cleanup is off by default. It runs on the first normal database
+open each UTC day. Seven days is the minimum. It removes unused first-round
+previews with no routing attempt and clears the task, file list, memory
+context and result of old completed development proposals. A compacted
+record retains usage and billing details and cannot be reused.
+
+Review findings, open work, unconfirmed charges, pending lesson evidence and
+verified lessons stay intact. Cloud proposals require confirmed settlement.
+Older records without completion or settlement information stay intact.
+Byte counts measure the change in stored JSON, not space returned to the OS.
 
 ### Optional Codex reminders
 
