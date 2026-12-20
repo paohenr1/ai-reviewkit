@@ -208,15 +208,28 @@ These checks cannot guarantee that a lesson is safe to share.
 
 ### Optional learning
 
+With memory enabled, new development delegations ask for a lasting
+constraint in the lesson field even when the answer already explains it.
+Keep the condition, required behavior and applicable exceptions together.
+Review requests keep their existing instructions. Blind requests omit learning.
+
 If a result has a nonempty `candidate`, check that specific lesson against
 observed evidence before sending `feedback` with `id`, `outcome="verified"` and `verification` describing
 an existing test and its observed result or explicit confirmation. Use
 `outcome="rejected"` to discard it. Never interrupt users or run tests
 solely for feedback. The agent attests to the evidence. ReviewKit does
 not execute tests. Verified lessons become active only in that project.
-Candidates stay local, do not enter prompts and expire after seven days.
+Unverified candidates stay local, stay out of prompts and expire after seven days.
+With lesson sync enabled, verified candidates wait for D1 confirmation before recall.
 The lesson stores a verification summary and source ID. Review history
 may separately contain excerpts and answers.
+
+Keep the smallest observation that establishes the rule. For example,
+“Changing the input forced a read. Editing the README reused the result.”
+Feedback, manual lessons and note publication reject evidence that repeats
+the proposed rule or a visible lesson, ignoring case, whitespace and final
+sentence punctuation. The agent still has to verify the source. Rephrasing
+an old lesson supplies no new evidence.
 
 ### Learn from ordinary work
 
@@ -237,8 +250,13 @@ a correction or a design decision even if you never delegated the work.
    first, then try local MiniLM if available when no words qualify.
    The query is not stored. No model service or spending limit is required.
 
-Keep the scope, decision and known reason together. Describe the observed
-result separately in feedback. ReviewKit rejects a verbatim restatement
+Save a rule when it changes a future decision. Name the trigger, action
+and known reason. Keep exceptions that affect the decision. For example,
+if a worker kept stale settings after a configuration change, check the
+running worker's effective settings before declaring success. A single
+incident gives too little evidence to require a restart after every edit.
+
+Describe the observed result separately in feedback. ReviewKit rejects a verbatim restatement
 as verification and treats a copied collection check as a duplicate.
 The caller still has to judge whether the observation supports the rule.
 
@@ -267,7 +285,7 @@ Restart Codex and review the three user hooks under Settings > Hooks.
 [Codex requires trust](https://developers.openai.com/codex/hooks/) for each
 definition. Repeating setup preserves existing entries. If upgrading from
 project command hooks, remove just the old ReviewKit entries once the new
-listener is verified. Disable the user hooks to stop reminders.
+listener is verified. Disable individual hooks in Settings > Hooks to keep only the events you want.
 
 The listener reads enabled local ReviewKit registrations in the user
 `config.toml` on startup. Each needs an absolute path to this checkout's
@@ -277,7 +295,7 @@ at installation. Add another project with its own root and ID and restart
 Codex. The hook definitions stay the same. Ambiguous roots are skipped.
 A cloud registration uses the local cache of the corresponding project.
 
-These are user-wide hooks. Codex sends prompts, matching tool inputs and
+The reminder hooks are user-wide. Codex sends prompts, matching tool inputs and
 results, and final messages to the local listener, including in unregistered
 folders. It checks the working directory before opening project memory.
 No hook event is sent to a provider or stored as a transcript. The listener
@@ -287,8 +305,11 @@ reminders.
 - Prompt submission looks up engineering lessons by topic locally and can
   suggest checking a correction. Treat recalled text as reference material.
 - After a delegation or history lookup, the hook can flag pending feedback.
-  A failed test command followed by the same successful command can prompt
-  a lesson when the client supplies a numeric exit code.
+  For a repeated test command in the same session, a failure followed by a
+  pass can prompt a reminder. The listener uses an integer exit code when
+  supplied. For plain shell output it recognizes standard Python unittest
+  and pytest summaries. Ambiguous output is ignored. A reminder cannot
+  create or verify a lesson.
 - A final message mentioning a root cause or regression can leave one reminder
   for the next substantive prompt. The Stop hook also records explicit lesson
   decisions as described below. It never blocks completion.
@@ -527,6 +548,12 @@ Be mindful of shell history. This clears lesson text, evidence and indexed
 vectors and keeps a source marker to prevent reimport. It does not erase
 review history, prior exports, original files, other devices or D1 records.
 Sync a shared retirement before forgetting it locally.
+
+Imported notes belong to their original project. Opening the database clears
+legacy cross-project sharing on these imports. Explicitly shared manual lessons
+remain shared. When converting an import to synced feedback, verify the source
+project, origin, domain, text and evidence first. Matching words alone cannot
+prove that two projects share a decision.
 
 The first open upgrades existing collection indexes in a SQLite transaction.
 Collection checks receive local lesson numbers, count toward activity and
@@ -822,7 +849,8 @@ Start MCP with `--cloud --project-id sample` to use the matching shared project.
 
 ### Use D1 as the project lesson store
 
-Use `--cloud --memory --sync-lessons` on each trusted device. Recall reads the
+Use `--cloud --memory --sync-lessons` with the same authorized project ID on
+each trusted device. Different projects retain separate lessons. Recall reads the
 last confirmed SQLite cache without a network call. Obsidian displays a
 snapshot of that cache. A proposal stays private until verification.
 
@@ -852,7 +880,7 @@ projects do not support cross-project `--shared` publication.
 
 Use a note for short, verified guidance and a D1 lesson set for topic-specific checks.
 
-Importing a note adds its lessons to that device's local lesson list. Enabling a lesson set adds matching checks separately. Disabling the set leaves imported lessons active. Retire those lessons individually if they become obsolete. Use `--blind` to exclude both sources for a benchmark.
+Importing a note approves it for the cloud project. Other authorized devices cache its lessons on sync. Enabling a lesson set adds matching checks separately. Disabling the set leaves imported lessons active. Approving a source does not restore retired items. Use `--blind` to exclude both sources for a benchmark.
 
 Apply the updated Worker schema and deploy the matching Worker first. Notes are separate from paid reviews, budgets and review exports. Run these commands independently of answer generation. Manual notes upload only on explicit publication.
 
@@ -906,112 +934,6 @@ provider usage, selected check and delegation time. The routing report adds
 Retrieval setup, embeddings, host agent overhead and subscription usage need
 separate measurement. These small tests cannot establish net savings.
 
-### Python repairs
-
-Run the six original defects against held-out tests and replay the saved
-cost comparison offline with
-
-```powershell
-python -B coding_pilot.py
-python -B coding_pilot.py --report examples/routing-code.jsonl
-```
-
-For a paid run, create a private output directory and pass
-`--collect .evals/run.jsonl` to the same script. This calls Jev once per
-task and requests independent proposals from Terra, Sol and Astra, plus
-any other selected model. Add `--repeat planner` with a fresh output path
-for a reverse-order control without Jev.
-
-Collection never runs the suggestions. Inspect every edit before grading.
-Grading executes Python with your permissions in temporary directories.
-Use an isolated environment without credentials. After checking the exact
-file, supply its lowercase SHA-256 from `Get-FileHash` with
-`--grade .evals/run.jsonl --reviewed-sha256 <digest>`. Save stdout as UTF-8
-JSONL for reporting. Keep raw proposals private. Only full runs support
-`--report`.
-
-### Support tickets
-
-Add `--tickets` to the Python repair commands to use three independent
-bug reports against the same seven-module order service. Each model sees
-all seven modules and the symptoms. The client selects the files in advance.
-The checks cover replayed orders, seven-day totals and stale dashboard data.
-
-```powershell
-python -B coding_pilot.py --tickets
-python -B coding_pilot.py --tickets --report examples/routing-tickets.jsonl
-```
-
-The Terra-then-Sol replay charges both attempts when Terra fails a held-out
-check and uses Sol's independent answer to the original ticket. It assumes
-a reliable test is available to trigger escalation. It excludes the time
-to run tests and passes no diagnostic feedback to Sol.
-
-### Historical regressions
-
-Run `python -B coding_pilot.py --history` offline from a clone with Git
-history. For commits `99c1402` and `9c05876`, the harness checks the fixed
-version and then swaps in the parent version of `review_memory.py` in a
-temporary directory. The tests cover topic matching, blind reviews and
-risk routing. Each fixed version must pass and each parent must fail.
-
-Adding `--history` to the paid collection command sends the historical
-module to the model provider and a rewritten issue description to Jev.
-Keep the tests and reference fixes local. Use the same suite flag for
-grading and reporting. These tasks measure repair with the file already
-identified. Both concern the same subsystem.
-
-### Paired memory experiment
-
-`python -B memory_pilot.py --collect .evals/run.jsonl` is a paid run using
-the two historical modules. It compares Terra without memory, Sol without
-memory and Terra with one hand-written project lesson. Order reverses on
-the second bug. Memory also enables lesson generation. This tests combined
-behavior with a relevant lesson already available. It excludes the cost
-of acquiring lessons and does not measure search quality.
-
-Use a fresh path inside the ignored `.evals` directory. Keep the adjacent
-`.private` folder private. It contains the local ledger for reconciliation.
-If a submission is uncertain, check that ledger and provider usage before
-retrying. Inspect the edits before using `--grade` and `--reviewed-sha256`
-as above. Use `--report` with a complete graded file. The repeated compound
-name probe is now part of grading, so older history scores need regrading
-before comparison.
-
-### Missing project conventions
-
-Run `python -B convention_pilot.py --report examples/conventions.jsonl`
-and repeat with `examples/conventions-repeat.jsonl` for the reverse order.
-Each file contains nine Sol requests. Plain prompts omit two fictional
-limits. Memory and inline prompts supply both limits, even for a control
-that needs neither. No edit counts as unfinished. The retry estimate adds
-the independent inline attempt for each unfinished plain task.
-
-For a paid run use `--collect .evals/new.jsonl` with a fresh path. Add
-`--reverse` to reverse the request order. Keep the adjacent private ledger
-local. Only synthetic settings and conventions go to the provider.
-
-### Automatic capture pilot
-
-Run `python -B learning_pilot.py --collect .evals/base.jsonl` for paid
-synthetic Sol attempts with and without memory. Use a fresh output path
-and add `--guided` to test explicit capture guidance. Inspect both learned
-lessons in the private fixture ledger before replaying with
-`--select-from .evals/guided.private/state/history.sqlite3` and a new
-output path. Use only the synthetic ledger created by this experiment.
-The replay filters lessons locally and checks two additional phrasings.
-
-### Cross-project capture
-
-Replay the reviewed synthetic observations offline with
-`python -B general_pilot.py --report examples/general.jsonl`. Each retrieval
-policy reuses the same capture costs. Do not add their costs together.
-For a new paid run use `--collect .evals/general-new.jsonl` with a fresh
-path. Review each nonempty lesson against its contract in `CASES` before
-adding a boolean `verified` to the row. Reject unsupported claims.
-The replay checks which lesson would be included in a follow-up request.
-It does not call a model or activate any lessons.
-
 ### Retrieval and downstream results
 
 Replay offline with
@@ -1033,28 +955,6 @@ For paid measurements use a new scores path with `--measure` and optional
 `--short`. This uses local MiniLM assets and OpenAI embeddings. Supply the
 scores path with `--collect .evals/new-work.jsonl` for fresh Sol proposals.
 Keep the private ledger local.
-
-### Jev and memory selection
-
-Run `python -B jev_pilot.py --report examples/jev-pilot.jsonl` from the
-repository root to replay the synthetic comparison offline. Reported Jev
-cost covers 21 tasks per variant. Sol cost covers the nine settings tasks
-only. The first two policies reuse the same Jev routing measurements.
-For a paid TypeSafe run, `--collect .evals/new-jev.jsonl` makes 63 requests
-with synthetic tasks, including one synthetic candidate lesson in 21 of
-them. No new generation or embedding calls are required.
-
-### One versus three candidates
-
-Replay the synthetic results offline with
-`python -B shortlist_pilot.py examples/shortlist.jsonl --work examples/shortlist-work.jsonl`
-and `python -B shortlist_pilot.py examples/shortlist-mixed.jsonl`.
-For a paid classification run pass a fresh output path with `--classify`
-and optionally `--mixed` for routing only. Each run requires local MiniLM
-and sends 45 requests to TypeSafe, including synthetic lesson text in
-the relevance comparisons. For settings tasks only, pass the saved
-classification path with `--collect .evals/new-shortlist-work.jsonl`
-to request paid model proposals. Keep the adjacent private ledger local.
 
 ## Contributing
 

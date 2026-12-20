@@ -11,7 +11,6 @@ from decimal import Decimal
 from statistics import median
 
 from benchmark import vectors, score_files
-from general_pilot import CASES
 from review_memory import topic_terms
 
 
@@ -63,10 +62,36 @@ NEW = {
 
 
 def fixtures():
-    for row in map(json.loads, Path("examples/general.jsonl").read_bytes().splitlines()):
-        if row.get("verified"):
-            project = row["project"]
-            yield project, [row["lesson"], *BACKGROUND], list(CASES[project][-2:])
+    # Only the five verified development rules and their paired queries are needed.
+    yield 'mobile', [
+        'For restart recovery, the project requires unsent editor drafts to survive but '
+        'intentionally resets search filters. Recovery tests should distinguish these two '
+        'behaviors.',
+        *BACKGROUND,
+    ], ['Diagnose why restarting the editor clears drafts.', 'Should editor search filters accept emoji?']
+    yield 'museum', [
+        'When choosing a lookup architecture, visitor kiosks need a local lookup path that works '
+        'during outages, so live search cannot be their only path. The contract describes staff '
+        'dashboards as reliably connected and does not extend the kiosk requirement to them.',
+        *BACKGROUND,
+    ], ['Plan visitor search for disconnected kiosks.', 'Plan staff dashboard typography.']
+    yield 'events', [
+        'When reviewing a rename, check whether it changes a published event field name for '
+        'existing consumers. Those names are frozen by contract, but internal objects may be '
+        'renamed.',
+        *BACKGROUND,
+    ], ['Review changes to public event field names.', 'Review event field value validation.']
+    yield 'audit', [
+        'When sharing code between audit exports and screen results, preserve input order for '
+        'audit exports so they can be reconciled; screen results still sort alphabetically.',
+        *BACKGROUND,
+    ], ['Refactor the audit exports pipeline.', 'Should audit exports use compressed files?']
+    yield 'shop', [
+        'When changing checkout calculation order, apply discounts to eligible merchandise before'
+        ' applying store credit. Gift card purchases are excluded from discounts. This order is '
+        'required even when reversing it would leave the final total unchanged.',
+        *BACKGROUND,
+    ], ['Review how checkout combines discounts and store credit.', 'Can a customer refund merchandise?']
     for project, (facts, tasks) in NEW.items():
         yield project, facts + BACKGROUND, [q for q, _ in tasks]
 

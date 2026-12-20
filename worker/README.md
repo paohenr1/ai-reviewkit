@@ -13,6 +13,28 @@ npm test
 
 The test runs the TypeScript checks, starts a temporary Worker and D1 database, and uses Python to exercise two devices with synthetic OpenAI responses. It tests concurrent claims, settlement, project access, revocation, stale approvals and export.
 
+## Seven-day activity across devices
+
+The D1 operator can run the following read-only query. The view recalculates
+from existing project records at query time.
+
+```sql
+SELECT * FROM project_activity_7d ORDER BY project;
+```
+
+The window uses UTC creation times. Completed first rounds count once,
+with follow-up verifications separate. Spending includes settled incomplete
+rounds. Pending holds remain separate. Client counts refer to credentials
+per project and cannot be summed to count machines. Verified uploads count
+each project's first upload per lesson origin, excluding restores, curated
+collections and local copies. Upload time may differ from learning time.
+Keep this view restricted to the operator.
+
+For local usage, run [local_activity.sql](../local_activity.sql) read-only
+against each device's existing history database. Inclusions count lessons
+sent with work. Recall and explicit ratings are separate. Missing devices
+have unknown local totals. Neither query can count unobserved opportunities.
+
 ## Configure Cloudflare
 
 1. Create a D1 database and apply [schema.sql](schema.sql) through the D1 console or API.

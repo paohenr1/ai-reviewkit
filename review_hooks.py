@@ -71,6 +71,31 @@ def record_decisions(db, project, session, message):
             review.rate_recall(db, project, lookup, number, "useful" if str(number) in used else "ignored")
 
 
+def test_passed(command, response):
+    """Codex unified exec sends output text. Unknown summaries stay unrated."""
+    if isinstance(response, dict):
+        code = response.get("exit_code")
+        return code == 0 if type(code) is int else None
+    if not isinstance(response, str):
+        return None
+    tail = response[-1024:].rstrip().replace("\r\n", "\n")
+    if re.search(r"\bunittest\b", command):
+        result = re.search(r"(?m)^Ran [1-9]\d* tests? in \d+(?:\.\d+)?s\n\n"
+                           r"(OK|FAILED \([^\n]+\))\Z", tail)
+        if result:
+            return result[1] == "OK"
+    if re.search(r"\bpytest\b", command):
+        line = tail.rpartition("\n")[2].strip("= ")
+        result = re.fullmatch(r"([1-9]\d* [a-z]+(?:, [1-9]\d* [a-z]+)*) in \d+(?:\.\d+)?s", line)
+        if result:
+            states = {item.split()[1] for item in result[1].split(", ")}
+            if states & {"failed", "error", "errors"}:
+                return False
+            if states == {"passed"}:
+                return True
+    return None
+
+
 def handle(db, project, event):
     kind = event["hook_event_name"]
     session = event["session_id"]
@@ -106,18 +131,18 @@ def handle(db, project, event):
     elif kind == "PostToolUse":
         if event["tool_name"] == "Bash":
             command = event["tool_input"]["command"]
-            response = event["tool_response"]
-            if not isinstance(response, dict) or type(response.get("exit_code")) is not int:
-                return {}
             if not re.search(r"\b(pytest|unittest|vitest|test)\b", command):
                 return {}
+            passed = test_passed(command, event["tool_response"])
+            if passed is None:
+                return {}
             failed = ["failed-check", command]
-            if response["exit_code"] != 0:
+            if not passed:
                 review.first_notice(db, project, session, failed)
                 return {}
             key = review.e.fingerprint([project, session, failed])
             if db.execute("DELETE FROM recall_seen WHERE token=?", (key,)).rowcount:
-                messages.append("The same test command now passes. Consider a lesson only if the root cause is verified.")
+                messages.append("The same test command reports it now passes. Verify the result and root cause before considering a lesson.")
         elif not event["tool_name"].endswith(("__delegate", "__history")):
             return {}
     else:
@@ -158,7 +183,8 @@ def projects(config, adapter=None):
             continue
         root = root.resolve()
         key = ("cloud:" if "--cloud" in args else "mcp:") + project
-        roots[root] = None if root in roots else (name.replace("-", "_"), key)
+        home = Path(server.get("env", {}).get("REVIEW_HOME", review.review_home()))
+        roots[root] = None if root in roots or not home.is_absolute() else (name.replace("-", "_"), key, home)
     return roots
 
 
@@ -173,17 +199,17 @@ def dispatch(roots, event):
                 binding = roots[directory]
                 if not binding:
                     return {}
-                name, project = binding
+                name, project, home = binding
                 tool = event.get("tool_name", "Bash")
                 if tool != "Bash" and tool.replace("-", "_") not in {
                     f"mcp__{name}__delegate", f"mcp__{name}__history"
                 }:
                     return {}
-                with closing(review.db_open()) as db:
+                with closing(review.db_open(home)) as db:
                     return handle(db, project, dict(event, feedback_tool=f"mcp__{name}__feedback"))
             if (directory / ".git").exists() or (directory / ".codex" / "hooks.json").exists():
                 break
-    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, sqlite3.Error, ValueError, KeyError, IndexError, TypeError, AttributeError):
         return {}
     return {}
 
@@ -249,7 +275,7 @@ def main():
             path = Path(folder).resolve(strict=True)
             if not path.is_dir() or path in roots or not re.fullmatch("[a-z][a-z0-9-]{0,63}", name):
                 parser.error("Invalid or duplicate plugin project")
-            roots[path] = (name.replace("-", "_"), "mcp:" + name)
+            roots[path] = (name.replace("-", "_"), "mcp:" + name, review.review_home())
     else:
         config = read_config(home)
         roots = projects(config, args.adapter)

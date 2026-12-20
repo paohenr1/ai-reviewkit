@@ -2,6 +2,63 @@
 
 A useful bug report includes the command, Python version, expected result, and actual result. Use a small fictional input that reproduces the issue. Leave out API keys, review history, and real project files.
 
+## Working from two computers
+
+GitHub carries code and documentation. The shared D1 project carries synced
+lessons. Each checkout has its own settings, credentials, working tree and
+local history. Pulling code does not refresh a running MCP process.
+
+1. Read [the plan](PROJECT_PLAN.md) and check [open pull requests](https://github.com/paohenr1/ai-reviewkit/pulls).
+   Run `git status -sb`, `git fetch origin --prune` and `git branch -r`.
+   Check unmerged branches even when there is no pull request.
+2. For independent work, start from the latest shared baseline with
+   `git switch --no-track -c codex/your-task origin/main`. Use a separate
+   worktree if this checkout has unfinished work. Keep one active writer per
+   branch. If both computers need the same files, agree on the merge order.
+3. To continue a handoff, confirm the previous writer has pushed and stopped.
+   For a new local branch use `git switch --track origin/codex/your-task`.
+   For an existing one, switch to it and run `git merge --ff-only origin/codex/your-task`.
+   If histories diverge, inspect both sides before reconciling. Never discard
+   local work to make a pull succeed.
+4. Run the checks below. With permission, push the topic branch with
+   `git push -u origin HEAD`. Record the commit, checks, open questions
+   and next step in the pull request or handoff. A local commit alone
+   is invisible to the other computer.
+5. After merge, on each clean checkout run `git switch main` and
+   `git pull --ff-only origin main`. Reload affected services only when
+   their code or settings changed. Verify the running project's identity.
+
+For lesson exchange, configure both devices with the same authorized project
+ID and `--cloud --memory --sync-lessons`. Use `history(view="sync")` to
+exchange changes, then `history(view="memory")` to check the active result.
+Compare text and status across devices. Local record numbers can differ.
+Refresh any Obsidian export from its own client. Never copy SQLite files
+between active clients.
+
+If a checkout has an ignored `AGENTS.override.md`, include a pointer to
+the repository's [agent instructions](AGENTS.md) in that local override.
+
+## Retiring experiments
+
+Use a root-level Python file ending in `_pilot.py` for a temporary runner.
+Register it under **Active experiments** in [the plan](PROJECT_PLAN.md)
+with a specific decision that ends the experiment. Use the existing entries
+as examples. Name its tests by prefixing the runner name with `test_`.
+Keep runtime code and permanent tests independent of pilot imports.
+
+Run `python -B -m unittest test_maintenance` locally. The existing GitHub
+test job runs it through discovery. It checks the pilot list, static Python
+imports, orphaned pilot tests and pilot filenames in Markdown. Document
+each retained JSONL replay under `examples/` in Markdown. The check flags
+missing files and unreferenced outputs without reading their data. It cannot
+decide whether a research question has been answered. Review that condition
+when changing an experiment or adopting its result.
+
+When the condition is met, preserve the conclusion and its limitations,
+remove the runner, its entry and unused evidence, and update consumers.
+In the PR, identify removed work and explain any remaining temporary files.
+After merge, pull on each computer to remove tracked files there too.
+
 ## Run the tests
 
 From the repository root with Python 3.10 or newer, run the following command.

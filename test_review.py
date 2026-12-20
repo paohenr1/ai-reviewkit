@@ -15,9 +15,9 @@ class ReviewTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        env = patch.dict(os.environ, REVIEW_HOME=str(self.root / "state"))
-        env.start()
-        self.addCleanup(env.stop)
+        home = patch.object(review, "review_home", return_value=self.root / "state")
+        home.start()
+        self.addCleanup(home.stop)
         self.file = self.root / "example.py"
         self.file.write_text("total = 5", encoding="utf8")
 
@@ -439,7 +439,8 @@ class ReviewTest(unittest.TestCase):
 
     def test_dedicated_key_only(self):
         local = self.root / ".env.local"
-        with patch.object(review.e, "KEY_FILE", local), patch.dict(os.environ, OPENAI_API_KEY="unrelated"):
+        with patch.object(review.e, "KEY_FILE", local), patch.object(
+                os, "environ", dict(os.environ, OPENAI_API_KEY="unrelated")):
             for text in ["", "OPENAI_API_KEY="]:
                 local.write_text(text, encoding="utf8")
                 with self.assertRaises(ValueError):

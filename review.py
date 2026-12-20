@@ -93,8 +93,12 @@ def cli():
     return p.parse_args()
 
 
-def db_open():
-    home = Path(os.environ.get("REVIEW_HOME", Path.home() / ".local-review"))
+def review_home():
+    return Path(os.environ.get("REVIEW_HOME", Path.home() / ".local-review"))
+
+
+def db_open(home=None):
+    home = home or review_home()
     home.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(home / "history.sqlite3", isolation_level=None)
     db.executescript("""
@@ -139,6 +143,8 @@ def db_open():
             db.execute("ALTER TABLE recall_seen ADD COLUMN project TEXT NOT NULL DEFAULT ''")
     db.execute("DELETE FROM recall_seen WHERE created < datetime('now','-7 days')")
     review_memory.migrate_inline(db)
+    # Old note imports were globally visible outside their project's sync lifecycle.
+    db.execute("UPDATE lessons SET shared=0 WHERE basis='reviewed_note' AND shared=1")
     db.execute("UPDATE candidates SET expires=datetime('now','+7 days') WHERE expires>datetime('now','+7 days')")
     db.execute("DELETE FROM candidates WHERE expires<=CURRENT_TIMESTAMP AND verification IS NULL")
     return db
@@ -208,6 +214,17 @@ def private_note(text):
         text, re.I)
 
 
+def check_observation(db, project, lesson, evidence):
+    def normalized(value):
+        return " ".join(value.split()).casefold().rstrip(".!?")
+
+    observed = normalized(evidence)
+    prior = db.execute("""SELECT text FROM lessons WHERE text IS NOT NULL
+                          AND (project=? OR (shared=1 AND retired IS NULL))""", (project,))
+    if not observed or observed == normalized(lesson) or any(observed == normalized(t) for t, in prior):
+        raise ValueError("Describe an independent observation instead of repeating a lesson")
+
+
 def collection_duplicate(db, project, text):
     for number, check in db.execute("""SELECT id,text FROM project_lessons
             WHERE project=? AND basis='collection'""", (project,)):
@@ -271,11 +288,10 @@ def _apply_feedback(db, project, origin, outcome, verification, publish):
         return dict(status="no_candidate")
     result = dict(status="discarded")
     if outcome == "verified":
-        if " ".join(verification.split()).casefold() == row[1].casefold():
-            raise ValueError("Describe the observation supporting the lesson instead of repeating it")
         if not verification.strip() or len(verification) > 600 or private_note(verification):
             raise ValueError("Supply a short verification summary without private data")
         domain, lesson, queued = row
+        check_observation(db, project, lesson, verification)
         number = collection_duplicate(db, project, lesson)
         if number is None:
             duplicate = db.execute("SELECT id FROM lessons WHERE project=? AND domain=? AND text=?",
@@ -569,7 +585,7 @@ def matching_review(db, project, root, spec, checks):
         if len(old["rounds"]) != 1 or old["rounds"][0]["status"] != "complete":
             continue
         saved = old["spec"]
-        if any(saved.get(k) != spec.get(k) for k in ("role", "mode", "files", "answer", "task", "action")):
+        if any(saved.get(k) != spec.get(k) for k in ("role", "mode", "files", "answer", "task", "action", "lesson_prompt")):
             continue
         if saved.get("blind") or saved.get("memory") != spec.get("memory") or saved.get("learning") != spec.get("learning"):
             continue
@@ -676,6 +692,8 @@ def operate(db, root, a, transport=None, *, project=None):
             if not isinstance(note["lessons"], list) or not all(isinstance(v, str) and v.strip() and len(v) <= 1200
                     for v in [note["summary"],note["evidence"],*note["lessons"]]):
                 raise ValueError("Invalid note text")
+            for lesson in note["lessons"]:
+                check_observation(db, project, lesson, note["evidence"])
             return cloud.request(shared, "notes/" + e.fingerprint(note)[:16], note)
         if a.cmd in ("notes", "import-note"):
             notes = cloud.notes(shared)
@@ -765,6 +783,9 @@ def operate(db, root, a, transport=None, *, project=None):
         spec["blind"] = getattr(a, "blind", False)
         if hasattr(a, "learning"):
             spec["learning"] = a.learning and not spec["blind"]
+            # Reconstruct pre-upgrade payloads unchanged when resuming paid requests.
+            if a.cmd == "develop" and spec["learning"]:
+                spec["lesson_prompt"] = "constraint-v1"
         spec["memory"], checks = review_memory.select(db, project, spec)
         combined = (getattr(a, "lesson_ranker", None) is not None and a.cmd == "develop"
                     and mode == "intelligent" and spec.get("learning"))
@@ -875,6 +896,7 @@ def operate(db, root, a, transport=None, *, project=None):
                 return candidate
             db.commit()
             return feedback(db, project, candidate["id"], "verified", a.evidence, publish=True)
+        check_observation(db, project, a.text, a.evidence)
         number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
                              VALUES(?,?,?,?,?,?,?)""",
                             (project,domain,a.shared,r["id"],a.text,a.basis,a.evidence)).lastrowid
