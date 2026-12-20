@@ -120,6 +120,8 @@ def db_open(home=None):
           SELECT * FROM lessons l WHERE basis!='deleted' AND (basis!='collection' OR EXISTS (
             SELECT 1 FROM guidance g, json_each(g.body) item
             WHERE g.project=l.project AND json_extract(item.value,'$.number')=l.id));
+        CREATE TEMP VIEW available_lessons AS
+          SELECT id,project,domain,text,retired,shared FROM project_lessons;
         CREATE TABLE IF NOT EXISTS recall_seen(
           token TEXT PRIMARY KEY, project TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS memory_events(
@@ -467,7 +469,7 @@ class LessonRoutingError(Exception):
 
 
 def project_lessons(db, project, domain='engineering'):
-    rows = db.execute("""SELECT DISTINCT text FROM project_lessons
+    rows = db.execute("""SELECT DISTINCT text FROM available_lessons
                          WHERE project=? AND domain=? AND retired IS NULL
                          AND length(text) BETWEEN 1 AND 600 ORDER BY text""", (project, domain))
     return [text for text, in rows if text.strip() and not e.sensitive(text)]
@@ -511,7 +513,7 @@ def recall(db, project, task, domain, ranker=None, session=None, *, track=True, 
     task = task.strip()[:4000]
     pool = project_lessons(db, project, domain)
     useful = {text for text, in db.execute("""SELECT l.text FROM recall_results r
-        JOIN project_lessons l ON l.project=r.project AND l.id=r.lesson_id
+        JOIN available_lessons l ON l.project=r.project AND l.id=r.lesson_id
         WHERE r.project=? AND l.domain=? AND l.retired IS NULL AND r.outcome='useful'
         AND r.created>=datetime('now','-7 days')""", (project, domain))}
     chosen = relevant(task, pool, ranker, useful=useful)
@@ -532,7 +534,7 @@ def recall(db, project, task, domain, ranker=None, session=None, *, track=True, 
                     if not session or first_notice(db, project, session, text)]
         if receipt is not None and (selected or not session):
             lookup = uuid.uuid4().hex[:16]
-            numbers = [checks.get(text) or db.execute("""SELECT id FROM project_lessons
+            numbers = [checks.get(text) or db.execute("""SELECT id FROM available_lessons
                 WHERE project=? AND domain=? AND retired IS NULL AND text=? ORDER BY id DESC LIMIT 1""",
                 (project, domain, text)).fetchone()[0] for text in selected]
             max_id, = db.execute("SELECT coalesce(max(id),0) FROM lessons").fetchone()
@@ -619,11 +621,11 @@ def active_lessons(db, project, spec, checks):
             raise LessonRoutingError("Project lessons changed. Prepare a new request.")
         selected = spec.get("selected_lesson")
         choice = next((text for text in pool if e.fingerprint(text) == selected), None)
-        rows = db.execute("""SELECT id,text FROM lessons WHERE project=? AND domain='engineering'
+        rows = db.execute("""SELECT id,text FROM available_lessons WHERE project=? AND domain='engineering'
                              AND retired IS NULL AND text=? ORDER BY id DESC LIMIT 1""", (project, choice)).fetchall()
     else:
         domain = "finance" if spec["role"] == "finance" else "engineering"
-        rows = db.execute("""SELECT CASE WHEN project=? THEN id END,text FROM lessons
+        rows = db.execute("""SELECT CASE WHEN project=? THEN id END,text FROM available_lessons
             WHERE domain=? AND retired IS NULL AND (shared=1 OR project=?) ORDER BY id DESC LIMIT ?""",
             (project, domain, project, -1 if spec.get("learning") else 10)).fetchall()
     selected = {}
@@ -992,7 +994,7 @@ def operate(db, root, a, transport=None, *, project=None):
                 raise ValueError("Cloud pricing changed. Review the reservation before continuing.")
         current.update(status="in_flight", client_request_id=uuid.uuid4().hex,
                        started=datetime.now(timezone.utc).isoformat())
-        if getattr(a, "limits", None):
+        if getattr(a, "limits", None) or getattr(a, "shared_budget", False):
             current["delegation"] = {"lessons": len(lessons)}
         save()
     try:

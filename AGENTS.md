@@ -11,7 +11,7 @@ Coordinate before editing another computer's active branch.
 
 ## While working
 
-- Keep routing usable without memory. Preserve project isolation. Use the
+- Keep routing usable without memory. Pool verified guidance only. Keep evidence, proposals and checks private. Use the
   configured cloud project ID across devices. Local lesson numbers can differ.
 - Verify a lesson against a current source or observed result. Earlier
   guidance can suggest a check. It cannot establish the result.

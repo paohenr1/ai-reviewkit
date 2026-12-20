@@ -749,25 +749,11 @@ effective configuration after a settings change. A restart is only one
 possible remedy. Keep exact local limits and exceptions in their original
 context. Leave previously verified wording intact until reverified.
 
-**Storage proposal.** Keep one source record per verified rule, its
-evidence and lifecycle in the owning project. Keep the existing D1 sync
-destination, local SQLite replica and optional Markdown export. Treat
-sharing as a read permission. The [SQLite prototype](transfer_pilot.py)
-uses two temporary tables for trusted group membership and approval of a
-specific rule version. The reader sees only approved active engineering
-text, alongside its own rules. Editing, retiring or withdrawing permission
-removes the shared match. No destination copies or public pool are needed.
-The test supplies approvals in advance. It does not automate classification
-or require a user decision per task.
-
-For deployment, enforce both permissions in the Worker before returning
-text. Keep evidence, review IDs, project names and local checks private.
-Use an opaque, stable rule identifier and revision for attribution and
-revocation. Recheck access before use, binding the caller to the destination.
-When authorization cannot be confirmed, use project-only memory. Never
-reuse the current sync payload for pooled retrieval. It includes evidence.
-The older CLI `shared` flag also lacks a trusted group boundary.
-Obsidian export and external model access require separate permission.
+**Decision.** The synthetic prototype tested project groups and per-rule
+approval. We retired it after choosing one private bank for this operator.
+The Worker grants access by device and returns active verified rules across
+projects. Project-specific evidence and regression checks remain private.
+Worker integration tests cover access, approval, retirement and restoration.
 
 **Prior evidence.** The second threshold pilot reused 21 evaluation
 queries. Keyword overlap scored 15/21 and OpenAI small scored 16/21.
@@ -775,9 +761,7 @@ MiniLM scored 12/21 and OpenAI large scored 14/21. One net improvement
 on familiar queries was weak evidence. Transcript passage search has a
 different objective and should be reported separately.
 
-**New experiment.** Run `python -B transfer_pilot.py` with local MiniLM
-installed. Optional `--openai` sends only the [synthetic fixture](examples/transfer.json)
-for a billed embedding batch. Eight projects each retain a private fact.
+**Completed experiment.** Eight projects each retain a private fact.
 Each has one transferable example written as an incident and as a rule.
 Only one version is active per run. The next project in the fixture asks
 the transfer question. Each project also has a private fact question and

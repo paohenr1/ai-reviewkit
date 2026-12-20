@@ -213,10 +213,13 @@ async def check_execution(root, state):
         with patch.object(review.cloud, "request", side_effect=review.cloud.ReservationConflict("Hold")):
             assert (await shared.call_tool("delegate", args))[1]["status"] == "handoff"
             assert send.call_count == 1
-        def ledger(project, path, body):
+        shared = review_mcp.build_server(root, "billing", shared=True, shared_budget=True)
+        def ledger(project, path, body=None):
             assert project == "billing"
+            if path == "budget":
+                return {"limit_usd":100}
             if path.startswith("reserve-output/"):
-                assert body["ceiling"] == 100000000 and body["role"] == "code"
+                assert body["ceiling"] == 10000000000 and body["role"] == "code"
                 return {"reserve": 200*((body["bytes"]+16384)*2+10*24576)}
             assert path.startswith("settle/")
             assert body["actual"] == 300000 and body["result"] == dict(findings=[], verified=[])
@@ -226,7 +229,7 @@ async def check_execution(root, state):
         with patch.object(review.cloud, "request", side_effect=ledger) as remote:
             result = (await shared.call_tool("delegate", dict(role="code", files=["example.py"],task="Check sum")))[1]
             assert result["result"] == clean and result["candidate"] is None
-            assert remote.call_count == 2 and send.call_count == 2
+            assert remote.call_count == 3 and send.call_count == 2
         code, = await usage(shared)
         assert code["role"] == "code" and code["completed"] == 1
         assert (root / "example.py").read_text() == "total = 5"
@@ -250,7 +253,9 @@ async def check_sync(root, state):
         assert not (await server.call_tool("history", dict(view="memory")))[1]["active"]
         assert send.call_count == 1
 
-        def confirm(project, path, note):
+        def confirm(project, path, note=None):
+            if path == "bank":
+                return [dict(domain="finance", text=text), dict(domain="engineering", text="Check unit rounding.")]
             remote[proposal["id"]] = (0, note)
             return {"id": path.split("/")[1]}
 
@@ -261,6 +266,8 @@ async def check_sync(root, state):
                                               summary="reviewkit/verified/" + proposal["id"])
         assert text in (state / "vault" / "ReviewKit-cloud-publish-memory.md").read_text(encoding="utf8")
         with patch("memory_semantic.embeddings", side_effect=FileNotFoundError):
+            shared = (await server.call_tool("recall", dict(task="unit rounding")))[1]
+            assert shared["scope"] == "bank" and shared["lessons"] == ["Check unit rounding."]
             args = dict(task="quarterly heading fiscal dates")
             assert not (await server.call_tool("recall", args))[1]["lessons"]
             assert (await server.call_tool("recall", dict(args, domain="finance")))[1]["lessons"] == [text]

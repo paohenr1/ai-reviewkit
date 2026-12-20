@@ -465,7 +465,7 @@ class Learning(unittest.TestCase):
     def test_independent_review_reminder(self):
         app = self.root / "app"
         app.mkdir()
-        roots = {app.resolve(): ("example", self.project, self.root)}
+        roots = {app.resolve(): ("example", self.project, self.root, False)}
 
         def git(*args):
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",

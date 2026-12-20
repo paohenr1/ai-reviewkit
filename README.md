@@ -149,7 +149,12 @@ proposals. The calling agent applies edits and runs tests. Use `role` of
 
 ### Permissions and upgrades
 
-- To authorize automatic OpenAI submissions, append `--limits-usd 2 5 20`
+- For one monthly OpenAI budget across all devices and projects, use
+  `--cloud --shared-budget` (installer `-Cloud -SharedBudget`). Set the amount
+  once in D1. The Worker counts spending and outstanding holds together.
+  An optional D1 task cap covers the initial request and verification
+  together. There is no daily cap. TypeSafe is separate.
+- For local spending controls instead, append `--limits-usd 2 5 20`
   for example. This authorizes up to $2 per task, $5 per UTC day and $20 per
   UTC month for the local project namespace. The installer accepts
   `-LimitsUSD 2,5,20` for a new connection. Limits use conservative reservations
@@ -858,9 +863,15 @@ Start MCP with `--cloud --project-id sample` to use the matching shared project.
 ### Use D1 as the project lesson store
 
 Use `--cloud --memory --sync-lessons` with the same authorized project ID on
-each trusted device. Different projects retain separate lessons. Recall reads the
-last confirmed SQLite cache without a network call. Obsidian displays a
-snapshot of that cache. A proposal stays private until verification.
+each device. A device with bank access reads active verified lessons and
+approved notes across all projects automatically. Recall and delegation
+match the task locally by domain and relevance. The bank request sends no
+task or files. Only lesson text and domain travel across projects. Write
+lessons without private details because selected text can reach another
+project's configured model. Reviews, evidence, proposals, regression checks
+and Obsidian snapshots stay with their source. Manage retirements there.
+If the bank is unavailable, recall falls back to the local project cache.
+The recall response reports `scope` as `bank` or `local`.
 
 Verification sends the lesson, domain, origin and evidence summary to D1.
 Only confirmed lessons enter recall. If the network is down, verified
@@ -904,7 +915,7 @@ python review.py --cloud sample notes
 python review.py --cloud sample import-note ID --confirm FULL_FINGERPRINT
 ```
 
-Inspect the text returned by `notes` before approving a note for the project. Publishing identical content is safe to retry. Import records approval in D1 and caches lessons for the selected project and domain. New previews can use them without fetching notes again. Existing local-only reviews and other projects are unaffected. Reimport skips duplicates and retired lessons. Publishing revised text creates a separate note. Retire outdated lessons for the project with `python review.py --cloud sample retire NUMBER`.
+Inspect the text returned by `notes` before approving a note for the project. Publishing identical content is safe to retry. Import records approval in D1 and caches lessons for the selected project and domain. New previews can use them without fetching notes again. Bank readers can retrieve the approved text across projects. Reimport skips duplicates and retired lessons. Publishing revised text creates a separate note. Retire outdated lessons for the project with `python review.py --cloud sample retire NUMBER`.
 
 ## Benchmark delegation
 

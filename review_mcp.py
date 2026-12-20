@@ -55,7 +55,9 @@ def usage(db, project):
 
 
 def build_server(root: Path, project: str, shared=False, *, limits=None, memory=False, allow_jev=False,
-                 sync_lessons=False, jev_lessons=False, vault=None):
+                 sync_lessons=False, jev_lessons=False, vault=None, shared_budget=False):
+    if shared_budget and (not shared or limits):
+        raise ValueError("Shared budget requires --cloud and replaces --limits-usd")
     if jev_lessons and not (memory and allow_jev):
         raise ValueError("--jev-lessons requires --memory and --allow-jev")
     server = FastMCP("AI ReviewKit")
@@ -90,6 +92,8 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
 
     def execute(command, **arguments):
         with closing(review.db_open()) as db:
+            if sync_lessons and command in (*review.e.ROLES, "run", "payload", "resume") and not arguments.get("blind"):
+                cloud.load_bank(db, project)
             result = review.operate(db, root, argparse.Namespace(cmd=command, **arguments), project=namespace)
             if command == "activity" or (command in ("run", "resume") and result["status"] == "complete"):
                 refresh(db, result)
@@ -139,14 +143,19 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         Development defaults to temporary OpenAI background storage. Set background=false to opt out.
         If resume is returned, use history(view="resume", id=resume) instead of resubmitting.
         Only use feedback for evidence already observed. Explicit model bypasses routing."""
-        if not limits:
+        if not (limits or shared_budget):
             return dict(status="handoff", reason="Paid delegation disabled")
         try:
             draft = prepare(task, files, role, action, answer, model, mode, review_type, cache, False, False, background)
             if draft.get("reused"):
                 return draft
+            # D1 atomically checks remaining funds at reservation, including concurrent holds.
+            approval = (Decimal(str(cloud.request(project, "budget")["limit_usd"])) if shared_budget
+                        else Decimal(limits[0])/router.UNIT)
+            if approval <= 0:
+                return dict(status="handoff", reason="Shared budget disabled")
             return execute("run", id=draft["id"], confirm=draft["confirm"], limits=limits,
-                           approve_usd=Decimal(limits[0])/router.UNIT, cloud=project if shared else None)
+                           shared_budget=shared_budget, approve_usd=approval, cloud=project if shared else None)
         except review.LessonRoutingError as exc:
             return dict(status="handoff", reason=str(exc))
         except (review.BudgetExceeded, cloud.ReservationConflict) as exc:
@@ -186,12 +195,13 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
 
     @server.tool()
     def recall(task: str, domain: Literal["engineering", "finance"] = "engineering") -> dict[str, Any]:
-        """Find local lessons. lesson_numbers align with lessons. Rate known outcomes via feedback
+        """Find relevant lessons. lesson_numbers align with lessons. Rate known outcomes via feedback
         with id=lookup and lesson_number. For missed use an omitted number from history(memory)."""
         if not memory:
             return dict(status="disabled")
         with closing(review.db_open()) as db:
-            receipt = {}
+            pooled = sync_lessons and cloud.load_bank(db, project)
+            receipt = {"scope": "bank" if pooled else "local"}
             lessons = review.recall(db, namespace, task, domain, ranker, receipt=receipt)
             return dict(lessons=lessons, **receipt)
 
@@ -246,7 +256,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         if view == "memory":
             return execute("activity") if memory else dict(status="disabled")
         if view == "resume":
-            if not id or not limits:
+            if not id or not (limits or shared_budget):
                 raise ValueError("Resume requires a review ID and delegation enabled")
             return execute("resume", id=id, cloud=project if shared else None)
         if view == "local":
@@ -272,6 +282,7 @@ if __name__ == "__main__":
     parser.add_argument("--allow-jev", action="store_true", help="Allow separately billed TypeSafe classification")
     parser.add_argument("--jev-lessons", action="store_true",
                         help="Route development through Jev and allow sending up to three project lessons to TypeSafe")
+    parser.add_argument("--shared-budget", action="store_true", help="Authorize submissions under the D1 task and monthly caps")
     parser.add_argument("--limits-usd", nargs=3, type=dollars, metavar=("TASK", "DAY", "MONTH"),
                         help="Authorize OpenAI submissions within all three caps")
     args = parser.parse_args()
@@ -281,7 +292,7 @@ if __name__ == "__main__":
         from memory_semantic import preload_before_stdio
         preload_before_stdio()
     vault = os.getenv("REVIEWKIT_VAULT")
-    build_server(args.root.resolve(), args.project_id, args.cloud, limits=args.limits_usd,
+    build_server(args.root.resolve(), args.project_id, args.cloud, limits=args.limits_usd, shared_budget=args.shared_budget,
                  vault=Path(vault) if vault else None,
                  memory=args.memory, allow_jev=args.allow_jev, sync_lessons=args.sync_lessons,
                  jev_lessons=args.jev_lessons).run(transport="stdio")

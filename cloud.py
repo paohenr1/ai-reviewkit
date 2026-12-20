@@ -40,7 +40,7 @@ def request(project, action, data=None):
     req = urllib.request.Request(url, data=data,
         headers={"User-Agent": "AI-ReviewKit/1.0", "Authorization": "Bearer " + cfg["token"], "Content-Type": "application/json"})
     try:
-        with urllib.request.build_opener(engine.NoRedirect()).open(req, timeout=20) as response:
+        with urllib.request.build_opener(engine.NoRedirect()).open(req, timeout=3 if action == "bank" else 20) as response:
             return json.load(response)
     except urllib.error.HTTPError as err:
         if err.code == 409 and action.startswith("reserve"):
@@ -50,6 +50,33 @@ def request(project, action, data=None):
         if err.code >= 500:
             raise OSError(f"Cloud unavailable (HTTP {err.code})") from None
         raise ValueError(f"Cloud request stopped (HTTP {err.code})") from None
+
+
+def load_bank(db, project):
+    """Use one request-scoped snapshot. Never copy foreign evidence into local history."""
+    try:
+        rules = request(project, "bank")
+    except (OSError, ValueError):
+        return False
+    rows = []
+    for rule in rules:
+        domain, text = rule["domain"], rule["text"]
+        if domain in ("engineering", "finance") and 0 < len(text) <= 600 and not engine.sensitive(text):
+            number = 2**52 + int(engine.fingerprint([domain, text])[:13], 16)
+            rows.append((number, "cloud:" + project, domain, text))
+    db.executescript("""
+        CREATE TEMP TABLE bank(id INTEGER PRIMARY KEY, project TEXT, domain TEXT, text TEXT);
+        DROP VIEW temp.available_lessons;
+        CREATE TEMP VIEW available_lessons AS
+          SELECT id,project,domain,text,retired,shared FROM project_lessons
+          WHERE basis NOT IN ('feedback','synced','reviewed_note')
+          UNION ALL
+          SELECT coalesce(l.id,b.id),b.project,b.domain,b.text,NULL,0 FROM bank b
+          LEFT JOIN project_lessons l ON l.project=b.project AND l.domain=b.domain AND l.text=b.text
+          WHERE l.id IS NULL OR (l.basis IN ('feedback','synced','reviewed_note') AND l.retired IS NULL);
+    """)
+    db.executemany("INSERT INTO bank VALUES(?,?,?,?)", rows)
+    return True
 
 
 def notes(project):
