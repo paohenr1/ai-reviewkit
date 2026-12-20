@@ -2,6 +2,7 @@
 import argparse
 import os
 import sqlite3
+import sys
 from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
@@ -65,7 +66,10 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         if not (memory and shared):
             raise ValueError("Lesson sync requires --memory and --cloud")
         with closing(review.db_open()) as db:
-            cloud.sync_lessons(db, project)
+            try:
+                cloud.sync_lessons(db, project)
+            except OSError as exc:
+                print(f"Lesson sync offline, using cached lessons: {exc}", file=sys.stderr)
 
     def refresh(db, result):
         if memory and vault:
@@ -217,13 +221,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
                 result = review.rate_recall(db, namespace, id, lesson_number, outcome)
                 refresh(db, result)
                 return result
-            result = review.feedback(db, namespace, id, outcome, verification)
-            if sync_lessons and result["status"] == "activated":
-                try:
-                    cloud.sync_lessons(db, project)
-                    result["sync"] = "complete"
-                except (ValueError, OSError):
-                    result["sync"] = "pending"
+            result = review.feedback(db, namespace, id, outcome, verification, publish=sync_lessons)
             refresh(db, result)
             return result
 
@@ -233,7 +231,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         """List records, resume a response, or read shared history or budget.
         Use usage for seven days of delegation costs and outcomes by model and lesson inclusion.
         Use memory for active lessons, unverified candidates and seven days of local activity.
-        Use sync only to exchange verified feedback and retirements with an enabled cloud project."""
+        Use sync to retry queued verifications and refresh the cache from D1."""
         if view == "sync":
             if not sync_lessons:
                 return dict(status="disabled")
@@ -270,7 +268,7 @@ if __name__ == "__main__":
     parser.add_argument("--project-id", required=True)
     parser.add_argument("--cloud", action="store_true", help="Share project history and enforce the Worker cap")
     parser.add_argument("--memory", action="store_true", help="Use project lessons and collect local candidates")
-    parser.add_argument("--sync-lessons", action="store_true", help="Share verified feedback on this cloud project")
+    parser.add_argument("--sync-lessons", action="store_true", help="Use D1 as the verified lesson store for this project")
     parser.add_argument("--allow-jev", action="store_true", help="Allow separately billed TypeSafe classification")
     parser.add_argument("--jev-lessons", action="store_true",
                         help="Route development through Jev and allow sending up to three project lessons to TypeSafe")
@@ -279,7 +277,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.root.is_dir() or not args.project_id.strip():
         parser.error("Choose an existing project directory and a nonempty project ID")
-    import sys
     if args.memory and sys.platform == "win32":
         from memory_semantic import preload_before_stdio
         preload_before_stdio()

@@ -155,8 +155,19 @@ with tempfile.TemporaryDirectory() as tmp:
     guided = prompt()
     assert lesson in guided and case["check"] in guided
     imported = next(x for x in cli("activity")["active"] if x["text"] == case["check"])
+    from contextlib import closing
+    device("A")
+    with closing(review.db_open()) as db:
+        cloud.sync_lessons(db, "one")
+    assert {x["text"] for x in cli("activity")["active"]} >= {case["check"], lesson}
+    device("B")
     cli("retire", str(imported["number"]))
     assert case["check"] not in prompt()
+    device("A")
+    with closing(review.db_open()) as db:
+        cloud.sync_lessons(db, "one")
+    assert case["check"] in {x["text"] for x in cli("activity")["retired"]}
+    device("B")
     cli("restore", str(imported["number"]))
     assert case["check"] in prompt()
     for excluded in (prompt("--blind"), prompt(project="two")):
@@ -167,12 +178,14 @@ with tempfile.TemporaryDirectory() as tmp:
     cli("retire", str(cli("lessons")[0]["number"]))
     assert cli(*args) == {"imported":0}
     assert cli("lessons")[0]["retired"]
-    from contextlib import closing
     device("A")
     with closing(review.db_open()) as db:
+        cloud.sync_lessons(db, "one")
+        assert not review.review_memory.guidance(db, "cloud:one")[0]
+        assert lesson in {x["text"] for x in review.memory_activity(db, "cloud:one")["retired"]}
         db.execute("INSERT INTO candidates(project,origin,domain,lesson) VALUES(?,?,?,?)",
                    ("cloud:one", "a"*16, "engineering", "Check unit rounding"))
-        review.feedback(db, "cloud:one", "a"*16, "verified", "Rounding test passed")
+        review.feedback(db, "cloud:one", "a"*16, "verified", "Rounding test passed", publish=True)
         cloud.sync_lessons(db, "one")
         cloud.sync_lessons(db, "one")
     device("B")

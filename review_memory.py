@@ -264,10 +264,18 @@ def result(args, project, records, batch, write, pin):
 def index_collection(db, project, pin, cases):
     """Store text once. The collection holds only search data and local lesson references."""
     index = []
+    vectors = {entry["number"]: entry["vector"] for entry in guidance(db, project)[1]
+               if "vector" in entry} if cases and "source" in cases[0] else {}
     for case in cases:
         origin = f"collection:{case.get('archive', pin)}:{case['id']}"
         row = db.execute("SELECT id,basis,text FROM lessons WHERE project=? AND origin=?",
                          (project, origin)).fetchone()
+        if not row and "source" in case:
+            legacy = f"collection:{case['source']}:{case['id']}"
+            row = db.execute("SELECT id,basis,text FROM lessons WHERE project=? AND origin=?",
+                             (project, legacy)).fetchone()
+            if row:
+                db.execute("UPDATE lessons SET origin=? WHERE id=?", (origin, row[0]))
         if row:
             number, basis, text = row
             if basis == "deleted":
@@ -281,6 +289,9 @@ def index_collection(db, project, pin, cases):
         entry = dict(case, number=number)
         entry["text_digest"] = digest(entry.pop("check").encode())
         index.append(entry)
+    if index and all(entry["number"] in vectors for entry in index):
+        for entry in index:
+            entry.setdefault("vector", vectors[entry["number"]])
     save_index(db, project, pin, index)
 
 
@@ -300,9 +311,14 @@ def change_lesson(db, project, args):
         raise ValueError("Unknown lesson in this project")
     domain, text, basis, retired = row
     changing_status = (retired and args.cmd == "restore") or (not retired and args.cmd in ("retire", "supersede"))
-    if basis in ("feedback", "synced") and changing_status:
-        db.execute("""INSERT INTO lesson_versions VALUES(?,?)
-            ON CONFLICT(lesson_id) DO UPDATE SET revision=revision+1""", (args.number, 2 if retired else 1))
+    if args.cmd == "supersede":
+        if retired or args.number == args.replacement or not db.execute(
+                "SELECT 1 FROM project_lessons WHERE project=? AND id=? AND domain=? AND retired IS NULL",
+                (project, args.replacement, domain)).fetchone():
+            raise ValueError("Choose two distinct active lessons in this project and domain")
+    if changing_status and project.startswith("cloud:"):
+        import cloud
+        cloud.change_status(db, project, args.number, args.cmd != "restore")
     if args.cmd == "restore":
         db.execute("UPDATE lessons SET retired=NULL WHERE project=? AND id=?", key)
         db.execute("DELETE FROM replacements WHERE original=?", (args.number,))
@@ -323,13 +339,50 @@ def change_lesson(db, project, args):
         db.execute("DELETE FROM replacements WHERE original=? OR replacement=?", (args.number, args.number))
         return {"forgotten_locally": args.number}
     if args.cmd == "supersede":
-        if retired or args.number == args.replacement or not db.execute(
-                "SELECT 1 FROM project_lessons WHERE project=? AND id=? AND domain=? AND retired IS NULL",
-                (project, args.replacement, domain)).fetchone():
-            raise ValueError("Choose two distinct active lessons in this project and domain")
         db.execute("INSERT INTO replacements VALUES(?,?)", (args.number, args.replacement))
     db.execute("UPDATE lessons SET retired=coalesce(retired,CURRENT_TIMESTAMP) WHERE project=? AND id=?", key)
     return {"retired": args.number}
+
+
+def load_collection(pins, shared, file=None, semantic=False):
+    if not all(re.fullmatch("[a-f0-9]{64}", key) for key in pins):
+        raise ValueError("Expected a collection SHA-256")
+    if shared and file:
+        raise ValueError("Use the project's verified D1 lesson set without --file")
+    if not shared and (not file or len(pins) != 1):
+        raise ValueError("Supply one digest and --file for a local collection")
+    batch, origins, sources = {}, {}, {}
+    for key in pins:
+        if shared:
+            import cloud
+            data = cloud.request(shared, "memory/" + key)["content"].encode()
+            entries = lesson_set(data, key)
+            sources[key] = json.loads(data)["source"]
+        else:
+            _, entries = parse(file.read_bytes(), key)
+        for name, entry in entries.items():
+            if name in batch and batch[name] != entry:
+                raise ValueError("Conflicting case ID: " + name)
+            batch[name] = entry
+            origins.setdefault(name, key)
+    pin = pins[0] if len(pins) == 1 else digest(json.dumps(pins).encode())
+    cases, texts = [], []
+    for _, raw in batch.values():
+        case = json.loads(raw)
+        if case["status"] in ("confirmed", "corrected"):
+            item = {k: case[k] for k in ("id", "title", "category", "component", "check")}
+            item["archive"] = origins[case["id"]]
+            if shared:
+                item["source"] = sources[item["archive"]]
+            item["keywords"] = sorted(terms(case["finding"] + " " + case["expected"]))
+            cases.append(item)
+            if semantic:
+                texts.append(" ".join(case[k] for k in ("title", "finding", "check", "expected")))
+    if texts:
+        from memory_semantic import encode_cases
+        for item, vector in zip(cases, encode_cases(texts), strict=True):
+            item["vector"] = vector
+    return pin, cases
 
 
 def activation(db, project, args):
@@ -339,44 +392,17 @@ def activation(db, project, args):
         import cloud
         return cloud.request(args.cloud, "memory")
     if args.action == "disable":
+        if args.cloud:
+            import cloud
+            cloud.record(args.cloud, "collections", [], cloud.decisions(cloud.notes(args.cloud)))
         with db:
             db.execute("DELETE FROM guidance WHERE project=?", (project,))
     if args.action == "enable":
         pins = sorted(set(args.sha256))
-        if not all(re.fullmatch("[a-f0-9]{64}", key) for key in pins):
-            raise ValueError("Expected a collection SHA-256")
-        if args.cloud and args.file:
-            raise ValueError("Use the project's verified D1 lesson set without --file")
-        if not args.cloud and (not args.file or len(pins) != 1):
-            raise ValueError("Supply one digest and --file for a local collection")
-        batch, origins = {}, {}
-        for key in pins:
-            if args.cloud:
-                import cloud
-                data = cloud.request(args.cloud, "memory/" + key)["content"].encode()
-                entries = lesson_set(data, key)
-            else:
-                _, entries = parse(args.file.read_bytes(), key)
-            for name, entry in entries.items():
-                if name in batch and batch[name] != entry:
-                    raise ValueError("Conflicting case ID: " + name)
-                batch[name] = entry
-                origins.setdefault(name, key)
-        pin = pins[0] if len(pins) == 1 else digest(json.dumps(pins).encode())
-        cases, texts = [], []
-        for _, raw in batch.values():
-            case = json.loads(raw)
-            if case["status"] in ("confirmed", "corrected"):
-                item = {k: case[k] for k in ("id", "title", "category", "component", "check")}
-                item["archive"] = origins[case["id"]]
-                item["keywords"] = sorted(terms(case["finding"] + " " + case["expected"]))
-                cases.append(item)
-                if args.semantic:
-                    texts.append(" ".join(case[k] for k in ("title", "finding", "check", "expected")))
-        if texts:
-            from memory_semantic import encode_cases
-            for item, vector in zip(cases, encode_cases(texts), strict=True):
-                item["vector"] = vector
+        pin, cases = load_collection(pins, args.cloud, args.file, args.semantic)
+        if args.cloud:
+            import cloud
+            cloud.record(args.cloud, "collections", pins, cloud.decisions(cloud.notes(args.cloud)))
         db.execute("BEGIN IMMEDIATE")
         with db:
             index_collection(db, project, pin, cases)

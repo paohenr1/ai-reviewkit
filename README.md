@@ -537,8 +537,7 @@ database because older versions expect inline check text.
 
 ## Use verified checks in a review
 
-Activation is explicit per project and device. Import and download alone leave
-guidance off. For an offline example, run the following in this checkout.
+Local collections require explicit activation on each device. For an offline example, run the following in this checkout.
 Use the SHA-256 printed by the first command.
 
 ```sh
@@ -551,7 +550,7 @@ python review.py memory disable
 ```
 
 For shared reviews select compact D1 lesson sets by digest. Each successful
-activation replaces this device's index. Conflicting case IDs or a digest
+activation records the selection for the project in D1. Conflicting case IDs or a digest
 mismatch leave the previous selection intact. For local MCP projects use
 `--mcp-project ID` with the local file commands.
 
@@ -817,23 +816,37 @@ python review.py --cloud sample export ../sample-history.jsonl
 
 Use the same device and project directory for preview, verification and submission. When another computer revises a decision, rerun `verify ID` before submitting the second round. If settlement failed after a successful review, use `sync ID` on the original device to send the saved result without another OpenAI request. For shared requests with a confirmed response ID and verified usage, the client settles the cost even if the output is incomplete or invalid. The report counts these rounds as `incomplete` and excludes them from completed reviews and verifications. A missing result cannot be used as a clean review. If settlement fails, retry `sync ID` from the original device. Deploy the updated Worker before using incomplete settlement. A disconnect without usage leaves the reservation outstanding. Check provider records before correcting it. Never infer zero cost from a missing response.
 
-Cloudflare receives model and review metadata, a request fingerprint, costs, findings including quoted excerpts and source labels, and the decision timeline. Raw input files, the task, model credentials, unsent previews and lessons stay on the computer. Model-generated findings can still contain sensitive content. Keep exports private. JSONL exports contain one versioned record per submitted review. They exclude grants and are not database backups.
+Cloudflare receives model and review metadata, a request fingerprint, costs, findings including quoted excerpts and source labels, and the decision timeline. Raw input files, the task, model credentials and unsent previews stay on the computer. Verified cloud lessons are shared as described below. Model-generated findings can still contain sensitive content. Keep exports private. JSONL exports contain one versioned record per submitted review. They exclude grants and are not database backups.
 
 Start MCP with `--cloud --project-id sample` to use the matching shared project.
 
-### Synchronize verified feedback
+### Use D1 as the project lesson store
 
-Use `--cloud --memory --sync-lessons` on trusted devices for the same project.
-This opt-in exchanges local feedback lessons, their review IDs, domains,
-verification summaries and retirements through D1 project notes at server
-startup and after successful activation. It includes prior verified feedback
-for that project. Candidates and source files stay local. All project members
-can read these notes and supply verification. Only enable this in a trusted
-group. A failed upload reports `sync=pending` and retries at the next startup.
-Use `history(view="sync")` on an enabled client to retry or refresh its local copy. Feedback retirements
-and restores use increasing revisions so older copies cannot undo a newer
-decision. Update both clients before using restore. Published notes remain
-in D1. Collection and manually imported note decisions are device-local.
+Use `--cloud --memory --sync-lessons` on each trusted device. Recall reads the
+last confirmed SQLite cache without a network call. Obsidian displays a
+snapshot of that cache. A proposal stays private until verification.
+
+Verification sends the lesson, domain, origin and evidence summary to D1.
+Only confirmed lessons enter recall. If the network is down, verified
+candidates remain queued beyond the ordinary seven-day expiry. Startup and
+`history(view="sync")` retry them. Retirement and restoration require a
+current D1 revision and an online write. Refresh before retrying a stale edit.
+A refresh never uploads a cached lesson merely because it exists locally.
+Local recall ratings, private case evidence, replacement links and search
+vectors stay on the device.
+
+Cloud collection selection and reviewed-note approval apply to the project.
+The existing notes API stores these decisions as fingerprints with no lesson
+text. A new device with the same project and memory grants loads the approved
+content during sync. To migrate, first sync outstanding feedback with the
+previous client. Then update every device, re-enable the selected D1 sets
+by digest and confirm the intended reviewed notes once per project. Verify
+a fresh cache before retiring any old device. Keep private evidence backups.
+Avoid mixing older clients with this protocol.
+
+The manual `--cloud PROJECT lesson` command submits verified guidance and its
+evidence to that project. Use a local project for private lessons. Cloud
+projects do not support cross-project `--shared` publication.
 
 ### Share a reviewed summary
 
@@ -851,7 +864,7 @@ python review.py --cloud sample notes
 python review.py --cloud sample import-note ID --confirm FULL_FINGERPRINT
 ```
 
-Inspect the text returned by `notes` before importing on each device. Publishing identical content is safe to retry. Import adds lessons to the local cache for the selected cloud project and domain only. New previews can use them without fetching notes again. Existing local-only reviews and other projects are unaffected. Reimport skips duplicates and retired lessons. Publishing revised text creates a separate note. Retire outdated lessons on each device with `python review.py --cloud sample retire NUMBER`.
+Inspect the text returned by `notes` before approving a note for the project. Publishing identical content is safe to retry. Import records approval in D1 and caches lessons for the selected project and domain. New previews can use them without fetching notes again. Existing local-only reviews and other projects are unaffected. Reimport skips duplicates and retired lessons. Publishing revised text creates a separate note. Retire outdated lessons for the project with `python review.py --cloud sample retire NUMBER`.
 
 ## Benchmark delegation
 

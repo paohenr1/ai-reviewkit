@@ -129,6 +129,8 @@ def db_open():
         DELETE FROM memory_events WHERE created < datetime('now','-7 days');
     """)
     with db:
+        if not db.execute("SELECT 1 FROM pragma_table_info('candidates') WHERE name='verification'").fetchone():
+            db.execute("ALTER TABLE candidates ADD COLUMN verification TEXT")
         if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='max_lesson_id'").fetchone():
             db.execute("ALTER TABLE recall_results ADD COLUMN max_lesson_id INTEGER")
         if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='session_hash'").fetchone():
@@ -138,7 +140,7 @@ def db_open():
     db.execute("DELETE FROM recall_seen WHERE created < datetime('now','-7 days')")
     review_memory.migrate_inline(db)
     db.execute("UPDATE candidates SET expires=datetime('now','+7 days') WHERE expires>datetime('now','+7 days')")
-    db.execute("DELETE FROM candidates WHERE expires<=CURRENT_TIMESTAMP")
+    db.execute("DELETE FROM candidates WHERE expires<=CURRENT_TIMESTAMP AND verification IS NULL")
     return db
 
 
@@ -238,19 +240,32 @@ def propose(db, project, domain, text, origin=None):
     return dict(status="proposed", id=key)
 
 
-def feedback(db, project, origin, outcome, verification):
+def feedback(db, project, origin, outcome, verification, *, publish=False):
+    if publish and not project.startswith("cloud:"):
+        raise ValueError("Expected a cloud project")
     db.execute("BEGIN IMMEDIATE")
     with db:
-        return _apply_feedback(db, project, origin, outcome, verification)
+        result = _apply_feedback(db, project, origin, outcome, verification, publish)
+    if result["status"] != "pending":
+        return result
+    try:
+        cloud.sync_lessons(db, project.removeprefix("cloud:"))
+    except OSError:
+        return result
+    row = db.execute("SELECT id,retired FROM lessons WHERE project=? AND origin=?", (project, origin)).fetchone()
+    if not row:
+        return result
+    return dict(status="retired" if row[1] else "activated", lesson=row[0], sync="complete")
 
 
-def _apply_feedback(db, project, origin, outcome, verification):
+def _apply_feedback(db, project, origin, outcome, verification, publish):
     prior = db.execute("""SELECT id, retired FROM lessons WHERE project=? AND origin=?
                           AND basis IN ('feedback','synced','deleted')""", (project, origin)).fetchone()
     if prior:
         db.execute("DELETE FROM candidates WHERE project=? AND origin=?", (project, origin))
         return dict(status="retired" if prior[1] else "unchanged", lesson=prior[0])
-    row = db.execute("SELECT domain,lesson FROM candidates WHERE project=? AND origin=? AND expires>CURRENT_TIMESTAMP",
+    row = db.execute("""SELECT domain,lesson,verification FROM candidates
+                     WHERE project=? AND origin=? AND (expires>CURRENT_TIMESTAMP OR verification IS NOT NULL)""",
                      (project,origin)).fetchone()
     if not row:
         return dict(status="no_candidate")
@@ -260,7 +275,7 @@ def _apply_feedback(db, project, origin, outcome, verification):
             raise ValueError("Describe the observation supporting the lesson instead of repeating it")
         if not verification.strip() or len(verification) > 600 or private_note(verification):
             raise ValueError("Supply a short verification summary without private data")
-        domain, lesson = row
+        domain, lesson, queued = row
         number = collection_duplicate(db, project, lesson)
         if number is None:
             duplicate = db.execute("SELECT id FROM lessons WHERE project=? AND domain=? AND text=?",
@@ -268,6 +283,10 @@ def _apply_feedback(db, project, origin, outcome, verification):
             number = duplicate[0] if duplicate else None
         if number is not None:
             result = dict(status="duplicate", lesson=number)
+        elif publish or queued:
+            db.execute("UPDATE candidates SET verification=coalesce(verification,?) WHERE project=? AND origin=?",
+                       (verification, project, origin))
+            return dict(status="pending", sync="pending")
         else:
             number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
                 VALUES(?,?,0,?,?,'feedback',?)""",(project,domain,origin,lesson,verification)).lastrowid
@@ -308,7 +327,9 @@ def memory_activity(db, project):
         else:
             active.append(item)
     pending = [dict(origin=origin, text=text, expires=expires) for origin, text, expires in db.execute(
-        "SELECT origin,lesson,expires FROM candidates WHERE project=? AND expires>? ORDER BY expires", (project, now))]
+        """SELECT origin,lesson,CASE WHEN verification IS NULL THEN expires END
+           FROM candidates WHERE project=? AND (expires>? OR verification IS NOT NULL) ORDER BY expires""",
+        (project, now))]
     useful_rules = sum(1 for item in active + inactive
                        if item["basis"] in ("feedback", "synced") and item["ratings"].get("useful"))
     completed = dict(db.execute("""SELECT json_extract(body,'$.spec.role'),
@@ -379,7 +400,8 @@ def activity_markdown(report, wording=None):
             lines.extend(["", f"## {label} ({len(report[key])})", ""])
         for item in report[key]:
             if key == "pending":
-                lines.append(f"- {plain(item['text'])} (expires {item['expires']} UTC)")
+                state = f"expires {item['expires']} UTC" if item["expires"] else "waiting for D1"
+                lines.append(f"- {plain(item['text'])} ({state})")
             else:
                 successor = f" → lesson {item['replacement']}" if item["replacement"] else ""
                 lines.append(f"- Lesson {item['number']}{successor} · {plain(item['text'])}")
@@ -663,19 +685,11 @@ def operate(db, root, a, transport=None, *, project=None):
             if not item:
                 raise ValueError("Inspect notes and confirm the full fingerprint")
             note = item["note"]
-            if cloud.sync_tag(note):
-                raise ValueError("Use lesson sync for feedback records")
+            if cloud.sync_tag(note) or not note["lessons"]:
+                raise ValueError("Use lesson sync for internal records")
+            cloud.record(shared, "note-" + a.id, a.confirm, cloud.decisions(notes))
             db.execute("BEGIN IMMEDIATE")
-            count = 0
-            for lesson in note["lessons"]:
-                if db.execute("SELECT 1 FROM lessons WHERE project=? AND basis='deleted' AND origin=?",
-                              (project, "note:"+a.id+":"+e.fingerprint(lesson))).fetchone():
-                    continue
-                count += db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
-                    SELECT ?,?,0,?,?,'reviewed_note',? WHERE NOT EXISTS
-                    (SELECT 1 FROM lessons WHERE project=? AND domain=? AND text=?)""",
-                    (project,note["domain"],"note:"+a.id,lesson,note["evidence"],
-                     project,note["domain"],lesson)).rowcount
+            count = cloud.cache_note(db, project, item)
             db.commit()
             return dict(imported=count)
         if a.cmd in ("history", "budget", "report"):
@@ -853,6 +867,14 @@ def operate(db, root, a, transport=None, *, project=None):
             raise ValueError("Record verification evidence for a completed review")
         if project.casefold() in a.text.casefold() or "sk-proj-" in a.text:
             raise ValueError("Remove private details")
+        if shared:
+            if a.shared:
+                raise ValueError("Cloud lessons belong to one project. Omit --shared.")
+            candidate = propose(db, project, domain, a.text)
+            if "id" not in candidate:
+                return candidate
+            db.commit()
+            return feedback(db, project, candidate["id"], "verified", a.evidence, publish=True)
         number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
                              VALUES(?,?,?,?,?,?,?)""",
                             (project,domain,a.shared,r["id"],a.text,a.basis,a.evidence)).lastrowid

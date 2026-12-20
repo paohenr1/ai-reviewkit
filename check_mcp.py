@@ -38,7 +38,8 @@ async def check_route(root, state):
         case = json.loads(source.read_bytes())["cases"][0]
         del case["evidence"]
         data = json.dumps(dict(version=2, source="a"*64, cases=[case])).encode()
-        with patch.object(review.cloud, "request", return_value={"content":data.decode()}):
+        with patch.object(review.cloud, "request", return_value={"content":data.decode()}), \
+                patch.object(review.cloud, "notes", return_value=[]), patch.object(review.cloud, "publish"):
             with patch("sys.argv", ["review.py", "--cloud", "shared", "memory", "enable",
                                     hashlib.sha256(data).hexdigest()]):
                 db = review.db_open()
@@ -235,7 +236,8 @@ async def check_sync(root, state):
     import review_mcp
 
     text = "Check fiscal dates against the printed quarterly heading."
-    with patch.dict(os.environ, REVIEW_HOME=str(state)), patch("cloud.split_notes", return_value=({}, [])), \
+    remote = {}
+    with patch.dict(os.environ, REVIEW_HOME=str(state)), patch("cloud.split_notes", return_value=(remote, [])), \
             patch("cloud.request", side_effect=OSError("offline")) as send:
         server = review_mcp.build_server(root, "publish", shared=True, memory=True, sync_lessons=True,
                                          vault=state / "vault")
@@ -244,9 +246,15 @@ async def check_sync(root, state):
         proof = dict(id=proposal["id"], outcome="verified", verification="Crossed quarter was withheld.")
         result = (await server.call_tool("feedback", proof))[1]
         assert result["sync"] == "pending"
-        assert (await server.call_tool("feedback", proof))[1]["status"] == "unchanged"
+        assert result["status"] == "pending"
+        assert not (await server.call_tool("history", dict(view="memory")))[1]["active"]
         assert send.call_count == 1
-        send.side_effect = None
+
+        def confirm(project, path, note):
+            remote[proposal["id"]] = (0, note)
+            return {"id": path.split("/")[1]}
+
+        send.side_effect = confirm
         assert (await server.call_tool("history", dict(view="sync")))[1]["status"] == "synced"
         assert send.call_count == 2
         assert send.call_args.args[2] == dict(domain="finance", lessons=[text], evidence=proof["verification"],
