@@ -480,6 +480,21 @@ class Learning(unittest.TestCase):
         self.assertEqual(review.memory_activity(self.db, self.project)["week"]["recalls"], 1)
         self.assertNotIn("private-code", " ".join(self.db.iterdump()))
 
+    def test_linked_worktree_uses_only_the_registered_subdirectory(self):
+        repo, linked = self.root / "repo", self.root / "linked"
+        subprocess.run(["git", "init", str(repo)], capture_output=True, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                        "commit", "--allow-empty", "-m", "Baseline"], cwd=repo, capture_output=True, check=True)
+        subprocess.run(["git", "worktree", "add", "--detach", str(linked)], cwd=repo,
+                       capture_output=True, check=True)
+        for root in (repo, linked):
+            (root / "app").mkdir()
+        binding = ("example", self.project, self.root, False)
+        roots = {(repo / "app").resolve(): binding}
+        local = (linked / "app").resolve()
+        self.assertEqual(review_hooks._project(roots, local / "src"), (local, binding))
+        self.assertEqual(review_hooks._project(roots, linked.resolve() / "other"), (None, None))
+
     def test_independent_review_reminder(self):
         app = self.root / "app"
         app.mkdir()

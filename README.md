@@ -339,7 +339,9 @@ The listener reads enabled local ReviewKit registrations in the user
 `--memory`. For a wrapper, pass `--adapter /absolute/path/to/launcher.py`
 at installation. Add another project with its own root and ID and restart
 Codex. The hook definitions stay the same. Ambiguous roots are skipped.
-A cloud registration uses the local cache of the corresponding project.
+Linked Git worktrees share the registration for the same project subdirectory.
+Review reminders inspect the active worktree's changes. A cloud registration
+uses the local cache of the corresponding project.
 
 The reminder hooks are user-wide. Codex sends prompts, matching tool inputs and
 results, and final messages to the local listener, including in unregistered
