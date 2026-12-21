@@ -100,7 +100,7 @@ def test_passed(command, response):
 def substantial_change(root):
     """Count staged and unstaged edits without reading the patch into ReviewKit."""
     try:
-        # Git must not inherit the MCP listener’s busy stdin on Windows.
+        # Git must not inherit the MCP listenerâ€™s busy stdin on Windows.
         diff = subprocess.run(
             ["git", "diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "HEAD", "--", "."],
             cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=1, check=True,
@@ -235,27 +235,56 @@ def projects(config, adapter=None):
     return roots
 
 
+def _project(roots, path):
+    for directory in (path, *path.parents):
+        if directory in roots:
+            return directory, roots[directory]
+        if (directory / ".codex" / "hooks.json").exists():
+            break
+        if not (directory / ".git").exists():
+            continue
+
+        # Ask registered repositories about their worktrees, never trust a foreign .git pointer.
+        matches = []
+        for root, binding in roots.items():
+            repo = next((p for p in (root, *root.parents) if (p / ".git").exists()), None)
+            if repo is None:
+                continue
+            local = directory / root.relative_to(repo)
+            if not path.is_relative_to(local):
+                continue
+            try:
+                entries = subprocess.check_output(
+                    ["git", "worktree", "list", "--porcelain", "-z"], cwd=root,
+                    stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1,
+                ).decode().split("\0")
+            except (OSError, subprocess.SubprocessError, UnicodeError):
+                return None, None
+            if any(Path(line[9:]) == directory for line in entries if line.startswith("worktree ")):
+                matches.append((local, binding))
+        if len(matches) == 1:
+            return matches[0]
+        break
+    return None, None
+
+
 def dispatch(roots, event):
     try:
         path = Path(event["cwd"])
         if not path.is_absolute():
             return {}
         path = path.resolve(strict=True)
-        for directory in (path, *path.parents):
-            if directory in roots:
-                binding = roots[directory]
-                if not binding:
-                    return {}
-                name, project, home, sync = binding
-                tool = event.get("tool_name", "Bash")
-                if tool != "Bash" and tool.replace("-", "_") not in {
-                    f"mcp__{name}__delegate", f"mcp__{name}__history"
-                }:
-                    return {}
-                with closing(review.db_open(home)) as db:
-                    return handle(db, project, dict(event, root=directory, sync_lessons=sync, feedback_tool=f"mcp__{name}__feedback"))
-            if (directory / ".git").exists() or (directory / ".codex" / "hooks.json").exists():
-                break
+        directory, binding = _project(roots, path)
+        if not binding:
+            return {}
+        name, project, home, sync = binding
+        tool = event.get("tool_name", "Bash")
+        if tool != "Bash" and tool.replace("-", "_") not in {
+            f"mcp__{name}__delegate", f"mcp__{name}__history"
+        }:
+            return {}
+        with closing(review.db_open(home)) as db:
+            return handle(db, project, dict(event, root=directory, sync_lessons=sync, feedback_tool=f"mcp__{name}__feedback"))
     except (OSError, sqlite3.Error, ValueError, KeyError, IndexError, TypeError, AttributeError):
         return {}
     return {}
