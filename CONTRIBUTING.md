@@ -84,7 +84,7 @@ Tests use temporary databases and simulated API responses. No API key or paid re
 
 ## Refresh Windows dependencies
 
-After changing the MCP version in `requirements.in`, regenerate the Windows pins on Windows with `uv pip compile --python-version 3.14 --no-annotate --no-header requirements.in -o requirements.txt`. Verify the install in a clean checkout with `./install.ps1 -SkipCodex`. Run the [Worker tests](worker/README.md) for changes to reservations, pricing or shared history.
+After changing the MCP version in `pyproject.toml`, regenerate the Windows pins on Windows with `uv pip compile --python-version 3.14 --no-annotate --no-header pyproject.toml -o requirements.txt`. Verify the install in a clean checkout with `./install.ps1 -SkipCodex`. Run the [Worker tests](worker/README.md) for changes to reservations, pricing or shared history.
 
 ## Where to make a change
 
@@ -98,5 +98,5 @@ After changing the MCP version in `requirements.in`, regenerate the Windows pins
 With uv installed, run the following from the checkout. The first run downloads the SDK. The test launches local stdio sessions with temporary files and history. It checks that two checkouts can inspect the same preview, changed files invalidate the preview, and a different project cannot retrieve it.
 
 ```sh
-uv run --isolated --no-project --with mcp==1.30.0 python -B check_mcp.py
+uv run --isolated --no-project --with . python -B check_mcp.py
 ```

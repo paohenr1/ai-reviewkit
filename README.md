@@ -4,9 +4,31 @@ Estimate what a coding task could cost before sending it. ReviewKit is an
 open-source MCP server and Python CLI for model routing, cost previews and
 optional memory. Connect a coding agent or use the Python router on its own.
 
-**[Try it offline](#try-it-offline)** · [Watch the 45-second demo](examples/offline-demo.gif) · [Compare measured costs](RESEARCH.md)
+**[Install](#install)** · [Try it offline](#try-it-offline) · [Watch the 45-second demo](examples/offline-demo.gif) · [Compare measured costs](RESEARCH.md)
 
 [User guide](GUIDE.md) · [Codex plugin](PLUGIN.md) · [Data handling](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
+## Install
+
+With [uv](https://docs.astral.sh/uv/getting-started/installation/), Git and
+the Codex CLI installed, run this in a trusted project folder.
+
+```sh
+uv run --no-project https://raw.githubusercontent.com/paohenr1/ai-reviewkit/main/install.py
+```
+
+The [installer](install.py) runs from GitHub main. It installs the CLI and
+adds a global Codex connection that can read this folder. Start a new Codex
+session to use it. Paid delegation, memory, hooks and cloud sync stay off.
+
+**CLI only** (no Codex required)
+
+```sh
+uv tool install git+https://github.com/paohenr1/ai-reviewkit.git
+```
+
+Check either install with `ai-reviewkit route --task "Estimate a refactor"`.
+Expect `"alias": "sol"`. See [setup, upgrades and removal](GUIDE.md#install-with-uv).
 
 ## Try it offline
 

@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ai-reviewkit"
+version = "0.1.0"
+description = "Model routing, cost previews and optional verified memory for coding agents"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["mcp==1.30.0"]
+
+[project.urls]
+Repository = "https://github.com/paohenr1/ai-reviewkit"
+Documentation = "https://github.com/paohenr1/ai-reviewkit/blob/main/GUIDE.md"
+
+[project.scripts]
+ai-reviewkit = "ai_reviewkit.launch:cli"
+ai-reviewkit-mcp = "ai_reviewkit.launch:mcp"
+
+[tool.hatch.build]
+only-include = [
+    "launch.py", "review.py", "review_mcp.py", "review_hooks.py",
+    "review_memory.py", "reviewkit_router.py", "engine.py", "cloud.py",
+    "memory_preview.py", "memory_semantic.py", "setup_codex.py",
+]
+
+[tool.hatch.build.targets.wheel.sources]
+"" = "ai_reviewkit"
+
+[tool.hatch.build.targets.sdist]
+include = ["pyproject.toml", "LICENSE"]
