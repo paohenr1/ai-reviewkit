@@ -100,5 +100,5 @@ def check(folder):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix="reviewkit-test-") as folder:
+    with tempfile.TemporaryDirectory(prefix="rk-") as folder:
         check(Path(folder).resolve())
