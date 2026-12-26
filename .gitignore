@@ -8,6 +8,7 @@
 !/LICENSE
 !/requirements.txt
 !/pyproject.toml
+!/server.json
 !/.gitignore
 !/.gitattributes
 !/.github/

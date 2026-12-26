@@ -1,0 +1,40 @@
+name: Publish to MCP Registry
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency: mcp-registry
+
+jobs:
+  verify:
+    if: github.repository == 'paohenr1/infertrim' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify the published package and registry version
+        run: |
+          version=$(jq -r .version server.json)
+          python -m pip install "infertrim==$version"
+          python -I check_registry.py
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify and unpack the official publisher
+        run: |
+          curl -fsSL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.42/mcp-publisher_linux_amd64.tar.gz -o publisher.tar.gz
+          echo 'f4d61a0bff64fb829bb9be5baaa09e9d1fa3f63ada3f25d2017ce3a4109ba694  publisher.tar.gz' | sha256sum -c -
+          tar xzf publisher.tar.gz mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish

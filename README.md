@@ -39,6 +39,27 @@ Start a new Codex session and ask it to use InferTrim to estimate a task.
 Paid delegation, memory, hooks and cloud sync stay off by default.
 See [one-command setup, upgrades and removal](GUIDE.md#install-with-uv).
 
+## Connect another MCP client
+
+For a client that supports local stdio servers, add this entry to its MCP
+configuration. Replace the example path with a trusted project directory
+and choose a unique project ID. The first launch downloads InferTrim from PyPI.
+
+```json
+{
+  "mcpServers": {
+    "infertrim": {
+      "command": "uvx",
+      "args": ["infertrim", "mcp", "--root", "/absolute/path/to/bookstore", "--project-id", "bookstore"]
+    }
+  }
+}
+```
+
+Ask the agent to call `route` with 1,000 input tokens and 100 output tokens.
+The default configuration needs no API key. See [MCP tools](GUIDE.md#delegate-through-mcp)
+for permissions and optional services.
+
 ## Preview a sample review
 
 With Git and Python 3.10 or newer, run the sample from a source checkout.
