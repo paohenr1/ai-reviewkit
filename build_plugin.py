@@ -36,18 +36,18 @@ def build(output, projects):
             registered = review_hooks.read_config(home).get("mcp_servers", {})
             if (set(servers) | {review_hooks.SERVER}) & registered.keys():
                 raise ValueError("Existing server or listener. Omit --project to reuse your registrations.")
-    plugin = output / "reviewkit"
+    plugin = output / "infertrim"
     if output.exists() and any(output.iterdir()):
         raise ValueError("Choose a new or empty marketplace folder")
-    source = ROOT / "plugin/reviewkit"
+    source = ROOT / "plugin/infertrim"
     manifest = json.loads((source / "plugin.json").read_bytes())
     interface = manifest["extensions"]["com.openai"]["interface"]
     overlay = dict(manifest, interface=interface, skills="./skills/")
     del overlay["extensions"], overlay["$schema"]
-    for skill in ("get-started", "reviewkit-delegate"):
+    for skill in ("get-started", "infertrim-delegate"):
         target = plugin / "skills" / skill
         target.mkdir(parents=True)
-        folder = ROOT / "examples/delegate" if skill == "reviewkit-delegate" else source / "skills" / skill
+        folder = ROOT / "examples/delegate" if skill == "infertrim-delegate" else source / "skills" / skill
         shutil.copyfile(folder / "SKILL.md", target / "SKILL.md")
     if servers:
         args = ["-I", "-B", str(ROOT / "review_hooks.py"), "--serve"]
@@ -55,9 +55,9 @@ def build(output, projects):
             args.extend(["--project", name, str(root)])
         servers[review_hooks.SERVER] = dict(type="stdio", command=sys.executable, args=args)
         # Codex filters inherited variables when starting plugin servers.
-        if os.environ.get("REVIEW_HOME"):
+        if os.environ.get("INFERTRIM_HOME"):
             for server in servers.values():
-                server["env"] = {"REVIEW_HOME": str(Path(os.environ["REVIEW_HOME"]).resolve())}
+                server["env"] = {"INFERTRIM_HOME": str(Path(os.environ["INFERTRIM_HOME"]).resolve())}
         write(plugin / "mcp.json", {"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
                                      "mcpServers": servers})
         write(plugin / "hooks/hooks.json", {"hooks": {k:[v] for k,v in review_hooks.hooks().items()}})
@@ -65,8 +65,8 @@ def build(output, projects):
         overlay["hooks"] = "./hooks/hooks.json"
     # Codex 0.162 ignores the MCP and hook overlay when both manifests ship.
     write(plugin / ".codex-plugin/plugin.json", overlay)
-    write(output / ".agents/plugins/marketplace.json", dict(name="reviewkit-local", plugins=[
-        dict(name="reviewkit", source=dict(source="local", path="./reviewkit"),
+    write(output / ".agents/plugins/marketplace.json", dict(name="infertrim-local", plugins=[
+        dict(name="infertrim", source=dict(source="local", path="./infertrim"),
              policy=dict(installation="AVAILABLE", authentication="ON_INSTALL"), category="Productivity")]))
     return plugin
 

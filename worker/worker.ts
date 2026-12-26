@@ -106,13 +106,13 @@ async function bank(db: D1Database, key: string, lifecycle: boolean) {
     }=JSON.parse(body);
     const prefix=project+"/";
     if (!lessons.length) {
-      const state=/^reviewkit\/state\/([a-z0-9-]+)\/\d+$/.exec(summary);
+      const state=/^infertrim\/state\/([a-z0-9-]+)\/\d+$/.exec(summary);
       if (state && !states.has(prefix+state[1])) states.set(prefix+state[1],{value:evidence,seq});
       continue;
     }
     const confirm=await digest({domain,evidence,lessons,summary});
     if (confirm.slice(0,16)!==id) return invalid(503);
-    const tag=/^reviewkit\/(verified|retired)\/([a-f0-9]{16})(?:\/(\d{1,12}))?$/.exec(summary);
+    const tag=/^infertrim\/(verified|retired)\/([a-f0-9]{16})(?:\/(\d{1,12}))?$/.exec(summary);
     if (tag && lessons.length===1 && lessons[0]) {
       const revision=Number(tag[3] ?? Number(tag[1]==="retired"));
       const origin=prefix+tag[2];
@@ -251,12 +251,12 @@ export default {
       // Serialize first publication across devices. Later revisions and curated
       // notes have their own identities and must still be accepted.
       const initial = lessons.length === 1 && typeof summary === "string"
-        && /^reviewkit\/verified\/[a-f0-9]{16}$/.test(summary);
+        && /^infertrim\/verified\/[a-f0-9]{16}$/.test(summary);
       const saved = await DB.prepare(`INSERT INTO review_notes(project,id,body)
         SELECT ?1,?2,?3 WHERE ?4=0 OR NOT EXISTS (
           SELECT 1 FROM review_notes WHERE
           (project=?1 OR EXISTS (SELECT 1 FROM bank_readers WHERE token_hash=?5))
-          AND json_extract(body,'$.summary') GLOB 'reviewkit/verified/????????????????'
+          AND json_extract(body,'$.summary') GLOB 'infertrim/verified/????????????????'
           AND substr(json_extract(body,'$.summary'),20) NOT GLOB '*[^0-9a-f]*'
           AND json_array_length(body,'$.lessons')=1
           AND ((project=?1 AND json_extract(body,'$.summary')=json_extract(?3,'$.summary')) OR

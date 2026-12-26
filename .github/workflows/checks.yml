@@ -27,8 +27,8 @@ jobs:
         run: |
           python -m pip install .
           cd "$RUNNER_TEMP"
-          ai-reviewkit route --task "Estimate a refactor"
-          ai-reviewkit-mcp --help
+          infertrim route --task "Estimate a refactor"
+          infertrim-mcp --help
 
   windows:
     runs-on: windows-latest
@@ -45,8 +45,8 @@ jobs:
         run: |
           python -m pip install .
           Set-Location $env:RUNNER_TEMP
-          ai-reviewkit route --task "Estimate a refactor"
-          ai-reviewkit-mcp --help
+          infertrim route --task "Estimate a refactor"
+          infertrim-mcp --help
 
   worker:
     runs-on: ubuntu-latest
@@ -69,7 +69,7 @@ jobs:
 
   deploy:
     needs: [cli, windows, worker]
-    if: github.repository == 'paohenr1/ai-reviewkit' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'paohenr1/infertrim' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: worker-production
     concurrency:
@@ -101,6 +101,6 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          REVIEWKIT_D1_ID: ${{ secrets.REVIEWKIT_D1_ID }}
+          INFERTRIM_D1_ID: ${{ secrets.INFERTRIM_D1_ID }}
           BUDGET_RESET_UTC: ${{ secrets.BUDGET_RESET_UTC }}
         run: node deploy.mjs

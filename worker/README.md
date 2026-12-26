@@ -71,7 +71,7 @@ INSERT INTO budgets(period,cap) VALUES ('default',1000000000)
 ON CONFLICT(period) DO UPDATE SET cap=excluded.cap;
 ```
 
-4. From the repository root on each computer, run `python review.py connect https://YOUR-WORKER-HOST` once with your actual origin. The command creates a random device token in `~/.local-review/cloudflare.json` and prints only its SHA-256 hash. Keep the token file private. Give the operator the hash.
+4. From the repository root on each computer, run `python review.py connect https://YOUR-WORKER-HOST` once with your actual origin. The command creates a random device token in `~/.infertrim/cloudflare.json` and prints only its SHA-256 hash. Keep the token file private. Give the operator the hash.
 5. In D1, grant the hash access to a lowercase project slug. Replace both placeholders with your values.
 
 ```sql
@@ -90,7 +90,7 @@ active version IDs. The job verifies the code, traffic allocation and bindings.
 
 The `worker-production` GitHub environment allows only the `main` branch.
 Keep `CLOUDFLARE_API_TOKEN` as an environment secret scoped to editing the
-`ai-reviewkit` Worker. Store `CLOUDFLARE_ACCOUNT_ID`, `REVIEWKIT_D1_ID` and
+`infertrim` Worker. Store `CLOUDFLARE_ACCOUNT_ID`, `INFERTRIM_D1_ID` and
 `BUDGET_RESET_UTC` as environment secrets too so GitHub masks the account
 and binding values in logs. If the bindings differ, reconcile them before retrying the job.
 Apply any required D1 migrations separately before merging dependent code.

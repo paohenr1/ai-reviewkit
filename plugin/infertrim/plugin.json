@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "infertrim",
+  "version": "0.1.1",
+  "description": "Estimate API costs, route coding tasks and recall verified lessons.",
+  "author": {"name": "Henry Pao"},
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "InferTrim",
+        "developerName": "Henry Pao",
+        "shortDescription": "Model routing, cost estimates and memory",
+        "longDescription": "Check a proposed change, remember verified decisions and see which lessons helped. Use local project memory without an API key.",
+        "category": "Productivity",
+        "defaultPrompt": ["Show me what InferTrim remembers about this project.", "Preview a review of my changes without spending money.", "Help me save a verified lesson from this fix."]
+      }
+    }
+  }
+}

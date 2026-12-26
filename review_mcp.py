@@ -1,4 +1,4 @@
-"""ReviewKit MCP. Cloud delegates use the D1 budget."""
+"""InferTrim MCP. Cloud delegates use the D1 budget."""
 import argparse
 import os
 import sqlite3
@@ -13,7 +13,7 @@ from mcp.server.fastmcp import FastMCP
 import cloud
 from memory_semantic import LessonRanker
 import review
-import reviewkit_router as router
+import infertrim_router as router
 
 Role = Literal["develop", "code", "project", "finance"]
 Action = Literal["investigate", "design", "implement"]
@@ -54,7 +54,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         raise ValueError("Cloud projects use the D1 budget")
     if jev_lessons and not (memory and allow_jev):
         raise ValueError("--jev-lessons requires --memory and --allow-jev")
-    server = FastMCP("AI ReviewKit")
+    server = FastMCP("InferTrim")
     ranker = LessonRanker() if memory else None
     namespace = ("cloud:" if shared else "mcp:") + project
 
@@ -298,7 +298,7 @@ if __name__ == "__main__":
     if args.memory and sys.platform == "win32":
         from memory_semantic import preload_before_stdio
         preload_before_stdio()
-    vault = os.getenv("REVIEWKIT_VAULT")
+    vault = os.getenv("INFERTRIM_VAULT")
     build_server(args.root.resolve(), args.project_id, args.cloud,
                  vault=Path(vault) if vault else None,
                  memory=args.memory, allow_jev=args.allow_jev, sync_lessons=args.sync_lessons,

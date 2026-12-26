@@ -2,7 +2,7 @@
 
 ## Report a security issue
 
-Use [private vulnerability reporting](https://github.com/paohenr1/ai-reviewkit/security/advisories/new)
+Use [private vulnerability reporting](https://github.com/paohenr1/infertrim/security/advisories/new)
 when available. If the form is unavailable, ask the maintainer for a private
 channel without describing the issue publicly. Include the affected revision,
 a minimal synthetic example and the impact. Never include active credentials,

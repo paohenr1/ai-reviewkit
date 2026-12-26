@@ -1,4 +1,4 @@
-# ReviewKit user guide
+# InferTrim user guide
 
 [Quick start](README.md) · [Codex plugin](PLUGIN.md) · [Worker setup](worker/README.md) · [Data handling](SECURITY.md)
 
@@ -18,23 +18,24 @@ Replace uppercase placeholders with values from your own setup.
 
 ## Install with uv
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 For Codex, install the Codex CLI and open a terminal in the project you want
-ReviewKit to read. Review the [installer](install.py) before running it.
-This command runs code from the current main branch.
+InferTrim to read. Review the [installer](install.py) before running it.
+This command runs the installer from GitHub main and installs the latest
+InferTrim release from PyPI.
 
 ```sh
-uv run --no-project https://raw.githubusercontent.com/paohenr1/ai-reviewkit/main/install.py
+uv run --no-project https://raw.githubusercontent.com/paohenr1/infertrim/main/install.py
 ```
 
 The installer adds two commands to your uv tools and registers a **global**
 Codex MCP server rooted at this folder. Other Codex sessions can access that
 server. Use a trusted project directory. Start a new session and ask Codex
-to use ReviewKit's `route` tool to estimate a task. Delegation returns
+to use InferTrim's `route` tool to estimate a task. Delegation returns
 `handoff` until you configure a budget. Hooks, cloud sync, Jev and memory
 stay off. Append `--memory` during setup to enable local memory.
 
-For a folder called `Sample App`, the server name is `ai-reviewkit-sample-app`.
+For a folder called `Sample App`, the server name is `infertrim-sample-app`.
 Check it with `codex mcp list`. Rerunning setup preserves an identical connection.
 Use `--project-id another-app` for a different folder with the same name.
 To change a connection, inspect its settings first and remove it explicitly.
@@ -42,23 +43,23 @@ To change a connection, inspect its settings first and remove it explicitly.
 For the CLI and stdio server alone, run the following instead.
 
 ```sh
-uv tool install git+https://github.com/paohenr1/ai-reviewkit.git
+uv tool install infertrim
 ```
 
-If the shell cannot find `ai-reviewkit`, run `uv tool update-shell` and reopen
-the terminal. Use `ai-reviewkit` in place of `python review.py` and
-`ai-reviewkit-mcp` in place of `python -B review_mcp.py`. Examples with
+If the shell cannot find `infertrim`, run `uv tool update-shell` and reopen
+the terminal. Use `infertrim` in place of `python review.py` and
+`infertrim-mcp` in place of `python -B review_mcp.py`. Examples with
 relative paths require the checkout. To add another project, run
-`ai-reviewkit setup` in its folder. For hooks and cloud configuration,
+`infertrim setup` in its folder. For hooks and cloud configuration,
 follow the checkout instructions below.
 
-Upgrade with `uv tool upgrade ai-reviewkit`. To uninstall, remove each
+Upgrade with `uv tool upgrade infertrim`. To uninstall, remove each
 connection with `codex mcp remove SERVER_NAME`, then run
-`uv tool uninstall ai-reviewkit`. Your local history stays on disk.
+`uv tool uninstall infertrim`. Your local history stays on disk.
 
 ## Try a review offline
 
-Use Python 3.10 or newer from the root of this checkout. The CLI uses the standard library. You can preview requests and run tests without an API key. Run the scripts directly. The package named `reviewkit` on PyPI is a different project.
+Use Python 3.10 or newer from the root of this checkout. The CLI uses the standard library. You can preview requests and run tests without an API key. Run the scripts directly.
 
 Try the fictional earnings example. The answer claims revenue grew 20%. The source reports an increase from $100 million to $110 million. That's 10% growth.
 
@@ -75,7 +76,7 @@ Check the preview before submitting anything.
 The output allowance covers reasoning and visible output together. New requests
 allow 16,384 tokens for Luna and Terra, 24,576 for Sol and 32,768 for Astra.
 Existing previews keep their original allowance. Larger allowances increase
-reservations. ReviewKit calculates the final cost from reported usage.
+reservations. InferTrim calculates the final cost from reported usage.
 
 Replace `ID` with the returned ID to inspect the source, question, and model instructions.
 
@@ -89,12 +90,12 @@ python review.py history
 The CLI example above needs only Python. For a Codex connection, install Git, Python 3.14, PowerShell 7 and the Codex CLI. For a new checkout, run these commands once per computer. If you already cloned the repository, run only the installer from its root.
 
 ```powershell
-git clone https://github.com/paohenr1/ai-reviewkit.git
-Set-Location ai-reviewkit
+git clone https://github.com/paohenr1/infertrim.git
+Set-Location infertrim
 ./install.ps1
 ```
 
-The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `ai-reviewkit`. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. To use your own project instead, run `./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks` from the ReviewKit checkout. Choose your own directory and project ID. Local reminders work without an API key.
+The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `infertrim`. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. To use your own project instead, run `./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks` from the InferTrim checkout. Choose your own directory and project ID. Local reminders work without an API key.
 
 Use `./install.ps1 -SkipCodex` for tests without registration. To register a shared project, first follow the [shared ledger setup](worker/README.md), then run `./install.ps1 -ProjectId sample -Cloud` with your authorized project name. Cloud connections use the D1 budget automatically. Use the same project ID across devices for the same project. Choose a distinct ID for each different project.
 
@@ -202,7 +203,7 @@ Example arguments for `inspect` or `delegate` on the example project
 ```
 
 For development, supply `task`, `files` and an `action` of `investigate`,
-`design` or `implement`. The agent selects relative files. ReviewKit returns
+`design` or `implement`. The agent selects relative files. InferTrim returns
 proposals. The calling agent applies edits and runs tests. Use `role` of
 `code`, `project` or `finance` for independent reviews.
 
@@ -276,7 +277,7 @@ If a result has a nonempty `candidate`, check that specific lesson against
 observed evidence before sending `feedback` with `id`, `outcome="verified"` and `verification` describing
 an existing test and its observed result or explicit confirmation. Use
 `outcome="rejected"` to discard it. Never interrupt users or run tests
-solely for feedback. The agent attests to the evidence. ReviewKit does
+solely for feedback. The agent attests to the evidence. InferTrim does
 not execute tests. Verified lessons become active only in that project.
 Unverified candidates stay local, stay out of prompts and expire after seven days.
 With lesson sync enabled, verified candidates wait for D1 confirmation before recall.
@@ -331,7 +332,7 @@ the reusable rule is “When an operation consumes temporary credentials,
 require fresh credentials on retry to prevent an account switch.” Keep
 platform details only if the behavior depends on them.
 
-Describe the observed result in the verification field. ReviewKit rejects a verbatim restatement
+Describe the observed result in the verification field. InferTrim rejects a verbatim restatement
 as verification and treats a copied collection check as a duplicate.
 The caller still has to judge whether the observation supports the rule.
 
@@ -357,7 +358,7 @@ python -B review.py cleanup --automatic on --days 7
 python -B review.py cleanup --automatic off
 ```
 
-Automatic cleanup defaults to seven days when ReviewKit creates the retention
+Automatic cleanup defaults to seven days when InferTrim creates the retention
 table. Existing policies stay unchanged. If an earlier version already created
 an empty table, use the on command above to enable cleanup. An empty table
 can mean a prior opt-out. Cleanup runs on the first normal database
@@ -381,7 +382,7 @@ Windows installation, register a local project with memory enabled.
 ```
 
 For an existing connection, run the following with the Python environment
-that has ReviewKit installed.
+that has InferTrim installed.
 
 ```sh
 python -B review_hooks.py --install
@@ -390,16 +391,16 @@ python -B review_hooks.py --install
 If a server is scoped to a checkout's `.codex/config.toml`, include that
 registration with `--include-root C:\work\bookstore` during hook installation.
 The listener reads only the matching root and also discovers user-level
-ReviewKit registrations. Keep one listener. A user-level hook receives
+InferTrim registrations. Keep one listener. A user-level hook receives
 events from all workspaces and filters them locally before reading memory.
 
 Restart Codex and review the three user hooks under Settings > Hooks.
 [Codex requires trust](https://developers.openai.com/codex/hooks/) for each
 definition. Repeating setup preserves existing entries. If upgrading from
-project command hooks, remove just the old ReviewKit entries once the new
+project command hooks, remove just the old InferTrim entries once the new
 listener is verified. Disable individual hooks in Settings > Hooks to keep only the events you want.
 
-The listener reads enabled local ReviewKit registrations in the user
+The listener reads enabled local InferTrim registrations in the user
 `config.toml` on startup. Each needs an absolute path to this checkout's
 `review_mcp.py`, an absolute `--root`, a unique `--project-id` and
 `--memory`. For a wrapper, pass `--adapter /absolute/path/to/launcher.py`
@@ -425,7 +426,7 @@ reminders.
   and pytest summaries. Ambiguous output is ignored. A reminder cannot
   create or verify a lesson.
 - After a recognized test pass, the agent gets one nonblocking reminder per
-  prompt to consider an independent ReviewKit review if the registered Git
+  prompt to consider an independent InferTrim review if the registered Git
   root has at least 20 changed lines or two changed files. The count uses
   staged and unstaged changes against HEAD, excluding binary files, Markdown,
   plain text, reStructuredText and common lockfiles. Stage new files to count
@@ -447,7 +448,7 @@ returned guidance, not whether the guidance proved useful.
 
 An identical completed first-round review in the same local project returns `reused=true` with its original ID, findings, historical spending and zero new cost. The current payload including source contents, task, model, lessons and options must match. Intelligent mode checks the routing policy before reuse. Supply all relevant dependencies. Changed evidence requires another review. Use `--fresh` (MCP `fresh=true`) for a deliberately independent repeat. Shared usage and history do not copy the local result cache between machines.
 
-For development, use `develop --action investigate|design|implement` or MCP `delegate` with `role="develop"` and the corresponding `action`. Inspect the preview and submit through the CLI or the optional development tool. Each action is independent. Supply relevant prior conclusions in the task if needed. Only implementation can propose edits. Each replacement references a unique, non-overlapping fragment of a supplied file. Include the relevant test files. Inspect proposals locally before applying them and run your own checks. ReviewKit never writes or executes the proposed edits. Missing evidence can yield a proposal with no edits.
+For development, use `develop --action investigate|design|implement` or MCP `delegate` with `role="develop"` and the corresponding `action`. Inspect the preview and submit through the CLI or the optional development tool. Each action is independent. Supply relevant prior conclusions in the task if needed. Only implementation can propose edits. Each replacement references a unique, non-overlapping fragment of a supplied file. Include the relevant test files. Inspect proposals locally before applying them and run your own checks. InferTrim never writes or executes the proposed edits. Missing evidence can yield a proposal with no edits.
 
 Shared development requires the updated Worker. It records the action and accounting metadata. The proposal stays in local history. Development has no finding decisions or verification round. Use a separate code review for applied changes.
 
@@ -465,7 +466,7 @@ For CLI submissions inspect `payload ID` first. Remove credentials, personal
 data and anything you lack permission to share. File filters cannot detect
 every sensitive value. MCP `delegate` uses the same provider key.
 
-1. Check the model ID in the payload against your account's available models. To switch, create a new preview with `--model luna`, `--model terra`, `--model sol`, or `--model astra`. Check the configured rates in [reviewkit_router.py](reviewkit_router.py) against [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
+1. Check the model ID in the payload against your account's available models. To switch, create a new preview with `--model luna`, `--model terra`, `--model sol`, or `--model astra`. Check the configured rates in [infertrim_router.py](infertrim_router.py) against [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
 2. Create a private `.env.local` next to `review.py` containing one unquoted assignment, `OPENAI_API_KEY=your-key-here`. Replace the placeholder with your key. Blank lines and full lines starting with `#` are allowed. The CLI ignores shell credentials.
 3. Replace `ID`, `FINGERPRINT`, and `LIMIT` below with the preview ID, its `confirm` value, and the total USD amount you approve for this review, including verification.
 
@@ -478,13 +479,13 @@ The CLI compares estimated spending plus the next reservation to your limit for 
 ### Recover a disconnected request
 
 New development previews use background mode. Other reviews can opt in with
-`--background`. Check `background` in the preview before approval. ReviewKit keeps
+`--background`. Check `background` in the preview before approval. InferTrim keeps
 `store: false`, but [OpenAI temporarily stores background data](https://developers.openai.com/api/docs/guides/your-data)
 for roughly ten minutes with the default completion window. Use `--no-background`
 or set `background=false` in MCP `inspect` or `delegate` to use foreground mode. Existing
 previews keep their original settings.
 
-ReviewKit saves the response ID before polling. It retries interrupted reads,
+InferTrim saves the response ID before polling. It retries interrupted reads,
 never the submission. If the result is still pending after a short polling window,
 use the review ID in the returned `resume` field promptly. Use the original device,
 project, files and options, including `--cloud PROJECT` for shared work.
@@ -498,9 +499,9 @@ read again without a new charge.
 
 The cloud MCP server checks for interrupted settlements at startup, even
 with memory off. The CLI also checks before a cloud `run`. On the submitting
-device, ReviewKit compares the project's saved rounds with D1 history.
+device, InferTrim compares the project's saved rounds with D1 history.
 It needs a provider response ID and recorded usage that reproduces the saved
-cost within the reservation. When D1 already recorded that cost, ReviewKit
+cost within the reservation. When D1 already recorded that cost, InferTrim
 acknowledges it locally. Otherwise it retries settlement of the open hold.
 An incomplete result stays incomplete. Recovery never submits another
 model request. To retry one settlement immediately, use
@@ -549,9 +550,9 @@ outcome stands. Missing reports stay unknown. These labels work without
 memory and never activate lessons. The report cannot measure subscription
 usage avoided or establish whether a lesson caused a better result.
 
-AI ReviewKit stores history in `~/.local-review/history.sqlite3`. Set `REVIEW_HOME` to choose another directory. Projects are grouped by resolved directory path. Keep the database private. It can include filenames, questions, decisions, and source excerpts.
+InferTrim stores history in `~/.infertrim/history.sqlite3`. Set `INFERTRIM_HOME` to choose another directory. Projects are grouped by resolved directory path. Keep the database private. It can include filenames, questions, decisions, and source excerpts.
 
-After a completed review, save a rule you have verified with `python review.py lesson ID "Rule" --basis test --evidence "Test and observed result"`. Choose `test`, `independent`, or `user` according to how you checked the rule. AI ReviewKit records your evidence without running the test.
+After a completed review, save a rule you have verified with `python review.py lesson ID "Rule" --basis test --evidence "Test and observed result"`. Choose `test`, `independent`, or `user` according to how you checked the rule. InferTrim records your evidence without running the test.
 
 Ordinary memory-enabled MCP requests, CLI reviews, hooks and explicit recall include up
 to three matches. The first two matching archive checks take priority, then
@@ -590,8 +591,8 @@ The prompt hook numbers the lessons it shows. When explaining a decision
 in the final reply, the agent can start a line with either of these forms
 and the Stop hook records the rating locally.
 
-- ReviewKit #12 led me to compare file contents because timestamps can repeat.
-- I set aside ReviewKit #15 because this cache only holds immutable data.
+- InferTrim #12 led me to compare file contents because timestamps can repeat.
+- I set aside InferTrim #15 because this cache only holds immutable data.
 
 The first records `useful`, the second `ignored`. Use these only for an actual
 change or deliberate decision. No separate tool call is needed. A passing
@@ -620,13 +621,13 @@ The memory report shows counts per lesson and totals by outcome.
 useful at least once during that window. A rating is the caller's assessment.
 It cannot establish transfer across projects or prove an unreported miss.
 
-Use the same `REVIEW_HOME` as the server. For a local MCP project named
+Use the same `INFERTRIM_HOME` as the server. For a local MCP project named
 `billing`, run the following from a private directory with the path to
 `review.py` adjusted as needed.
 
 ```sh
 python review.py --mcp-project billing activity
-python review.py --mcp-project billing activity --markdown > ReviewKit-billing.md
+python review.py --mcp-project billing activity --markdown > InferTrim-billing.md
 ```
 
 Use `--cloud billing` instead for that device's local copy of a cloud
@@ -650,7 +651,7 @@ grants are required. Catalog entries describe the source, so an inactive or
 locally retired check can still appear there. Reading the catalog does not
 activate lessons. Refresh it on demand for each cloud project.
 
-To refresh the local project note automatically, set `REVIEWKIT_VAULT` on
+To refresh the local project note automatically, set `INFERTRIM_VAULT` on
 the memory-enabled MCP server to a private folder. Start a new session.
 Startup, completed requests, feedback and `history(view="memory")` refresh
 the note. This makes no additional model or cloud calls. After CLI changes,
@@ -661,7 +662,7 @@ Keep annotations in separate notes. Markdown is never read into model prompts.
 ### Manage lesson status
 
 Run `lessons` in the original project to find local lesson numbers. Use the
-same project flag and `REVIEW_HOME` for all commands. For example, with
+same project flag and `INFERTRIM_HOME` for all commands. For example, with
 two verified lessons in the same domain on this device, 19 can replace 12.
 
 ```sh
@@ -775,10 +776,10 @@ Read the task text before approving. The CLI sends it with a fixed classificatio
 
 ## Reuse the router in Python
 
-Place [reviewkit_router.py](reviewkit_router.py) on your Python 3.10+ import path. This example runs offline with the standard library.
+Place [infertrim_router.py](infertrim_router.py) on your Python 3.10+ import path. This example runs offline with the standard library.
 
 ```python
-from reviewkit_router import route, ScopePolicy, select_model
+from infertrim_router import route, ScopePolicy, select_model
 
 decision = route("Estimate a refactor", tokens=(1000, 100))
 print(decision["model"], decision["estimated_usd"])
@@ -795,7 +796,7 @@ If you want Jev to assign the scope, call `classify(task, api_key=key)` from the
 ## Search local review cases
 
 Use a private collection for findings and their supporting records. The CLI stores
-these separately in `memory.sqlite3` under `REVIEW_HOME` (default `~/.local-review`).
+these separately in `memory.sqlite3` under `INFERTRIM_HOME` (default `~/.infertrim`).
 The resolved project directory determines which records you see. The local commands below
 work offline and never add cases to model prompts, active lessons or cloud history.
 
@@ -865,11 +866,11 @@ text can describe different fixes or opposite outcomes. Inspect the original
 offsets before curating a lesson. The ordinary full-input cost estimate
 does not represent a charge for local inference.
 
-Install optional dependencies in the Python environment running ReviewKit
+Install optional dependencies in the Python environment running InferTrim
 with `python -m pip install onnxruntime==1.32.0 tokenizers==0.23.3`.
 From [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/1110a243fdf4706b3f48f1d95db1a4f5529b4d41)
 save `tokenizer.json` and `onnx/model_quint8_avx2.onnx` directly under
-`~/.cache/reviewkit/minilm/` and restart the MCP server. Both hashes are
+`~/.cache/infertrim/minilm/` and restart the MCP server. Both hashes are
 checked locally. On Windows, the server loads the installed inference libraries
 before starting its standard input reader to prevent an import hang.
 The first successful MiniLM load keeps the verified tokenizer and CPU
@@ -1012,7 +1013,7 @@ If two bank projects verify identical feedback, even under different categories,
 the first saved rule keeps its evidence and retirement status. Reconnecting
 with another copy cannot restore it. Use an explicit restore to reactivate
 the rule. Pending proposals with identical text in one project reuse the
-first proposal. ReviewKit collapses whitespace in proposals and preserves
+first proposal. InferTrim collapses whitespace in proposals and preserves
 case and punctuation. Similar wording still requires review. Before using
 `supersede`, check that the replacement preserves every trigger and exception.
 Existing source records keep their IDs and revision histories.

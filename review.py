@@ -13,8 +13,8 @@ import uuid
 import cloud
 import review_memory
 import engine as e
-import reviewkit_router as router
-from reviewkit_router import UNIT
+import infertrim_router as router
+from infertrim_router import UNIT
 
 
 def cli():
@@ -102,7 +102,7 @@ def cli():
 
 
 def review_home():
-    return Path(os.environ.get("REVIEW_HOME", Path.home() / ".local-review"))
+    return Path(os.environ.get("INFERTRIM_HOME", Path.home() / ".infertrim"))
 
 
 def db_open(home=None, *, maintain=True):
@@ -425,7 +425,7 @@ def activity_markdown(report, wording=None):
 
     wording = wording or {}
     project = report["project"].removeprefix("cloud:").removeprefix("mcp:")
-    title = " ".join(w.capitalize() for w in project.split("-")).replace("Marketdata", "Market Data").replace("Reviewkit", "ReviewKit")
+    title = " ".join(w.capitalize() for w in project.split("-")).replace("Marketdata", "Market Data").replace("Infertrim", "InferTrim")
     lines = [f"# {plain(title)}", ""]
     stamp = f"Updated {report['as_of_utc']} UTC"
     if "catalog" in report:
@@ -501,8 +501,8 @@ def write_snapshot(report, vault):
     slug = re.sub(r"[^A-Za-z0-9_-]+", "-", project).strip("-")[:64]
     kind = "catalog" if "catalog" in report else "memory"
     vault.mkdir(parents=True, exist_ok=True)
-    target = vault / f"ReviewKit-{slug}-{kind}.md"
-    prefix = f"<!-- ReviewKit {e.fingerprint(project)} "
+    target = vault / f"InferTrim-{slug}-{kind}.md"
+    prefix = f"<!-- InferTrim {e.fingerprint(project)} "
     if target.exists():
         previous = target.read_text(encoding="utf8")
         if previous.startswith(prefix):
@@ -511,7 +511,7 @@ def write_snapshot(report, vault):
             saved, _, marker = previous.removesuffix("\n").rpartition("\n")
         if marker != prefix + e.fingerprint(saved) + " -->":
             raise ValueError("Snapshot was edited. Move the existing note before refreshing.")
-    edits = vault / ".reviewkit-wording.json"
+    edits = vault / ".infertrim-wording.json"
     wording = json.loads(edits.read_text(encoding="utf8")) if edits.exists() else {}
     if not isinstance(wording, dict) or not all(isinstance(v, str) and v.strip() for v in wording.values()):
         raise ValueError("Expected a mapping of original text to display text")

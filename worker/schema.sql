@@ -58,7 +58,7 @@ WITH work AS (
 ), learned AS (
   SELECT project, count(*) AS verified_uploads FROM first_sync
   WHERE uploaded>=datetime('now','-7 days')
-    AND tag GLOB 'reviewkit/verified/????????????????'
+    AND tag GLOB 'infertrim/verified/????????????????'
     AND substr(tag,20) NOT GLOB '*[^0-9a-f]*'
   GROUP BY project
 ), projects AS (

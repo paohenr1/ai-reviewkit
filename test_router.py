@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from reviewkit_router import MODELS, UNIT, ScopePolicy, classify, select_model
+from infertrim_router import MODELS, UNIT, ScopePolicy, classify, select_model
 
 
 class RouterTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(post.call_count, 3)
 
     def test_route_without_project(self):
-        from reviewkit_router import route
+        from infertrim_router import route
         result = route("Estimate a task", tokens=(1000, 100))
         self.assertEqual((result["alias"], result["model"], result["estimated_usd"]),
                          ("sol", "gpt-6.2-sol", 0.003))

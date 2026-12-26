@@ -8,7 +8,7 @@ import re
 import urllib.error
 import urllib.request
 
-from reviewkit_router import MODELS, NoRedirect
+from infertrim_router import MODELS, NoRedirect
 
 OUTPUT = {"luna": 16384, "terra": 16384, "sol": 24576, "astra": 32768}
 LESSON_STANDARD = ("Keep one decision that would change a future action. State when it applies, "

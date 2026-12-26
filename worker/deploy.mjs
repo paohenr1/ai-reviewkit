@@ -3,11 +3,11 @@ import { setTimeout as wait } from "node:timers/promises";
 
 export async function deploy(source, env, request = fetch) {
   const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token,
-    REVIEWKIT_D1_ID: database, BUDGET_RESET_UTC: reset } = env;
+    INFERTRIM_D1_ID: database, BUDGET_RESET_UTC: reset } = env;
   if (!account || !token || !database || !reset || !source.trim()) {
     throw new Error("Missing production configuration or Worker build");
   }
-  const url = `https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/ai-reviewkit`;
+  const url = `https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/infertrim`;
   async function api(path, body) {
     const response = await request(url + path, {
       method: body ? "PUT" : "GET", body, redirect: "error",

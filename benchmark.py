@@ -236,7 +236,7 @@ async def run(args):
     import review_mcp
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()
-        os.environ["REVIEW_HOME"] = str(root / "state")
+        os.environ["INFERTRIM_HOME"] = str(root / "state")
         (root/"settings.json").write_text(json.dumps(SOURCE, indent=2))
         if not args.memory_only:
             await routing_trials(root, args.jev, args.multifile, args.jev_only, args.sol_control)

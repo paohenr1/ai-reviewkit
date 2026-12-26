@@ -3,9 +3,9 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [project]
-name = "ai-reviewkit"
-version = "0.1.0"
-description = "Model routing, cost previews and optional verified memory for coding agents"
+name = "infertrim"
+version = "0.1.1"
+description = "MCP server for coding agents. Estimate costs, route tasks to models and reuse verified lessons."
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -15,16 +15,18 @@ keywords = ["mcp", "codex", "model-routing", "code-review", "cost-estimation"]
 [project.readme]
 content-type = "text/markdown"
 text = """
-# AI ReviewKit
+# InferTrim
 
-Estimate the cost of a coding task before sending it to a model. ReviewKit
+<!-- mcp-name: io.github.paohenr1/infertrim -->
+
+Estimate the cost of a coding task before sending it to a model. InferTrim
 provides a command-line tool and an MCP server for coding agents.
 
 ## Try an offline estimate
 
 ```sh
-uv tool install ai-reviewkit
-ai-reviewkit route --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
+uv tool install infertrim
+infertrim route --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
 ```
 
 The estimate uses bundled rates. It requires no API key, reads no project
@@ -32,33 +34,33 @@ files and makes no model request.
 
 ## Connect Codex
 
-With the Codex CLI installed, run `ai-reviewkit setup` in a trusted project
+With the Codex CLI installed, run `infertrim setup` in a trusted project
 folder. This registers a global MCP server that can read files in that folder.
 Start a new Codex session to use it. Cloud sync, memory and paid delegation
 stay off by default.
 
-[User guide](https://github.com/paohenr1/ai-reviewkit/blob/main/GUIDE.md)
-· [Data handling](https://github.com/paohenr1/ai-reviewkit/blob/main/SECURITY.md)
-· [Support](https://github.com/paohenr1/ai-reviewkit/discussions)
+[User guide](https://github.com/paohenr1/infertrim/blob/main/GUIDE.md)
+· [Data handling](https://github.com/paohenr1/infertrim/blob/main/SECURITY.md)
+· [Support](https://github.com/paohenr1/infertrim/discussions)
 """
 
 [project.urls]
-Repository = "https://github.com/paohenr1/ai-reviewkit"
-Documentation = "https://github.com/paohenr1/ai-reviewkit/blob/main/GUIDE.md"
+Repository = "https://github.com/paohenr1/infertrim"
+Documentation = "https://github.com/paohenr1/infertrim/blob/main/GUIDE.md"
 
 [project.scripts]
-ai-reviewkit = "ai_reviewkit.launch:cli"
-ai-reviewkit-mcp = "ai_reviewkit.launch:mcp"
+infertrim = "infertrim.launch:cli"
+infertrim-mcp = "infertrim.launch:mcp"
 
 [tool.hatch.build]
 only-include = [
     "launch.py", "review.py", "review_mcp.py", "review_hooks.py",
-    "review_memory.py", "reviewkit_router.py", "engine.py", "cloud.py",
+    "review_memory.py", "infertrim_router.py", "engine.py", "cloud.py",
     "memory_preview.py", "memory_semantic.py", "setup_codex.py",
 ]
 
 [tool.hatch.build.targets.wheel.sources]
-"" = "ai_reviewkit"
+"" = "infertrim"
 
 [tool.hatch.build.targets.sdist]
 include = ["pyproject.toml", "LICENSE"]

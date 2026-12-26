@@ -1,10 +1,10 @@
-# ReviewKit for Codex
+# InferTrim for Codex
 
-ReviewKit can remember a project decision, show it again when a similar question comes up, and track whether it helped. It can also preview a review of files you select. You decide what to verify and what to change.
+InferTrim can remember a project decision, show it again when a similar question comes up, and track whether it helped. It can also preview a review of files you select. You decide what to verify and what to change.
 
 ## Try these prompts
 
-- Show me what ReviewKit has learned in this project over the last week.
+- Show me what InferTrim has learned in this project over the last week.
 - Preview a review of the files I changed. Do not spend money.
 - We verified that two half cents add up to one cent. Save our rule to round the invoice after adding the lines.
 
@@ -14,7 +14,7 @@ A proposed lesson stays out of recall until you supply supporting evidence. The 
 
 Use Codex CLI and Python 3.14 on Windows. Run the commands from this folder. Keep the marketplace folder in place while the plugin is installed.
 
-### Existing ReviewKit users
+### Existing InferTrim users
 
 Keep existing connections, project permissions, spending limits and global hooks. This package adds two skills and registers no additional servers or hooks.
 
@@ -40,18 +40,18 @@ This build registers one local server per project and one listener with three ho
 
 ```powershell
 codex plugin marketplace add ./local-market
-codex plugin add reviewkit@reviewkit-local
+codex plugin add infertrim@infertrim-local
 ```
 
 Start a fresh Codex session. For fresh installations, review the three plugin entries in Settings > Hooks. Hooks receive events across the user account locally. The listener checks the registered folder before opening memory. Parent directories and nested repositories are outside the registration. Review the project and its files before allowing access. The server can read supported files within its root.
 
-Try the get-started skill and ask for the memory report. The reviewkit-delegate skill guides investigations, reviews and feedback. A free preview estimates a reservation. It does not return a paid model's opinion.
+Try the get-started skill and ask for the memory report. The infertrim-delegate skill guides investigations, reviews and feedback. A free preview estimates a reservation. It does not return a paid model's opinion.
 
 ## Update or remove
 
 ```powershell
-codex plugin remove reviewkit@reviewkit-local
-codex plugin marketplace remove reviewkit-local
+codex plugin remove infertrim@infertrim-local
+codex plugin marketplace remove infertrim-local
 ```
 
-This preserves the separate ReviewKit ledger and any pre-existing servers. To update, rebuild in a new empty directory and install from that directory. Keep project IDs stable to retain project history. For a clean installation check run `python -B check_plugin.py` with the MCP dependencies installed. It uses a disposable Codex profile and may trigger the CLI's normal background service checks.
+This preserves the separate InferTrim ledger and any pre-existing servers. To update, rebuild in a new empty directory and install from that directory. Keep project IDs stable to retain project history. For a clean installation check run `python -B check_plugin.py` with the MCP dependencies installed. It uses a disposable Codex profile and may trigger the CLI's normal background service checks.

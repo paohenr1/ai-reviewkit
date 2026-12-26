@@ -1,4 +1,4 @@
-# Contributing to AI ReviewKit
+# Contributing to InferTrim
 
 A useful bug report includes the command, Python version, expected result, and actual result. Use a small fictional input that reproduces the issue. Leave out API keys, review history, and real project files.
 
@@ -18,7 +18,7 @@ GitHub carries code and documentation. The shared D1 project carries synced
 lessons. Each checkout has its own settings, credentials, working tree and
 local history. Pulling code does not refresh a running MCP process.
 
-1. Read [the plan](PROJECT_PLAN.md) and check [open pull requests](https://github.com/paohenr1/ai-reviewkit/pulls).
+1. Read [the plan](PROJECT_PLAN.md) and check [open pull requests](https://github.com/paohenr1/infertrim/pulls).
    Run `git status -sb`, `git fetch origin --prune` and `git branch -r`.
    Check unmerged branches even when there is no pull request.
 2. For independent work, start from the latest shared baseline with
@@ -89,7 +89,7 @@ After changing the MCP version in `pyproject.toml`, regenerate the Windows pins 
 ## Where to make a change
 
 - [review.py](review.py) handles commands, local history, spending approval, and verification.
-- [reviewkit_router.py](reviewkit_router.py) owns model selection, Jev classification and token rates. Keep rates aligned with [worker/worker.ts](worker/worker.ts) and check routing with [test_router.py](test_router.py).
+- [infertrim_router.py](infertrim_router.py) owns model selection, Jev classification and token rates. Keep rates aligned with [worker/worker.ts](worker/worker.ts) and check routing with [test_router.py](test_router.py).
 - [engine.py](engine.py) selects sources, builds requests, calculates reservations and checks responses.
 - [test_review.py](test_review.py) exercises the workflow with synthetic inputs.
 
