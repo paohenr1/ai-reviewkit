@@ -168,11 +168,16 @@ export default {
                         (SELECT cap FROM budgets WHERE period='default'),0) AS cap,
           (SELECT cap FROM budgets WHERE period='task') AS task,
           COALESCE(SUM(actual),0) AS spent,
-          COALESCE(SUM(CASE WHEN actual IS NULL THEN reserve ELSE 0 END),0) AS held
-        FROM rounds WHERE period=?1`).bind(cycle.period).first<{cap:number;task:number|null;spent:number;held:number}>();
+          COALESCE(SUM(reserve) FILTER (WHERE actual IS NULL),0) AS held,
+          COALESCE(SUM(reserve) FILTER (WHERE actual IS NULL AND created<=datetime('now','-24 hours')),0) AS unresolved,
+          COUNT(*) FILTER (WHERE actual IS NULL AND created<=datetime('now','-24 hours')) AS unresolved_count
+        FROM rounds WHERE period=?1`).bind(cycle.period).first<{
+          cap:number;task:number|null;spent:number;held:number;unresolved:number;unresolved_count:number
+        }>();
       if (!amounts) return invalid(503);
-      const {cap,task,spent,held}=amounts;
+      const {cap,task,spent,held,unresolved,unresolved_count}=amounts;
       return reply({...cycle,limit_usd:cap/1e8,task_limit_usd:task===null?undefined:task/1e8,spent_usd:spent/1e8,held_usd:held/1e8,
+        recent_held_usd:(held-unresolved)/1e8,unresolved_held_usd:unresolved/1e8,unresolved_count,
         available_usd:Math.max(0,cap-spent-held)/1e8});
     }
     if (request.method === "GET" && action === "report" && !id) {

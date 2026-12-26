@@ -39,7 +39,8 @@ test("the shared budget rolls over at renewal, including across New Year", async
   assert.equal(before.next_reset_utc,"2027-01-19T01:04:55Z");
   assert.equal(before.available_usd,0.924272);
   t.mock.timers.setTime(Date.parse("2027-01-01T00:00:00Z"));
-  assert.deepEqual(await budget(),before);
+  await DB.prepare("UPDATE rounds SET created=datetime('now','-25 hours') WHERE review_id=?").bind(dec).run();
+  assert.deepEqual(await budget(),{...before,recent_held_usd:0,unresolved_held_usd:0.075728,unresolved_count:1});
   t.mock.timers.setTime(Date.parse("2027-01-19T01:04:54.999Z"));
   assert.equal((await reserve("b".repeat(16))).status,200);
   assert.equal((await budget()).held_usd,0.151456);
@@ -48,6 +49,8 @@ test("the shared budget rolls over at renewal, including across New Year", async
   assert.equal(after.period,"2027-01");
   assert.equal(after.next_reset_utc,"2027-02-19T01:04:55Z");
   assert.equal(after.available_usd,100);
+  assert.equal(after.unresolved_count,0);
+  assert.equal(after.held_usd,0);
   assert.equal(after.task_limit_usd,20);
   assert.equal((await reserve("c".repeat(16))).status,200);
   assert.equal((await call("settle/"+dec,{round:1,digest:hash(dec),actual:2000000,
@@ -92,7 +95,15 @@ test("two devices share holds across projects and honor revocation", async t => 
   assert.equal(await reserve(b,"two",z),409);
   assert.deepEqual(await history(a,"one"),await history(b,"one"));
   assert.equal((await history(b,"one"))[0].reserve,7572800);
-  assert.equal((await (await call(b,"two/budget")).json()).held_usd,0.075728);
+  const budget=async()=> (await call(b,"two/budget")).json();
+  const recent=await budget();
+  assert.equal(recent.held_usd,0.075728);
+  assert.equal(recent.recent_held_usd,0.075728);
+  assert.equal(recent.unresolved_held_usd,0);
+  assert.equal(recent.available_usd,0.054272);
+  await sql("UPDATE rounds SET created=datetime('now','-25 hours') WHERE review_id=?",winner);
+  assert.deepEqual(await budget(),{...recent,recent_held_usd:0,unresolved_held_usd:0.075728,unresolved_count:1});
+  assert.equal(await reserve(b,"two",z),409);
   assert.deepEqual(await (await call(b,"one/report")).json(), [
     {role:"code",model:"terra",completed:0,verifications:0,incomplete:0,pending:1,spent_usd:0,held_usd:0.075728,
       findings:0,accepted:0,disputed:0,deferred:0,resolved:0,undecided:0}
@@ -106,7 +117,8 @@ test("two devices share holds across projects and honor revocation", async t => 
   assert.equal((await call(device,endpoint,{...finish,actual:1})).status,409);
   assert.equal(await reserve(b,"one",winner,2),409);
   assert.deepEqual(await (await call(b,"two/budget")).json(),
-    {period:month,next_reset_utc:next,limit_usd:0.13,task_limit_usd:0.075728,held_usd:0,spent_usd:0.02,available_usd:0.11});
+    {period:month,next_reset_utc:next,limit_usd:0.13,task_limit_usd:0.075728,held_usd:0,spent_usd:0.02,available_usd:0.11,
+     recent_held_usd:0,unresolved_held_usd:0,unresolved_count:0});
   await sql("UPDATE budgets SET cap=9572800 WHERE period='task'");
   assert.equal(await reserve(b,"one",winner,2),200);
   await sql("DELETE FROM budgets WHERE period='task'");

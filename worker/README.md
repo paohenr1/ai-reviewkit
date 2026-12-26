@@ -13,6 +13,16 @@ npm test
 
 The test runs the TypeScript checks, starts a temporary Worker and D1 database, and uses Python to exercise two devices with synthetic OpenAI responses. It tests concurrent claims, settlement, project access, revocation, stale approvals and export.
 
+## Reservation recovery
+
+The budget groups the current cycle's open reservations by age. Holds at least
+24 hours old stay reserved until settlement. No scheduled job or schema
+change is required. The original client can replay settlement after checking
+its saved usage against the reservation. The existing settlement endpoint
+checks the owner, digest, round and cost and accepts an identical retry.
+Deploy the Worker to expose the age breakdown. Client recovery uses the
+existing history and settlement endpoints.
+
 ## Concurrent lesson submissions
 
 The Worker checks for an existing initial feedback record in the same

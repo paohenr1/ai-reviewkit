@@ -348,28 +348,38 @@ def show(project, key):
     return dict(id=key, rounds=rounds, decision_history=history)
 
 
+def history(project):
+    page = "history"
+    while rows := request(project, page):
+        yield from rows
+        page = "history?before=" + str(rows[-1]["cursor"])
+
+
 def export(project, path):
     seen = set()
-    page = "history"
     with path.open("x", encoding="utf8") as output:
-        while rows := request(project, page):
-            for row in rows:
-                if row["id"] not in seen:
-                    rec = show(project, row["id"])
-                    output.write(engine.encode(dict(version=1, project=project, **rec)) + "\n")
-                    seen.add(row["id"])
-            page = "history?before=" + str(rows[-1]["cursor"])
+        for row in history(project):
+            if row["id"] not in seen:
+                rec = show(project, row["id"])
+                output.write(engine.encode(dict(version=1, project=project, **rec)) + "\n")
+                seen.add(row["id"])
     return dict(reviews=len(seen), path=str(path))
+
+
+def confirmed_cost(record):
+    current = record["rounds"][-1]
+    if not current.get("response_id") or not current.get("cache_accounted"):
+        raise ValueError("Cannot settle without confirmed usage")
+    cost = engine.charge(record["spec"]["model"], current, cache=record["spec"].get("cache", False))
+    if not 0 < cost <= current["reserve"] or cost != current.get("cost"):
+        raise ValueError("Charge does not match the saved usage and reservation")
+    return cost
 
 
 def settle(project, record):
     current = record["rounds"][-1]
     if current["status"] in ("needs_reconciliation", "incomplete"):
-        if not current.get("response_id") or not current.get("cache_accounted"):
-            raise ValueError("Cannot settle without confirmed usage")
-        cost = engine.charge(record["spec"]["model"], current, cache=record["spec"].get("cache", False))
-        if not 0 < cost <= current["reserve"] or cost != current.get("cost"):
-            raise ValueError("Charge does not match the saved usage and reservation")
+        cost = confirmed_cost(record)
         return request(project, "settle/" + record["id"], dict(
             round=len(record["rounds"]), digest=current["digest"], actual=cost, incomplete=True))
     if current["status"] != "complete":

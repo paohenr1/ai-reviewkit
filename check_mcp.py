@@ -236,6 +236,42 @@ async def check_execution(root, state):
             assert remote.call_count == 3 and send.call_count == 2
         code, = await usage(shared)
         assert code["role"] == "code" and code["completed"] == 1
+        # Losing the ledger connection after saving output must not resend the model request.
+        send.return_value["id"] = "resp_recovery"
+        holds = {}
+        def disconnect(project, path, body=None):
+            if path.startswith("reserve-output/"):
+                reservation.update(ledger(project, path, body))
+                return reservation
+            if path.startswith("settle/"):
+                holds[path.split("/")[1]] = body
+                raise OSError("offline")
+            return ledger(project, path, body)
+        reservation = {}
+        with patch.object(review.cloud, "request", side_effect=disconnect):
+            try:
+                await shared.call_tool("delegate", dict(role="code", files=["example.py"], task="Review rounding"))
+            except Exception as exc:
+                assert "Retry sync" in str(exc)
+            else:
+                raise AssertionError("Lost settlement was not reported")
+        key, = holds
+        sent = send.call_count
+        with patch.object(review.cloud, "request", side_effect=OSError("offline")):
+            review_mcp.build_server(root, "billing", shared=True)
+        def reconnect(project, path, body=None):
+            if path == "history":
+                return [dict(id=key, round=1, role="code", model="sol", actual=None, cursor=1, **reservation)]
+            assert path == "settle/" + key and body == holds[key]
+            return ledger(project, path, body)
+        with patch.object(review.cloud, "request", side_effect=reconnect):
+            review_mcp.build_server(root, "billing", shared=True)
+        with closing(review.db_open()) as db:
+            saved, = db.execute("SELECT body FROM reviews WHERE id=?", (key,)).fetchone()
+            assert json.loads(saved)["rounds"][0]["settled"]
+        with patch.object(review.cloud, "request", side_effect=AssertionError("Already settled")):
+            review_mcp.build_server(root, "billing", shared=True)
+        assert send.call_count == sent
         assert (root / "example.py").read_text() == "total = 5"
 
 
