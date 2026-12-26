@@ -1,5 +1,15 @@
-type Env = { DB: D1Database };
+type Env = { DB: D1Database; BUDGET_RESET_UTC?: string };
 type Input = Record<string, unknown>;
+
+// Key each budget by the UTC month in which its cycle started.
+function budgetCycle(reset = "01T00:00:00Z") {
+  if (!/^(0[1-9]|1\d|2[0-8])T([01]\d|2[0-3]):[0-5]\d:[0-5]\dZ$/.test(reset)) return null;
+  const now = new Date();
+  const month = (index:number) => new Date(Date.UTC(now.getUTCFullYear(),index,1)).toISOString().slice(0,7);
+  const current = now.getUTCMonth();
+  const start = now.getTime() < Date.parse(month(current)+"-"+reset) ? current-1 : current;
+  return {period:month(start), next_reset_utc:month(start+1)+"-"+reset};
+}
 
 function object(v: unknown): v is Input {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -150,18 +160,24 @@ export default {
       return lessons(DB,project,key,id);
     }
     if (id && id.length!==16) return invalid(404);
-    const period = new Date().toISOString().slice(0,7);
     if (request.method === "GET" && action === "budget" && !id) {
+      const cycle = budgetCycle(env.BUDGET_RESET_UTC);
+      if (!cycle) return invalid(503);
       const amounts = await DB.prepare(`
         SELECT COALESCE((SELECT cap FROM budgets WHERE period=?1),
                         (SELECT cap FROM budgets WHERE period='default'),0) AS cap,
           (SELECT cap FROM budgets WHERE period='task') AS task,
           COALESCE(SUM(actual),0) AS spent,
-          COALESCE(SUM(CASE WHEN actual IS NULL THEN reserve ELSE 0 END),0) AS held
-        FROM rounds WHERE period=?1`).bind(period).first<{cap:number;task:number|null;spent:number;held:number}>();
+          COALESCE(SUM(reserve) FILTER (WHERE actual IS NULL),0) AS held,
+          COALESCE(SUM(reserve) FILTER (WHERE actual IS NULL AND created<=datetime('now','-24 hours')),0) AS unresolved,
+          COUNT(*) FILTER (WHERE actual IS NULL AND created<=datetime('now','-24 hours')) AS unresolved_count
+        FROM rounds WHERE period=?1`).bind(cycle.period).first<{
+          cap:number;task:number|null;spent:number;held:number;unresolved:number;unresolved_count:number
+        }>();
       if (!amounts) return invalid(503);
-      const {cap,task,spent,held}=amounts;
-      return reply({period,limit_usd:cap/1e8,task_limit_usd:task===null?undefined:task/1e8,spent_usd:spent/1e8,held_usd:held/1e8,
+      const {cap,task,spent,held,unresolved,unresolved_count}=amounts;
+      return reply({...cycle,limit_usd:cap/1e8,task_limit_usd:task===null?undefined:task/1e8,spent_usd:spent/1e8,held_usd:held/1e8,
+        recent_held_usd:(held-unresolved)/1e8,unresolved_held_usd:unresolved/1e8,unresolved_count,
         available_usd:Math.max(0,cap-spent-held)/1e8});
     }
     if (request.method === "GET" && action === "report" && !id) {
@@ -277,6 +293,9 @@ export default {
     if ((round!==1 && round!==2) || typeof digest!=="string" || !/^[a-f0-9]{64}$/.test(digest))
       return invalid();
     if (action === "reserve" || action === "reserve-output") {
+      const cycle = budgetCycle(env.BUDGET_RESET_UTC);
+      if (!cycle) return invalid(503);
+      const {period} = cycle;
       const output=action==="reserve" ? 4096 : body.max_output_tokens;
       if (!amount(output) || !output || output>128000) return invalid();
       const {model,role,ceiling,bytes}=body;

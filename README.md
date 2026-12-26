@@ -435,8 +435,17 @@ python review.py resume ID
 ```
 
 For MCP use `history(view="resume", id=ID)`. A completed result can be
-read again without a new charge. If shared settlement fails after completion,
-use `sync ID` on the submitting device.
+read again without a new charge.
+
+The cloud MCP server checks for interrupted settlements at startup, even
+with memory off. The CLI also checks before a cloud `run`. On the submitting
+device, ReviewKit compares the project's saved rounds with D1 history.
+It needs a provider response ID and recorded usage that reproduces the saved
+cost within the reservation. When D1 already recorded that cost, ReviewKit
+acknowledges it locally. Otherwise it retries settlement of the open hold.
+An incomplete result stays incomplete. Recovery never submits another
+model request. To retry one settlement immediately, use
+`python review.py --cloud sample sync ID` on the original device.
 
 If the initial submission disconnects before a response ID arrives, the
 `client_request_id` in local history can help OpenAI support trace the request.
@@ -884,7 +893,17 @@ python review.py --cloud sample code --task "Check the approval flow" review.py
 python review.py --cloud sample payload ID
 ```
 
-Use the normal `run ID --confirm FINGERPRINT --approve-usd LIMIT` command with the same project flag and an approved limit. Before sending the local request to OpenAI, the CLI must obtain a D1 reservation. Each UTC month starts a new shared budget across projects. The budget counts estimated OpenAI costs and unresolved reservations for shared runs. Standalone and TypeSafe charges are separate.
+Use the normal `run ID --confirm FINGERPRINT --approve-usd LIMIT` command with the same project flag and an approved limit. Before sending the local request to OpenAI, the CLI must obtain a D1 reservation. All cloud projects share a monthly billing cycle. The Worker returns the start month in `period` and the next renewal in `next_reset_utc`. The [Worker reset setting](worker/README.md#monthly-reset) defaults to the first of the month. The budget counts estimated OpenAI costs and unresolved reservations for shared runs. Standalone and TypeSafe charges are separate.
+
+The budget shows confirmed costs in `spent_usd`. It subtracts both spending
+and the full `held_usd` from the monthly limit to calculate `available_usd`.
+For example, a $6 reservation reduces $100 available to $94. If the actual
+charge is $0.30, settlement brings the available balance to $99.70.
+
+`recent_held_usd` and `unresolved_held_usd` divide that same held total
+by age. The latter includes holds at least 24 hours old, counted in
+`unresolved_count`. Age cannot tell whether a request is still running.
+It never releases funds. These numbers cover the current billing cycle.
 
 `report` summarizes the entire shared project by review role and model. It counts
 completed first rounds and verifications separately. Spending includes both rounds.

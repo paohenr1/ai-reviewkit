@@ -13,6 +13,16 @@ npm test
 
 The test runs the TypeScript checks, starts a temporary Worker and D1 database, and uses Python to exercise two devices with synthetic OpenAI responses. It tests concurrent claims, settlement, project access, revocation, stale approvals and export.
 
+## Reservation recovery
+
+The budget groups the current cycle's open reservations by age. Holds at least
+24 hours old stay reserved until settlement. No scheduled job or schema
+change is required. The original client can replay settlement after checking
+its saved usage against the reservation. The existing settlement endpoint
+checks the owner, digest, round and cost and accepts an identical retry.
+Deploy the Worker to expose the age breakdown. Client recovery uses the
+existing history and settlement endpoints.
+
 ## Concurrent lesson submissions
 
 The Worker checks for an existing initial feedback record in the same
@@ -70,6 +80,22 @@ INSERT INTO grants(token_hash,project) VALUES ('DEVICE_HASH','sample');
 
 6. Verify access with `python review.py --cloud sample budget`. Each computer that submits paid reviews also needs a local OpenAI key. Devices used only for history need no model key.
 
+## Monthly reset
+
+Set the Worker text variable `BUDGET_RESET_UTC` to the renewal day and time.
+For example, `19T01:04:55Z` starts each cycle on the 19th at 01:04:55 UTC.
+Valid days are 01 through 28. Omitting the variable selects `01T00:00:00Z`.
+Keep this binding when deploying new versions. Invalid settings block budget
+reads and new reservations while existing settlements remain available.
+
+The budget and both reservation paths use the cycle's start month. In the
+example, January 1 still uses December's budget. January 19 at the reset
+time selects January's override or the default cap. Unused funds do not
+carry forward. Late settlements stay in the original period. Before changing
+the schedule, check which period the new setting selects. Existing charges
+and holds keep their assigned periods. The schedule does not check whether
+the provider issued a new grant.
+
 ## Operations
 
 For a private single-operator database, apply `schema.sql` and enroll each
@@ -84,7 +110,7 @@ another source already owns the text. No foreign evidence is returned. Project g
 private history and edits. Remove the device from `bank_readers` to revoke
 bank access. Remove that row too when decommissioning a credential.
 
-With `--cloud`, set the default and current UTC month in
+With `--cloud`, set the default and the current cycle's start month in
 `budgets` to the same cap (100000000 units per dollar). This leaves spent
 amounts and holds intact. The optional `task` row caps each task across
 rounds. For $5 per task use `INSERT INTO budgets VALUES ('task',500000000)

@@ -27,7 +27,9 @@ Test the Worker and client together before rollout. A merge does not update clie
 
 ## Shared bank rollout
 
-Use one monthly budget with a per-task cap. Check that a new MCP process
+Use one monthly budget with a per-task cap. Align the Worker's UTC reset
+with the provider renewal and check `next_reset_utc` after deployment.
+Check that a new MCP process
 retrieves a rule from another project, preserves its rating and suppresses
 retired guidance when offline. Verify both devices after updating the clients.
 The three user hooks still need host trust on each machine. A successful
@@ -103,7 +105,7 @@ an installed runtime between computers remain outside this build.
 | --- | --- |
 | Router | Published in commit `1a4dc59`. Fixed choices run offline. Jev requires opt-in. |
 | Agent interface | MCP exposes `delegate`, `inspect`, `route`, `feedback`, `history`, `learn` and `recall`. Historical preparation stays in the CLI. |
-| Spending | All cloud projects use one D1 monthly budget and optional task cap. Local MCP connections allow previews only for OpenAI work. TypeSafe usage is separate. |
+| Spending | Cloud projects share one D1 monthly budget and optional task cap. MCP startup and CLI cloud runs retry settlement from confirmed usage. Holds aged 24 hours appear separately and still count against the budget. Local MCP connections allow previews only for OpenAI work. TypeSafe usage is separate. |
 | Memory | Local SQLite by default when enabled. Unverified candidates expire after seven days. With D1 sync enabled, verified candidates remain queued until confirmed. |
 | Memory reporting | PR #9 added activity and Markdown export. Local follow-up adds retired lessons, opt-in automatic project notes and read-only D1 catalogs for Obsidian. Inclusion counts measure exposure only. |
 | Lesson lifecycle | D1 records project collection selections, note approvals and individual retirement or restore decisions. Local numbers, replacement links and recall ratings stay on each device. Approving a source preserves legacy retirements until an explicit restore. |

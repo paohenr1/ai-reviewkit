@@ -1,5 +1,6 @@
 """Local Miniflare only, using temporary device credentials and simulated OpenAI replies."""
 from pathlib import Path
+from contextlib import closing
 import os, sys, tempfile, json
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -90,7 +91,10 @@ with tempfile.TemporaryDirectory() as tmp:
         else: raise AssertionError("Missing settlement acknowledgement")
     paid = cli("budget")
     assert round(paid["spent_usd"] - after["spent_usd"], 8) == .003
-    cli("sync", interrupted["id"])
+    with closing(review.db_open()) as db, patch.object(cloud, "settle", side_effect=AssertionError):
+        review.recover_settlements(db, "one")
+        saved, = db.execute("SELECT body FROM reviews WHERE id=?", (interrupted["id"],)).fetchone()
+        assert json.loads(saved)["rounds"][0]["status"] == "incomplete"
     assert cli("budget") == paid
     unknown = cli("code","example.py","--task","Check a disconnect")
     with patch.object(ReviewTest, "reply", side_effect=ConnectionError):
@@ -103,6 +107,25 @@ with tempfile.TemporaryDirectory() as tmp:
     except ValueError as err: assert "confirmed usage" in str(err)
     else: raise AssertionError("Unknown charge settled")
     assert cli("budget") == held
+    retry = cli("code","example.py","--task","Review missing output")
+    with patch.object(ReviewTest, "reply", truncated), patch.object(cloud, "settle", side_effect=OSError):
+        try: run(retry)
+        except ValueError as err: assert "Retry sync" in str(err)
+        else: raise AssertionError("Unreported offline settlement")
+    reserved = cli("budget")
+    assert reserved["held_usd"] > held["held_usd"]
+    with closing(review.db_open()) as db:
+        db.execute("UPDATE reviews SET body=json_set(body,'$.rounds[0].cost',1) WHERE id=?", (retry["id"],))
+        review.recover_settlements(db, "one")
+        assert cli("budget") == reserved
+        db.execute("UPDATE reviews SET body=json_set(body,'$.rounds[0].cost',300000) WHERE id=?", (retry["id"],))
+        review.recover_settlements(db, "one")
+        review.recover_settlements(db, "one")
+    recovered = cli("budget")
+    assert recovered["held_usd"] == held["held_usd"]
+    assert round(recovered["spent_usd"] - held["spent_usd"], 8) == .003
+    assert cli("show", unknown["id"])["rounds"][0]["actual"] is None
+    assert cli("show", retry["id"])["rounds"][0]["result"] is None
     proposal = cli("develop","example.py","--action","implement","--task","Fix sum")
     def develop(self, payload):
         response = reply(self, payload)
@@ -158,7 +181,6 @@ with tempfile.TemporaryDirectory() as tmp:
     guided = prompt()
     assert lesson in guided and case["check"] in guided
     imported = next(x for x in cli("activity")["active"] if x["text"] == case["check"])
-    from contextlib import closing
     device("A")
     with closing(review.db_open()) as db:
         cloud.sync_lessons(db, "one")
