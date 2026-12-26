@@ -884,7 +884,7 @@ python review.py --cloud sample code --task "Check the approval flow" review.py
 python review.py --cloud sample payload ID
 ```
 
-Use the normal `run ID --confirm FINGERPRINT --approve-usd LIMIT` command with the same project flag and an approved limit. Before sending the local request to OpenAI, the CLI must obtain a D1 reservation. Each UTC month starts a new shared budget across projects. The budget counts estimated OpenAI costs and unresolved reservations for shared runs. Standalone and TypeSafe charges are separate.
+Use the normal `run ID --confirm FINGERPRINT --approve-usd LIMIT` command with the same project flag and an approved limit. Before sending the local request to OpenAI, the CLI must obtain a D1 reservation. All cloud projects share a monthly billing cycle. The Worker returns the start month in `period` and the next renewal in `next_reset_utc`. The [Worker reset setting](worker/README.md#monthly-reset) defaults to the first of the month. The budget counts estimated OpenAI costs and unresolved reservations for shared runs. Standalone and TypeSafe charges are separate.
 
 `report` summarizes the entire shared project by review role and model. It counts
 completed first rounds and verifications separately. Spending includes both rounds.

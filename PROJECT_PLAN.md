@@ -27,7 +27,9 @@ Test the Worker and client together before rollout. A merge does not update clie
 
 ## Shared bank rollout
 
-Use one monthly budget with a per-task cap. Check that a new MCP process
+Use one monthly budget with a per-task cap. Align the Worker's UTC reset
+with the provider renewal and check `next_reset_utc` after deployment.
+Check that a new MCP process
 retrieves a rule from another project, preserves its rating and suppresses
 retired guidance when offline. Verify both devices after updating the clients.
 The three user hooks still need host trust on each machine. A successful

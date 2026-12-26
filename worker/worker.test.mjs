@@ -7,19 +7,67 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { Miniflare } from "miniflare";
+import worker from "./worker.ts";
 
-test("two devices share holds across projects and honor revocation", async t => {
+async function setup(t) {
   const runtime = new Miniflare({ modules: true, compatibilityDate: "2026-01-01",
     d1Databases: ["DB"], script: stripTypeScriptTypes(readFileSync("worker.ts","utf8")) });
   t.after(() => runtime.dispose());
-  const db = await runtime.getD1Database("DB");
+  const DB = await runtime.getD1Database("DB");
   const schema = readFileSync("schema.sql","utf8").replace(/^--.*$/gm,"").split(";").filter(x=>x.trim());
-  await db.batch(schema.map(x=>db.prepare(x)));
+  await DB.batch(schema.map(x=>DB.prepare(x)));
+  return {runtime, DB};
+}
+
+test("the shared budget rolls over at renewal, including across New Year", async t => {
+  const {DB} = await setup(t);
+  const token = randomBytes(32).toString("hex");
+  const hash = s => createHash("sha256").update(s).digest("hex");
+  await DB.prepare("INSERT INTO grants VALUES (?, 'sample')").bind(hash(token)).run();
+  await DB.prepare("INSERT INTO budgets VALUES ('default',10000000000),('2026-12',100000000),('task',2000000000)").run();
+  const env = {DB, BUDGET_RESET_UTC:"19T01:04:55Z"};
+  const call = (path,body) => worker.fetch(new Request("https://local.test/projects/sample/"+path,{
+    method:body?"POST":"GET", headers:{Authorization:"Bearer "+token}, body:JSON.stringify(body)}),env);
+  const budget = async()=> (await call("budget")).json();
+  const reserve = id=>call("reserve/"+id,{round:1,digest:hash(id),model:"terra",role:"code",
+    version:0,bytes:1000,ceiling:100000000});
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2026-12-26T00:00:00Z")});
+  const dec = "a".repeat(16);
+  assert.equal((await reserve(dec)).status,200);
+  const before = await budget();
+  assert.equal(before.period,"2026-12");
+  assert.equal(before.next_reset_utc,"2027-01-19T01:04:55Z");
+  assert.equal(before.available_usd,0.924272);
+  t.mock.timers.setTime(Date.parse("2027-01-01T00:00:00Z"));
+  assert.deepEqual(await budget(),before);
+  t.mock.timers.setTime(Date.parse("2027-01-19T01:04:54.999Z"));
+  assert.equal((await reserve("b".repeat(16))).status,200);
+  assert.equal((await budget()).held_usd,0.151456);
+  t.mock.timers.tick(1);
+  const after = await budget();
+  assert.equal(after.period,"2027-01");
+  assert.equal(after.next_reset_utc,"2027-02-19T01:04:55Z");
+  assert.equal(after.available_usd,100);
+  assert.equal(after.task_limit_usd,20);
+  assert.equal((await reserve("c".repeat(16))).status,200);
+  assert.equal((await call("settle/"+dec,{round:1,digest:hash(dec),actual:2000000,
+    result:{findings:[],verified:[]}})).status,200);
+  assert.equal((await budget()).available_usd,99.924272);
+  assert.deepEqual((await (await call("history")).json()).map(r=>r.period),["2027-01","2026-12","2026-12"]);
+  env.BUDGET_RESET_UTC = "31T00:00:00Z";
+  assert.equal((await reserve("d".repeat(16))).status,503);
+  assert.equal((await call("budget")).status,503);
+});
+
+test("two devices share holds across projects and honor revocation", async t => {
+  const {runtime, DB:db} = await setup(t);
   const [a,b] = [randomBytes(32).toString("hex"),randomBytes(32).toString("hex")];
   const hash = s => createHash("sha256").update(s).digest("hex");
   const sql = (s,...args) => db.prepare(s).bind(...args).run();
   await sql("INSERT INTO grants VALUES (?, 'one'), (?, 'one'), (?, 'two')",hash(a),hash(b),hash(b));
-  const month = new Date().toISOString().slice(0,7);
+  const now = new Date();
+  const month = now.toISOString().slice(0,7);
+  const next = new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1)).toISOString().replace(".000","");
   const cap = 13000000;
   await sql("INSERT INTO budgets VALUES ('default',?)",cap);
   await sql("INSERT INTO budgets VALUES ('2000-01',?)",1);
@@ -58,7 +106,7 @@ test("two devices share holds across projects and honor revocation", async t => 
   assert.equal((await call(device,endpoint,{...finish,actual:1})).status,409);
   assert.equal(await reserve(b,"one",winner,2),409);
   assert.deepEqual(await (await call(b,"two/budget")).json(),
-    {period:month,limit_usd:0.13,task_limit_usd:0.075728,held_usd:0,spent_usd:0.02,available_usd:0.11});
+    {period:month,next_reset_utc:next,limit_usd:0.13,task_limit_usd:0.075728,held_usd:0,spent_usd:0.02,available_usd:0.11});
   await sql("UPDATE budgets SET cap=9572800 WHERE period='task'");
   assert.equal(await reserve(b,"one",winner,2),200);
   await sql("DELETE FROM budgets WHERE period='task'");
