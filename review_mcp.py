@@ -140,7 +140,8 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
                  answer: str | None = None, model: str | None = None, mode: Mode | None = None,
                  review_type: ReviewType | None = None, cache: bool = False,
                  background: bool | None = None) -> dict[str, Any]:
-        """Delegate substantial analysis, design, proposed edits or an independent review.
+        """Request analysis, design, proposed edits or an independent review.
+        Use only when requested by the developer or covered by a standing instruction.
         Select relative files. Default action investigate. Never writes edits. Can spend
         configured funds. On handoff continue locally without asking the user or retrying.
         Development defaults to temporary OpenAI background storage. Set background=false to opt out.

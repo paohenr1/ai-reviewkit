@@ -34,8 +34,11 @@ class RouterTests(unittest.TestCase):
                          ("sol", "gpt-6.2-sol", 0.003))
         self.assertIsNone(route("No counts")["estimated_usd"])
         classify_task = lambda task: dict(scope="local", confidence=.4)
-        self.assertEqual(route("Check sum", mode="intelligent", classifier=classify_task,
-                               action="implement")["alias"], "terra")
+        quote = route("Add a test for an empty sum", mode="intelligent", classifier=classify_task,
+                      action="implement", tokens=(1000, 100))
+        self.assertEqual((quote["alias"], quote["estimated_usd"]), ("luna", 0.00015))
+        self.assertEqual(route("Diagnose a rounding bug", mode="intelligent", action="implement",
+                               classifier=lambda _: dict(scope="bounded", confidence=.9))["alias"], "sol")
         self.assertEqual(route("Check attribution", mode="intelligent", classifier=classify_task,
                                review_type="financial")["alias"], "astra")
         with self.assertRaises(ValueError):

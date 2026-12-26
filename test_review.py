@@ -857,7 +857,7 @@ class ReviewTest(unittest.TestCase):
             route.assert_not_called()
             intelligent = (*args, "--mode", "intelligent", "--approve-jev")
             p = self.command(*intelligent)
-            self.assertEqual(p["model"], "terra")
+            self.assertEqual(p["model"], "luna")
             route.assert_called_once_with("Check addition", api_key="fake", action="implement")
             response = self.reply(self.command("payload", p["id"]))
             response["output"][0]["content"][0]["text"] = encode(dict(

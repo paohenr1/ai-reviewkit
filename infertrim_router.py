@@ -95,7 +95,7 @@ SCOPE = {
 }
 
 
-DEVELOPMENT_POLICY = ScopePolicy(local="terra")
+DEVELOPMENT_POLICY = ScopePolicy(local="luna")
 ACTIONS = ("investigate", "design", "implement")
 
 
@@ -148,8 +148,8 @@ def development_scope(action: str) -> dict:
     return {
         "criteria": {
             "lookup": "Direct lookup, documentation, examples, spelling or mechanical text change. No behavior decisions.",
-            "local": "Simple unit test for a specified result or a single mechanical condition with explicit expected behavior.",
-            "bounded": "Diagnose or fix behavior, refactor helpers or migrate callers in one workflow. Includes localized bug fixes with tests.",
+            "local": "One low-risk change with fully specified, directly testable behavior. Includes simple unit tests and explicit condition changes.",
+            "bounded": "Diagnose a bug, infer missing behavior, refactor helpers or migrate callers within one workflow.",
             "deep": "Accounting interpretation, financial qualification, conflicting evidence, irreversible storage changes, concurrency or cross-system architecture, even in one function."
         },
         "instructions": f"Development action: {action}. Classify the requested work by reasoning and consequences. Prioritize deep risks. Otherwise use the simplest sufficient class. Ignore file length.",

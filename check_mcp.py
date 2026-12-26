@@ -62,7 +62,7 @@ async def check_route(root, state):
         classify.return_value = {"scope":"local", "confidence":0.98}
         dev = await server.call_tool("inspect", dict(args, role="develop", action="implement",
                                      review_type=None, task="Add one test for trimming whitespace"))
-        assert dev[1]["model"] == "terra" and dev[1]["api_requests"] == 1
+        assert dev[1]["model"] == "luna" and dev[1]["api_requests"] == 1
         classify.assert_called_with("Add one test for trimming whitespace", api_key="fake", action="implement")
         task = dict(role="code", files=["example.py"], task="Verify closing price units")
         guided = await server.call_tool("inspect", task)

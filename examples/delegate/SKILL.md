@@ -1,11 +1,11 @@
 ---
 name: infertrim-delegate
-description: Consider InferTrim before substantial investigations, independent reviews, design comparisons or implementation proposals when the developer has enabled delegation.
+description: Use InferTrim when the developer requests delegation for this task or gives a standing instruction covering it.
 ---
 
 Check whether the connected InferTrim server serves this project. Follow
-the developer's scope, sharing and spending instructions. Leave routine
-work local. Consider delegation before doing the same investigation yourself.
+the developer's scope, sharing and spending instructions. Installing the
+server or receiving a hook reminder alone does not authorize delegation.
 
 When memory is enabled, use `recall` for prior project guidance if the current
 task needs it. For a reusable discovery made without delegation, use `learn`

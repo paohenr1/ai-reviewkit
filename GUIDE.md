@@ -158,7 +158,7 @@ For finance reviews, supply the answer separately from its sources. See [the sam
 | `economy` | Terra | None |
 | `standard` (default) | Sol | None |
 | `deep` | Astra | None |
-| `intelligent` (experimental) | Jev classifies the task. Simple development work can use Terra. Direct lookups use Luna, bounded work uses Sol and complex tasks use Astra. | One paid TypeSafe request with explicit approval |
+| `intelligent` (experimental) | Jev classifies the task. Lookups and simple development edits use Luna. Diagnosis uses Sol and high-risk work uses Astra. | One paid TypeSafe request with explicit approval |
 
 ```sh
 python review.py project --mode deep --task "Check the rollout plan for missing steps" README.md
@@ -201,6 +201,14 @@ Example arguments for `inspect` or `delegate` on the example project
 ```json
 {"task":"Check the revenue growth calculation","role":"finance","files":["earnings.txt"],"answer":"answer.json"}
 ```
+
+Ask your agent to delegate a single task, for example “Use InferTrim to
+investigate the import failure.” For repeated use, put a standing instruction
+such as “Use InferTrim for independent reviews of database migrations” in
+your project's agent instructions. The hooks provide reminders and guidance.
+They never submit a delegation. The agent decides whether to call the tool
+under your instructions. An enabled server can accept paid calls within
+its configured limits.
 
 For development, supply `task`, `files` and an `action` of `investigate`,
 `design` or `implement`. The agent selects relative files. InferTrim returns
@@ -764,7 +772,15 @@ with `lesson`. No model output is automatically promoted.
 
 ## Optional intelligent routing
 
-For `develop`, intelligent routing sends the task description and selected action to Jev. Source files stay local during classification. Only the MCP `--jev-lessons` option adds saved lessons to this request. Documentation edits and lookups use Luna. Simple tests and explicit condition changes use Terra. Bug fixes and refactoring within a workflow use Sol. Financial qualification, conflicting evidence, irreversible storage changes and cross-system design call for Astra. Use a fixed model to bypass Jev. A preview never automatically escalates a failed submission or pays for a retry.
+For `develop`, intelligent routing sends the task description and selected action to Jev. Source files stay local during classification. Only the MCP `--jev-lessons` option adds saved lessons to this request.
+
+| Development task | Initial model |
+|---|---|
+| Lookup, documentation or a low-risk edit with a clear test, such as including the minimum age in an eligibility check | Luna |
+| Diagnose why the eligibility check fails, infer missing behavior or refactor a workflow | Sol |
+| Financial qualification, conflicting evidence, concurrency, irreversible storage changes or cross-system design | Astra |
+
+Use a fixed model to bypass Jev. A preview never automatically escalates a failed submission or pays for a retry.
 
 Jev estimates the reasoning a task needs from its description. You can require a specific level of review. Set `--review-type qualification` for financial qualification or accounting logic and `--review-type architecture` for architectural or cross-system proof. Both select Astra even when Jev returns a simpler classification. For other financial work use `--review-type financial` (automatic for the finance command). Confidence below 0.50 then selects Astra. This is a provisional threshold. Routine tasks follow the classifier subject to any enabled historical minimum. Fixed modes and direct model choices stay unchanged.
 
