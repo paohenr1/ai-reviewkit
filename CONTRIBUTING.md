@@ -82,6 +82,13 @@ python -B -m unittest discover
 
 Tests use temporary databases and simulated API responses. No API key or paid request is needed.
 
+## Publish a registry update
+
+Keep the package version in `pyproject.toml` and both versions in `server.json`
+in sync. After the PyPI release is available, run **Publish to MCP Registry**
+from main in GitHub Actions. It tests the published package over stdio before
+submitting the listing.
+
 ## Refresh Windows dependencies
 
 After changing the MCP version in `pyproject.toml`, regenerate the Windows pins on Windows with `uv pip compile --python-version 3.14 --no-annotate --no-header pyproject.toml -o requirements.txt`. Verify the install in a clean checkout with `./install.ps1 -SkipCodex`. Run the [Worker tests](worker/README.md) for changes to reservations, pricing or shared history.
