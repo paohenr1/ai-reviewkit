@@ -54,3 +54,41 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+
+  deploy:
+    needs: [cli, windows, worker]
+    if: github.repository == 'paohenr1/ai-reviewkit' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: worker-production
+    concurrency:
+      group: worker-production
+      cancel-in-progress: false
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Check that this commit is still main
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          echo "sha=$head" >> "$GITHUB_OUTPUT"
+      - name: Deploy changed Worker and verify production
+        if: steps.head.outputs.sha == github.sha
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          REVIEWKIT_D1_ID: ${{ vars.REVIEWKIT_D1_ID }}
+          BUDGET_RESET_UTC: ${{ vars.BUDGET_RESET_UTC }}
+        run: node deploy.mjs

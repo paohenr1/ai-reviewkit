@@ -80,6 +80,21 @@ INSERT INTO grants(token_hash,project) VALUES ('DEVICE_HASH','sample');
 
 6. Verify access with `python review.py --cloud sample budget`. Each computer that submits paid reviews also needs a local OpenAI key. Devices used only for history need no model key.
 
+## Production releases
+
+In this repository, [Checks](../.github/workflows/checks.yml) builds the Worker
+after the Linux, Windows and Worker tests pass on a push to `main`. Pull requests
+only run tests. A superseded commit skips deployment. An identical build skips
+the upload. For a changed build, check the deploy job for the previous and
+active version IDs. The job verifies the code, traffic allocation and bindings.
+
+The `worker-production` GitHub environment allows only the `main` branch.
+Keep `CLOUDFLARE_API_TOKEN` as an environment secret scoped to editing the
+`ai-reviewkit` Worker. The environment variables `CLOUDFLARE_ACCOUNT_ID`,
+`REVIEWKIT_D1_ID` and `BUDGET_RESET_UTC` identify the account and expected
+bindings. If the bindings differ, reconcile them before retrying the job.
+Apply any required D1 migrations separately before merging dependent code.
+
 ## Monthly reset
 
 Set the Worker text variable `BUDGET_RESET_UTC` to the renewal day and time.

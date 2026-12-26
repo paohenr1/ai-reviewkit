@@ -14,6 +14,10 @@ Read the [two-computer workflow](CONTRIBUTING.md#working-from-two-computers)
 before starting a branch. Check [open pull requests](https://github.com/paohenr1/ai-reviewkit/pulls)
 for live status. A pushed branch can contain work that main lacks.
 
+GitHub Actions [deploys Worker changes](worker/README.md#production-releases)
+after checks pass on main. Check the deploy job before relying on new server
+behavior from either computer.
+
 [PR #16](https://github.com/paohenr1/ai-reviewkit/pull/16) established the
 capture comparison. [PR #17](https://github.com/paohenr1/ai-reviewkit/pull/17)
 merged D1 confirmation and preserved earlier retirements. With sync enabled,

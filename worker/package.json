@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "tsc --noEmit && node --test worker.test.mjs"
+    "build": "tsc --outDir dist",
+    "test": "tsc --noEmit && node --test worker.test.mjs deploy.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261210.1",
