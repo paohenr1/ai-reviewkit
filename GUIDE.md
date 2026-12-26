@@ -21,7 +21,8 @@ Replace uppercase placeholders with values from your own setup.
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 For Codex, install the Codex CLI and open a terminal in the project you want
 InferTrim to read. Review the [installer](install.py) before running it.
-This command runs code from the current main branch.
+This command runs the installer from GitHub main and installs the latest
+InferTrim release from PyPI.
 
 ```sh
 uv run --no-project https://raw.githubusercontent.com/paohenr1/infertrim/main/install.py

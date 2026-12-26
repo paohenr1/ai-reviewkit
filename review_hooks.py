@@ -367,7 +367,7 @@ def main():
                     roots[root] = None if root in roots else binding
     if args.install:
         if not any(roots.values()):
-            parser.error("Register a InferTrim server with --memory and an absolute project root first.")
+            parser.error("Register an InferTrim server with --memory and an absolute project root first.")
         install(home, config, args.adapter, args.include_root)
         print("Restart Codex and trust the three user hooks. Active project roots:")
         for path, binding in roots.items():
