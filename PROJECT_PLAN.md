@@ -21,6 +21,14 @@ for setup questions and the [security policy](SECURITY.md) for private reports.
 Before each release, verify a clean installation, replay the published examples
 and check that release archives contain no credentials or user data.
 
+## Development routing
+
+When a developer requests intelligent delegation, Jev recommends the model
+directly. Keep mandatory review and history rules separate from that choice.
+Measure cost per accepted change and latency against a fixed low-cost model
+before expanding the default. Include cases with incomplete verification.
+Independent reviews continue to use scope classification.
+
 ## Shared bank rollout
 
 Use one monthly budget with a per-task cap. Align the Worker's UTC reset

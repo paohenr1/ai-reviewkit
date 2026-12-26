@@ -1016,9 +1016,8 @@ def operate(db, root, a, transport=None, *, project=None):
             if a.cmd == "finance" and not review_type:
                 review_type = "financial"
             action = spec.get("action")
-            policy = router.policy_for(action)
-            question = router.development_scope(action) if action else router.SCOPE
-            rules = [router.JEV_MODEL, question, vars(policy), review_type]
+            question = router.development_question(action) if action else router.SCOPE
+            rules = [router.JEV_MODEL, question, vars(router.ScopePolicy()), review_type]
             if combined:
                 rules.extend(["minilm-top3-v1", router.LESSON_MATCH, spec["lesson_pool"]])
             spec["policy"] = e.fingerprint(rules)
@@ -1055,7 +1054,7 @@ def operate(db, root, a, transport=None, *, project=None):
                         spec["selected_lesson"] = e.fingerprint(candidates[index])
                 memory = spec["memory"] or {}
                 risks = () if memory.get("method") == "semantic" else memory.get("categories", ())
-                route = router.review_route(decision_data, review_type, policy, history=risks)
+                route = router.review_route(decision_data, review_type, action=action, history=risks)
             except Exception as exc:
                 r["routing_attempt"].update(status="routing_uncertain", error=type(exc).__name__)
                 save()

@@ -158,7 +158,7 @@ For finance reviews, supply the answer separately from its sources. See [the sam
 | `economy` | Terra | None |
 | `standard` (default) | Sol | None |
 | `deep` | Astra | None |
-| `intelligent` (experimental) | Jev classifies the task. Lookups and simple development edits use Luna. Diagnosis uses Sol and high-risk work uses Astra. | One paid TypeSafe request with explicit approval |
+| `intelligent` (experimental) | Jev recommends a development model directly or classifies the scope of an independent review. | One paid TypeSafe request with explicit approval |
 
 ```sh
 python review.py project --mode deep --task "Check the rollout plan for missing steps" README.md
@@ -260,7 +260,7 @@ empty text, entries over 600 characters and detected sensitive patterns.
 These checks cannot guarantee that a lesson is safe to share.
 
 - Development `delegate` defaults to intelligent mode with this option.
-  Jev answers scope and relevance in one request. Only the highest-ranked
+  Jev recommends a model and checks lesson relevance in one request. Only the highest-ranked
   accepted lesson goes to the working model. Separately activated archive
   checks still apply and are excluded from the Jev request.
 - To preview this path use `inspect` with `mode="intelligent"` and
@@ -749,9 +749,8 @@ Only the check text enters the review request. Keep it free of private data
 and expected answers. No network retrieval occurs during a preview.
 
 In intelligent mode, Jev sees the task description and, for development, the action.
-MCP development can also share ranked lessons with `--jev-lessons`. After classification,
-a keyword match for a scope or architecture case raises the minimum to deep. Other keyword matches
-raise the minimum to bounded. The original classification and effective reason
+MCP development can also share ranked lessons with `--jev-lessons`. After routing, a keyword match for a scope or architecture case requires Astra.
+Other keyword matches require at least Sol. The original decision and reason
 remain visible. Explicit model choices and fixed modes are unchanged. A change
 to selected cases or their collection prevents reuse of the old result and
 requires a new preview. Activate a replacement digest to change collections.
@@ -774,21 +773,23 @@ with `lesson`. No model output is automatically promoted.
 
 For `develop`, intelligent routing sends the task description and selected action to Jev. Source files stay local during classification. Only the MCP `--jev-lessons` option adds saved lessons to this request.
 
-| Development task | Initial model |
-|---|---|
-| Lookup, documentation or a low-risk edit with a clear test, such as including the minimum age in an eligibility check | Luna |
-| Diagnose why the eligibility check fails, infer missing behavior or refactor a workflow | Sol |
-| Financial qualification, conflicting evidence, concurrency, irreversible storage changes or cross-system design | Astra |
+Jev chooses among Luna, Terra, Sol and Astra using their standard input and
+output prices, the requested action and the task description. It weighs the
+cost of a mistake against the cost of a stronger model. Include known checks
+or previous failures in the task when they matter. For example, "Fix the
+pagination calculation. The tests cover empty pages and the last full page."
+The router does not run those tests, read past model performance automatically
+or send your budget balance to Jev.
 
 Use a fixed model to bypass Jev. A preview never automatically escalates a failed submission or pays for a retry.
 
 Jev estimates the reasoning a task needs from its description. You can require a specific level of review. Set `--review-type qualification` for financial qualification or accounting logic and `--review-type architecture` for architectural or cross-system proof. Both select Astra even when Jev returns a simpler classification. For other financial work use `--review-type financial` (automatic for the finance command). Confidence below 0.50 then selects Astra. This is a provisional threshold. Routine tasks follow the classifier subject to any enabled historical minimum. Fixed modes and direct model choices stay unchanged.
 
-MCP uses `review_type` with the same three values. Inspect `routing.scope`, `confidence`, `effective_scope`, `reason` and the selected reviewer before approving a run. A new review type or routing policy invalidates completed-result reuse. Older pending requests and verification rounds keep their original model.
+MCP uses `review_type` with the same three values. For development, compare `routing.recommendation` with `routing.reviewer`, the model selected after safeguards. Independent reviews retain `routing.scope` and `routing.effective_scope`. Both paths report `confidence` and `reason`. A new review type or routing policy invalidates completed-result reuse. Older pending requests and verification rounds keep their original model.
 
 Run `python review.py check-jev` to validate the format of `.env.typesafe.local` beside `review.py`. Use one unquoted `TYPESAFE_API_KEY` assignment. Blank lines and full lines starting with `#` are allowed. The check runs offline and cannot confirm account access. To enable routing for one preview, combine `--mode intelligent` with `--approve-jev` on the CLI.
 
-Read the task text before approving. The CLI sends it with a fixed classification question to TypeSafe. File contents, paths and lessons stay out of that request unless you include them in the task. Each new intelligent preview can incur a separate TypeSafe charge outside the OpenAI review ceiling. The preview records the scope, confidence, model and input token count in `routing`. The CLI records each routing attempt before the call. If the process stops, a round-zero entry can remain in `routing_in_flight`, `routing_uncertain` or `routed` (classification finished before the preview was saved). Inspect the record and check TypeSafe usage before retrying. A new approval can incur another charge. Choose an offline mode to continue without TypeSafe.
+Read the task text before approving. The CLI sends it with a fixed classification question to TypeSafe. File contents, paths and lessons stay out of that request unless you include them in the task. Each new intelligent preview can incur a separate TypeSafe charge outside the OpenAI review ceiling. The preview records the decision, confidence, Jev version and input token count in `routing`. The CLI records each routing attempt before the call. If the process stops, a round-zero entry can remain in `routing_in_flight`, `routing_uncertain` or `routed` (classification finished before the preview was saved). Inspect the record and check TypeSafe usage before retrying. A new approval can incur another charge. Choose an offline mode to continue without TypeSafe.
 
 ## Reuse the router in Python
 
@@ -805,9 +806,9 @@ policy = ScopePolicy(deep="sol")
 assert select_model("intelligent", scope="deep", policy=policy) == "sol"
 ```
 
-Fixed modes (`economy`, `standard`, `deep`) work without a scope. For intelligent routing, supply `lookup`, `local`, `bounded`, or `deep`. Both classified and explicit deep reviews default to Astra.
+Fixed modes (`economy`, `standard`, `deep`) work without a scope. For intelligent independent reviews, supply `lookup`, `local`, `bounded`, or `deep`. Both classified and explicit deep reviews default to Astra.
 
-If you want Jev to assign the scope, call `classify(task, api_key=key)` from the same module after approval and pass the decision and optional review type to `review_route`. This sends the task and classification question to TypeSafe and can incur a charge. The calling application manages credentials, approvals, budget reservations, model requests and history. Importing the router alone does not connect an app to the shared budget.
+For development, pass the same `action` to `classify` and `review_route`. For independent reviews, call `classify(task, api_key=key)` from the same module after approval and pass the decision and optional review type to `review_route`. This sends the task and classification question to TypeSafe and can incur a charge. The calling application manages credentials, approvals, budget reservations, model requests and history. Importing the router alone does not connect an app to the shared budget.
 
 ## Search local review cases
 

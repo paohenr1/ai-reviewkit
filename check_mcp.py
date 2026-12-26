@@ -59,7 +59,7 @@ async def check_route(root, state):
                 assert review.operate(db, root, review.cli())["model"] == "gpt-6.3-astra"
         finally:
             db.close()
-        classify.return_value = {"scope":"local", "confidence":0.98}
+        classify.return_value = {"recommendation":"luna", "confidence":0.98}
         dev = await server.call_tool("inspect", dict(args, role="develop", action="implement",
                                      review_type=None, task="Add one test for trimming whitespace"))
         assert dev[1]["model"] == "luna" and dev[1]["api_requests"] == 1
@@ -102,7 +102,7 @@ async def check_jev_lessons(root, state):
                            ("mcp:"+project,text,retired))
 
         def respond(*answers):
-            data = {"scope":{"choice":"bounded","confidence":.9}}
+            data = {"recommendation":{"choice":"sol","confidence":.9}}
             data.update({f"lesson_{i}":{"choice":v} for i,v in enumerate(answers)})
             return io.BytesIO(json.dumps(dict(model=review.router.JEV_MODEL, answers=data,
                                               usage=dict(input_tokens=600))).encode())

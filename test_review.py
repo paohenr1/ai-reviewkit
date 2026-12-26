@@ -804,7 +804,7 @@ class ReviewTest(unittest.TestCase):
     def test_reuse_skips_jev(self):
         args = ["code", "example.py", "--task", "Lookup", "--mode", "intelligent", "--approve-jev"]
         with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
-                review.router, "classify", return_value={"scope":"lookup"}) as route:
+                review.router, "classify", return_value={"scope":"lookup","confidence":.9}) as route:
             first = self.command(*args)
             self.execute(first)
             self.assertEqual(self.command(*args)["api_requests"], 0)
@@ -850,7 +850,7 @@ class ReviewTest(unittest.TestCase):
     def test_development_routing(self):
         args = ("develop", "example.py", "--task", "Check addition", "--action", "implement")
         with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
-                review.router, "classify", return_value={"scope":"local","confidence":.95}) as route:
+                review.router, "classify", return_value={"recommendation":"luna","confidence":.95}) as route:
             self.assertEqual(self.command(*args, "--model", "astra")["model"], "astra")
             with self.assertRaises(ValueError):
                 self.command(*args, "--mode", "intelligent")
@@ -866,12 +866,14 @@ class ReviewTest(unittest.TestCase):
             self.execute(p, transport=lambda _: response)
             self.assertTrue(self.command(*intelligent)["reused"])
             self.assertEqual(route.call_count, 1)
-            with patch.object(review.router, "DEVELOPMENT_POLICY", review.router.ScopePolicy()):
+            route.return_value = dict(recommendation="sol", confidence=.95)
+            with patch.dict(review.router.MODELS, luna=review.router.Model("new-luna", 20)):
                 rerouted = self.command(*intelligent)
                 self.assertEqual(rerouted["model"], "sol")
                 self.assertEqual(route.call_count, 2)
             self.assertEqual(self.command(*intelligent, "--review-type", "qualification")["model"], "astra")
             self.assertEqual(self.command(*intelligent, "--review-type", "architecture")["model"], "astra")
+            route.return_value = dict(scope="local", confidence=.9)
             self.assertEqual(self.command("code", "example.py", "--task", "Check addition", "--mode", "intelligent",
                                           "--approve-jev")["model"], "sol")
 
