@@ -280,9 +280,11 @@ async def check_sync(root, state):
             assert (await server.call_tool("learn", dict(lesson="Check unit rounding.")))[1]["status"] == "duplicate"
             assert "Check unit rounding." in (state / "vault" / "ReviewKit-cloud-publish-memory.md").read_text(encoding="utf8")
             args = dict(task="quarterly heading fiscal dates")
-            omitted = (await server.call_tool("recall", args))[1]
+            found = (await server.call_tool("recall", args))[1]
+            assert found["lessons"] == [text]
+            omitted = (await server.call_tool("recall", dict(task="thanks")))[1]
             assert not omitted["lessons"]
-            missed = dict(id=omitted["lookup"], lesson_number=number, outcome="missed")
+            missed = dict(id=omitted["lookup"], lesson_number=found["lesson_numbers"][0], outcome="missed")
             assert (await server.call_tool("feedback", missed))[1]["status"] == "missed"
             assert (await server.call_tool("recall", dict(args, domain="finance")))[1]["lessons"] == [text]
         observed = dict(lesson="Reopen a database after switching its path because open handles keep the old file.",

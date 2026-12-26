@@ -198,7 +198,8 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
 
     @server.tool()
     def recall(task: str, domain: Literal["engineering", "finance"] = "engineering") -> dict[str, Any]:
-        """Find relevant lessons. lesson_numbers align with lessons. Rate known outcomes via feedback
+        """Search both categories. Finance skips project regression checks. lesson_numbers align
+        with lessons. Rate known outcomes via feedback
         with id=lookup and lesson_number. For missed use bank_number when present, otherwise number from history(memory)."""
         if not memory:
             return dict(status="disabled")

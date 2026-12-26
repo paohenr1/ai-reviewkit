@@ -530,11 +530,16 @@ class LessonRoutingError(Exception):
     """The prototype cannot safely proceed with this delegation."""
 
 
-def project_lessons(db, project, domain='engineering'):
-    rows = db.execute("""SELECT DISTINCT text FROM available_lessons
-                         WHERE project=? AND domain=? AND retired IS NULL
-                         AND length(text) BETWEEN 1 AND 600 ORDER BY text""", (project, domain))
-    return [text for text, in rows if text.strip() and not e.sensitive(text)]
+def lesson_ids(db, project, legacy_domain=None):
+    rows = db.execute("""SELECT text,max(id) FROM available_lessons
+                         WHERE project=? AND domain IN ('engineering','finance') AND retired IS NULL
+                         AND (? IS NULL OR domain=?) AND length(text) BETWEEN 1 AND 600
+                         GROUP BY text ORDER BY text""", (project, legacy_domain, legacy_domain))
+    return {text: number for text, number in rows if text.strip() and not e.sensitive(text)}
+
+
+def project_lessons(db, project):
+    return list(lesson_ids(db, project))
 
 
 def first_notice(db, project, session, value):
@@ -573,11 +578,12 @@ def relevant(task, pool, ranker=None, *, useful=()):
 
 def recall(db, project, task, domain, ranker=None, session=None, *, track=True, receipt=None):
     task = task.strip()[:4000]
-    pool = project_lessons(db, project, domain)
+    ids = lesson_ids(db, project)
+    pool = list(ids)
     useful = {text for text, in db.execute("""SELECT l.text FROM recall_results r
         JOIN available_lessons l ON l.project=r.project AND l.id=r.lesson_id
-        WHERE r.project=? AND l.domain=? AND l.retired IS NULL AND r.outcome='useful'
-        AND r.created>=datetime('now','-7 days')""", (project, domain))}
+        WHERE r.project=? AND l.retired IS NULL AND r.outcome='useful'
+        AND r.created>=datetime('now','-7 days')""", (project,))}
     chosen = relevant(task, pool, ranker, useful=useful)
     checks = {}
     if domain == "engineering":
@@ -586,7 +592,7 @@ def recall(db, project, task, domain, ranker=None, session=None, *, track=True, 
         return []
     db.execute("BEGIN IMMEDIATE")
     with db:
-        active = set(project_lessons(db, project, domain))
+        active = lesson_ids(db, project)
         if checks:
             _, cases, _ = review_memory.guidance(db, project)
             current = {case["number"] for case in cases}
@@ -596,13 +602,12 @@ def recall(db, project, task, domain, ranker=None, session=None, *, track=True, 
                     if not session or first_notice(db, project, session, text)]
         if receipt is not None and (selected or not session):
             lookup = uuid.uuid4().hex[:16]
-            numbers = [checks.get(text) or db.execute("""SELECT id FROM available_lessons
-                WHERE project=? AND domain=? AND retired IS NULL AND text=? ORDER BY id DESC LIMIT 1""",
-                (project, domain, text)).fetchone()[0] for text in selected]
+            numbers = [checks.get(text) or active[text] for text in selected]
+            scope = "all" if domain == "engineering" else "guidance"
             max_id, = db.execute("SELECT coalesce(max(id),0) FROM lessons").fetchone()
             session_hash = e.fingerprint([project, session]) if session else None
             db.executemany("""INSERT INTO recall_results(project,lookup,domain,lesson_id,max_lesson_id,session_hash,pool_digest)
-                              VALUES(?,?,?,?,?,?,?)""", [(project,lookup,domain,n,max_id,session_hash,e.fingerprint(pool))
+                              VALUES(?,?,?,?,?,?,?)""", [(project,lookup,scope,n,max_id,session_hash,e.fingerprint(ids))
                                                         for n in numbers or [0]])
             receipt.update(lookup=lookup, lesson_numbers=numbers)
         if selected and track:
@@ -624,15 +629,19 @@ def rate_recall(db, project, lookup, number, outcome):
         if number in shown and shown[number] == outcome:
             return dict(status=outcome)
         if outcome == "missed":
-            eligible = db.execute("""SELECT 1 FROM project_lessons WHERE project=? AND id=?
-                AND retired IS NULL AND created<=? AND (id<=? OR (? IS NULL AND created<?))
-                AND (domain=? OR (?='engineering' AND basis='collection'))""",
-                (project, number, created, max_id, max_id, created, domain, domain)).fetchone()
+            # Pre-pooling receipts fingerprinted a single domain's ordered texts.
+            legacy = domain if domain in ("engineering", "finance") else None
+            ids = lesson_ids(db, project, legacy)
             if number >= 2**52:
-                pool = project_lessons(db, project, domain)
-                eligible = digest == e.fingerprint(pool) and any(cloud.bank_number(domain, text) == number for text in pool)
+                eligible = number in ids.values() and digest == e.fingerprint(list(ids) if legacy else ids)
+            else:
+                eligible = db.execute("""SELECT 1 FROM project_lessons WHERE project=? AND id=?
+                    AND retired IS NULL AND created<=? AND (id<=? OR (? IS NULL AND created<?))
+                    AND (? OR (? AND basis='collection'))""",
+                    (project, number, created, max_id, max_id, created, number in ids.values(),
+                     domain in ("engineering", "all"))).fetchone()
             if number in shown or not eligible:
-                raise ValueError("Choose an omitted active lesson from this project and domain")
+                raise ValueError("Choose an omitted active lesson from this lookup's scope")
             db.execute("""INSERT INTO recall_results(project,lookup,domain,lesson_id,outcome,created,max_lesson_id)
                           VALUES(?,?,?,?,?,?,?)""", (project,lookup,domain,number,outcome,created,max_id))
         elif number not in shown or shown[number] is not None:
@@ -687,22 +696,21 @@ def active_lessons(db, project, spec, checks):
     if spec.get("blind") or spec.get("learning") is False:
         return [], []
     if "lesson_pool" in spec:
-        pool = project_lessons(db, project)
+        ids = lesson_ids(db, project)
+        pool = list(ids)
         if e.fingerprint(pool) != spec["lesson_pool"]:
             raise LessonRoutingError("Project lessons changed. Prepare a new request.")
         selected = spec.get("selected_lesson")
         choice = next((text for text in pool if e.fingerprint(text) == selected), None)
-        rows = db.execute("""SELECT id,text FROM available_lessons WHERE project=? AND domain='engineering'
-                             AND retired IS NULL AND text=? ORDER BY id DESC LIMIT 1""", (project, choice)).fetchall()
+        rows = [(ids[choice], choice)] if choice else []
     else:
-        domain = "finance" if spec["role"] == "finance" else "engineering"
         rows = db.execute("""SELECT CASE WHEN project=? THEN id END,text FROM available_lessons
-            WHERE domain=? AND retired IS NULL AND (shared=1 OR project=?) ORDER BY id DESC LIMIT ?""",
-            (project, domain, project, -1 if spec.get("learning") else 10)).fetchall()
+            WHERE domain IN ('engineering','finance') AND retired IS NULL AND (shared=1 OR project=?)
+            ORDER BY id DESC""", (project, project)).fetchall()
     selected = {}
     for num, text in rows:
         selected.setdefault(text, num)
-    if spec.get("learning") and "lesson_pool" not in spec:
+    if "lesson_pool" not in spec:
         pool = sorted(text for text in selected if text.strip() and len(text) <= 600 and not e.sensitive(text))
         choices = relevant(spec["task"][:4000], pool)
         selected.update(checks)

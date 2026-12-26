@@ -315,7 +315,8 @@ class ReviewTest(unittest.TestCase):
         self.assertNotIn("total = 5", encode(outcome))
         self.command("lesson", p["id"], "Recheck totals", "--basis", "test", "--evidence", "sum rerun")
         self.assertEqual(self.command("outcomes", p["id"])["lessons"][0]["basis"], "test")
-        self.assertIn("Recheck totals", encode(self.command("payload", self.preview()["id"])))
+        preview = self.command("code", "example.py", "--task", "Recheck totals after updating prices")
+        self.assertIn("Recheck totals", encode(self.command("payload", preview["id"])))
         self.command("memory", "disable")
         self.assertEqual(self.command("memory", "status")["enabled"], False)
 
@@ -737,12 +738,13 @@ class ReviewTest(unittest.TestCase):
     def test_activity_counts_completed_inclusions_only(self):
         p = self.preview()
         self.execute(p)
-        number = self.command("lesson", p["id"], "Check [[totals]]", "--basis", "test",
+        number = self.command("lesson", p["id"], "Check addition [[totals]]", "--basis", "test",
                               "--evidence", "Fixture passed")["lesson"]
-        second = self.preview()
+        args = ("code", "example.py", "--task", "Compare addition totals")
+        second = self.command(*args)
         self.assertEqual(self.command("activity")["week"]["inclusions"], 0)
         self.execute(second)
-        self.assertTrue(self.preview()["reused"])
+        self.assertTrue(self.command(*args)["reused"])
         report = self.command("activity")
         self.assertEqual(report["week"]["inclusions"], 1)
         self.assertEqual(report["active"][0]["inclusions"], 1)
@@ -759,13 +761,16 @@ class ReviewTest(unittest.TestCase):
     def test_scoped_lessons(self):
         p = self.preview()
         self.execute(p)
-        for text, flags in [("local lesson", []), ("shared lesson", ["--shared"])]:
+        for text, flags in [("local lesson on addition totals", []), ("shared lesson on addition totals", ["--shared"])]:
             self.command("lesson", p["id"], text, "--basis", "test", "--evidence", "check passed", *flags)
-        self.assertIn("local lesson", encode(self.command("payload",self.preview()["id"])))
+        unrelated = self.command("code", "example.py", "--task", "Rename the dashboard heading")
+        self.assertEqual(unrelated["lessons"], 0)
+        args = ("code", "example.py", "--task", "Compare addition totals")
+        self.assertIn("local lesson", encode(self.command("payload", self.command(*args)["id"])))
         self.root = self.root / "other"
         self.root.mkdir()
         (self.root / "example.py").write_text("other")
-        value = encode(self.command("payload",self.preview()["id"]))
+        value = encode(self.command("payload", self.command(*args)["id"]))
         self.assertNotIn("local lesson", value)
         self.assertIn("shared lesson", value)
         with self.assertRaises(ValueError):
@@ -808,7 +813,7 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(route.call_count, 2)
 
     def test_cached_lessons_follow_sources(self):
-        args = ("code", "example.py", "--task", "Check addition", "--cache")
+        args = ("code", "example.py", "--task", "Compare both totals", "--cache")
         first = self.command(*args)
         initial = self.command("payload", first["id"])
         self.execute(first)

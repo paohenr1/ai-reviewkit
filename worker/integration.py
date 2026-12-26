@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert cli(*args) == {"imported":1} and cli(*args) == {"imported":0}
     assert cli("lessons", project="two") == []
     assert cloud.request("two", "bank") == [dict(domain="engineering", text=lesson)]
-    check = cli("code", "example.py", "--task", "Check total")
+    check = cli("code", "example.py", "--task", "Verify the calculation on a second input")
     assert lesson in json.dumps(cli("payload", check["id"]))
     assert os.environ["TEST_ORIGIN"].startswith("http://127.0.0.1:")
     sets = cli("memory", "list")
@@ -151,7 +151,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert cli("memory", "enable", sets[0]["digest"])["enabled"]
 
     def prompt(*flags, project="one"):
-        result = cli("code", "example.py", "--task", case["title"], *flags, project=project)
+        task = case["title"] + ". Verify unit rounding and the calculation on a second input."
+        result = cli("code", "example.py", "--task", task, *flags, project=project)
         return json.dumps(cli("payload", result["id"], project=project))
 
     guided = prompt()

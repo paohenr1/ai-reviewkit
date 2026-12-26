@@ -66,6 +66,38 @@ class Learning(unittest.TestCase):
         self.assertEqual(visible([rule]), [])
         self.assertEqual(visible([dict(rule, restored=True)]), [self.lesson])
 
+    def test_finance_bank_rule_reaches_hook_and_both_delegation_paths(self):
+        rule = dict(domain="finance", text=self.lesson)
+        with patch.object(cloud, "request", return_value=[rule]):
+            cloud.load_bank(self.db, "example")
+        number = cloud.bank_number("finance", self.lesson)
+        task = "Check collector cache invalidation"
+        event = dict(session_id="s", hook_event_name="UserPromptSubmit", prompt=task)
+        context = review_hooks.handle(self.db, self.project, event)
+        self.assertIn(self.lesson, context["hookSpecificOutput"]["additionalContext"])
+        spec = dict(role="develop", learning=True, task=task)
+        expected = ([self.lesson], [number])
+        self.assertEqual(review.active_lessons(self.db, self.project, spec, {}), expected)
+        spec.update(lesson_pool=engine.fingerprint([self.lesson]), selected_lesson=engine.fingerprint(self.lesson))
+        self.assertEqual(review.active_lessons(self.db, self.project, spec, {}), expected)
+
+    def test_bank_misses_respect_lookup_scope_and_actual_ids(self):
+        rules = [dict(domain=d, text=self.lesson) for d in ("finance", "engineering")]
+        with patch.object(cloud, "request", return_value=rules):
+            cloud.load_bank(self.db, "example")
+        finance, engineering = [cloud.bank_number(r["domain"], self.lesson) for r in rules]
+        self.db.execute("""INSERT INTO recall_results(project,lookup,domain,lesson_id,pool_digest)
+                           VALUES(?,'old','engineering',0,?)""", (self.project, engine.fingerprint([self.lesson])))
+        with self.assertRaises(ValueError):
+            review.rate_recall(self.db, self.project, "old", finance, "missed")
+        review.rate_recall(self.db, self.project, "old", engineering, "missed")
+        receipt = {}
+        self.assertEqual(review.recall(self.db, self.project, "collector cache", "engineering",
+                                       receipt=receipt), [self.lesson])
+        self.assertEqual(receipt["lesson_numbers"], [max(finance, engineering)])
+        with self.assertRaises(ValueError):
+            review.rate_recall(self.db, self.project, receipt["lookup"], min(finance, engineering), "missed")
+
     def test_collection_indexed_after_proposal(self):
         origin = self.propose()["id"]
         finance = review.propose(self.db, self.project, "finance", self.lesson)["id"]
@@ -573,7 +605,7 @@ class Learning(unittest.TestCase):
             review.propose(self.db, self.project, "engineering", "password=private")
         self.assertEqual(len(review.recall(self.db, self.project, "collector cache", "engineering")), 3)
         self.assertFalse(review.recall(self.db, self.project, "database rollback", "engineering"))
-        self.assertFalse(review.recall(self.db, self.project, "collector cache", "finance"))
+        self.assertEqual(len(review.recall(self.db, self.project, "collector cache", "finance")), 3)
         self.assertFalse(review.recall(self.db, self.project, "thanks", "engineering"))
         self.assertFalse(review.recall(self.db, "elsewhere", "collector cache", "engineering"))
 
