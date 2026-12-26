@@ -8,13 +8,53 @@ Replace uppercase placeholders with values from your own setup.
 | Task | Start here |
 | --- | --- |
 | Preview a request | [Offline review](#try-a-review-offline) · [Routing](#choose-a-model-without-a-review) · [Modes](#choose-a-mode) |
-| Connect a coding agent | [Windows setup](#install-on-windows) · [MCP tools](#delegate-through-mcp) · [Permissions](#permissions-and-upgrades) |
+| Connect a coding agent | [One-command setup](#install-with-uv) · [Windows setup](#install-on-windows) · [MCP tools](#delegate-through-mcp) · [Permissions](#permissions-and-upgrades) |
 | Use memory | [Learning](#optional-learning) · [Hooks](#optional-codex-reminders) · [Export](#read-memory-activity-or-export-a-note) · [Retirement](#manage-lesson-status) |
 | Control spending | [Reuse](#reuse-and-prompt-costs) · [Paid CLI requests](#send-a-paid-request) · [Recovery](#recover-a-disconnected-request) |
 | Review a change | [Check a fix](#check-a-fix) · [Decisions](#decision-history) · [Verified checks](#use-verified-checks-in-a-review) |
 | Customize routing | [Jev](#optional-intelligent-routing) · [Python API](#reuse-the-router-in-python) |
 | Manage shared data | [Local cases](#search-local-review-cases) · [Shared history](#share-history-through-cloudflare) · [Lesson bank](#share-verified-lessons-across-projects) |
 | Evaluate outcomes | [Benchmarks](#benchmark-delegation) · [Retrieval](#retrieval-and-downstream-results) |
+
+## Install with uv
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git.
+For Codex, install the Codex CLI and open a terminal in the project you want
+ReviewKit to read. Review the [installer](install.py) before running it.
+This command runs code from the current main branch.
+
+```sh
+uv run --no-project https://raw.githubusercontent.com/paohenr1/ai-reviewkit/main/install.py
+```
+
+The installer adds two commands to your uv tools and registers a **global**
+Codex MCP server rooted at this folder. Other Codex sessions can access that
+server. Use a trusted project directory. Start a new session and ask Codex
+to use ReviewKit's `route` tool to estimate a task. Delegation returns
+`handoff` until you configure a budget. Hooks, cloud sync, Jev and memory
+stay off. Append `--memory` during setup to enable local memory.
+
+For a folder called `Sample App`, the server name is `ai-reviewkit-sample-app`.
+Check it with `codex mcp list`. Rerunning setup preserves an identical connection.
+Use `--project-id another-app` for a different folder with the same name.
+To change a connection, inspect its settings first and remove it explicitly.
+
+For the CLI and stdio server alone, run the following instead.
+
+```sh
+uv tool install git+https://github.com/paohenr1/ai-reviewkit.git
+```
+
+If the shell cannot find `ai-reviewkit`, run `uv tool update-shell` and reopen
+the terminal. Use `ai-reviewkit` in place of `python review.py` and
+`ai-reviewkit-mcp` in place of `python -B review_mcp.py`. Examples with
+relative paths require the checkout. To add another project, run
+`ai-reviewkit setup` in its folder. For hooks and cloud configuration,
+follow the checkout instructions below.
+
+Upgrade with `uv tool upgrade ai-reviewkit`. To uninstall, remove each
+connection with `codex mcp remove SERVER_NAME`, then run
+`uv tool uninstall ai-reviewkit`. Your local history stays on disk.
 
 ## Try a review offline
 
@@ -133,7 +173,7 @@ Install the MCP dependencies first. On Windows, use the installer above.
 For a manual setup, run these commands with Python 3.14 in an activated virtual environment.
 
 ```sh
-python -m pip install -r requirements.in
+python -m pip install .
 python -m pip check
 ```
 

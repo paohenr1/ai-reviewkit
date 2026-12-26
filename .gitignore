@@ -7,7 +7,7 @@
 !/*.ps1
 !/LICENSE
 !/requirements.txt
-!/requirements.in
+!/pyproject.toml
 !/.gitignore
 !/.gitattributes
 !/.github/

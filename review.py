@@ -23,6 +23,9 @@ def cli():
     p.add_argument("--cloud", metavar="PROJECT", help="Use a stable shared project slug")
     p.add_argument("--mcp-project", help="Local MCP project ID for follow-up commands")
     sub = p.add_subparsers(dest="cmd", required=True)
+    setup = sub.add_parser("setup", help="Connect this project to Codex for offline previews")
+    setup.add_argument("--project-id")
+    setup.add_argument("--memory", action="store_true", help="Enable local lesson memory")
     review_memory.commands(sub)
     for role in ("route", *e.ROLES):
         about = "Recommend a model without files or execution" if role == "route" else f"Prepare a local {role} review"
@@ -1302,6 +1305,10 @@ def route_task(task, mode, action, review_type, approve_jev, input_tokens, outpu
 
 def main():
     a = cli()
+    if a.cmd == "setup":
+        from setup_codex import connect
+        connect(a.project.resolve(strict=True), a.project_id, a.memory)
+        return
     if a.cmd == "route":
         print(json.dumps(route_task(a.task, a.mode, a.action, a.review_type, a.approve_jev,
                                     a.input_tokens, a.output_tokens), indent=2))

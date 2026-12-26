@@ -9,7 +9,8 @@ token saved is only a financial saving when it changes the developer's bill.
 ## Release scope
 
 Developers can use the router offline, preview selected files and connect a
-coding agent. The optional Worker coordinates shared spending and lessons.
+coding agent. The [uv installer](GUIDE.md#install-with-uv) connects one
+project to Codex without enabling paid services. The optional Worker coordinates shared spending and lessons.
 The local plugin requires a build on the target machine. See the
 [user guide](GUIDE.md) for supported workflows and [contributing guide](CONTRIBUTING.md)
 for tests and deployment.
