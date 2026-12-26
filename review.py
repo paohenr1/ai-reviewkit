@@ -798,13 +798,72 @@ def cleanup(db, project, days, *, apply=False):
     return report
 
 
+def mark_settled(db, project, record):
+    # Patch only the acknowledged round. Feedback may have arrived during the network call.
+    current = record["rounds"][-1]
+    status = "complete" if current["status"] == "complete" else "incomplete"
+    db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[#-1].settled',1,'$.rounds[#-1].status',?)
+                  WHERE project=? AND id=? AND json_array_length(body,'$.rounds')=?
+                  AND json_extract(body,'$.rounds[#-1].digest')=?
+                  AND json_extract(body,'$.rounds[#-1].status')=?""",
+               (status, "cloud:" + project, record["id"], len(record["rounds"]), current["digest"], current["status"]))
+
+
 def settle_review(db, project, record):
     result = cloud.settle(project, record)
-    if record["spec"]["role"] == "develop" and result.get("settled") is True:
-        db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[0].settled',1)
-                      WHERE project=? AND id=? AND json_extract(body,'$.rounds[0].status')='complete'""",
-                   ("cloud:" + project, record["id"]))
+    if result.get("settled") is not True:
+        raise ValueError("Missing settlement confirmation")
+    mark_settled(db, project, record)
     return result
+
+
+def recover_round(db, project, row):
+    saved = db.execute("""SELECT body FROM reviews WHERE project=? AND id=?
+        AND json_array_length(body,'$.rounds')=? AND NOT coalesce(json_extract(body,'$.rounds[#-1].settled'),0)""",
+        ("cloud:" + project, row["id"], row["round"])).fetchone()
+    if not saved:
+        return
+    record = json.loads(saved[0])
+    current = record["rounds"][-1]
+    if current["status"] not in ("complete", "needs_reconciliation"):
+        return
+    if (record["id"] != row["id"] or current["reserve"] != row["reserve"]
+            or any(record["spec"][k] != row[k] for k in ("role", "model"))):
+        raise ValueError("Mismatched reservation")
+    cost = cloud.confirmed_cost(record)
+    if row["actual"] is None:
+        settle_review(db, project, record)
+    elif row["actual"] == cost:
+        mark_settled(db, project, record)
+    else:
+        raise ValueError("Mismatched charge")
+
+
+def recover_settlements(db, project):
+    # Older reviews lack local acknowledgements even when D1 received the charge.
+    pending = {(key, n) for key, n in db.execute("""
+        SELECT id,json_array_length(body,'$.rounds') FROM reviews
+        WHERE project=? AND json_extract(body,'$.rounds[#-1].status') IN ('complete','needs_reconciliation')
+        AND NOT coalesce(json_extract(body,'$.rounds[#-1].settled'),0)
+        AND json_extract(body,'$.rounds[#-1].response_id') IS NOT NULL
+        AND json_extract(body,'$.rounds[#-1].cost')>0
+        AND json_extract(body,'$.rounds[#-1].cache_accounted')=1""", ("cloud:" + project,))}
+    if not pending:
+        return
+    try:
+        for row in cloud.history(project):
+            key = row["id"], row["round"]
+            if key not in pending:
+                continue
+            pending.remove(key)
+            try:
+                recover_round(db, project, row)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                print(f"Check saved usage and reservation for {row['id']}", file=sys.stderr)
+            if not pending:
+                break
+    except (OSError, ValueError) as exc:
+        print(f"Settlement recovery deferred: {exc}", file=sys.stderr)
 
 
 def operate(db, root, a, transport=None, *, project=None):
@@ -1015,11 +1074,7 @@ def operate(db, root, a, transport=None, *, project=None):
     domain = "finance" if spec["role"] == "finance" else "engineering"
     if a.cmd == "sync":
         db.commit()
-        result = settle_review(db, shared, r)
-        if r["rounds"][-1]["status"] == "needs_reconciliation":
-            r["rounds"][-1]["status"] = "incomplete"
-            save()
-        return result
+        return settle_review(db, shared, r)
     if spec["role"] == "develop" and a.cmd in ("verify", "respond", "lesson"):
         raise ValueError("Review decisions do not apply to development proposals")
     if shared and a.cmd == "verify":
@@ -1218,11 +1273,9 @@ def operate(db, root, a, transport=None, *, project=None):
         save()
         if shared and current.get("response_id") and 0 < current.get("cost", 0) <= reserve:
             try:
-                cloud.settle(shared, r)
+                settle_review(db, shared, r)
             except (OSError, ValueError) as err:
                 raise ValueError(f"Output incomplete. Retry sync {r['id']} to settle saved usage.") from err
-            current["status"] = "incomplete"
-            save()
             raise ValueError("Output incomplete. Usage settled. No result accepted.") from None
         raise ValueError(f"Review {r['id']} stopped ({current['error']}). "
                          "Inspect the record and reconcile usage before any new request.") from None
@@ -1265,6 +1318,8 @@ def main():
         return
     db = db_open(maintain=a.cmd != "cleanup")
     try:
+        if a.cloud and a.cmd == "run":
+            recover_settlements(db, a.cloud)
         result = operate(db, a.project.resolve(strict=True), a)
         if a.cmd == "activity" and a.vault:
             print(json.dumps({"snapshot": write_snapshot(result, a.vault)}))

@@ -58,14 +58,16 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
     ranker = LessonRanker() if memory else None
     namespace = ("cloud:" if shared else "mcp:") + project
 
-    if sync_lessons:
-        if not (memory and shared):
-            raise ValueError("Lesson sync requires --memory and --cloud")
+    if sync_lessons and not (memory and shared):
+        raise ValueError("Lesson sync requires --memory and --cloud")
+    if shared:
         with closing(review.db_open()) as db:
-            try:
-                cloud.sync_lessons(db, project)
-            except OSError as exc:
-                print(f"Lesson sync offline, shared guidance requires live confirmation: {exc}", file=sys.stderr)
+            review.recover_settlements(db, project)
+            if sync_lessons:
+                try:
+                    cloud.sync_lessons(db, project)
+                except OSError as exc:
+                    print(f"Lesson sync offline, shared guidance requires live confirmation: {exc}", file=sys.stderr)
 
     def refresh(db, result):
         if memory and vault:
@@ -246,6 +248,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
     def history(view: Literal["local", "shared", "budget", "show", "resume", "memory", "usage", "sync"] = "local",
                 id: str | None = None) -> dict[str, Any]:
         """List records, resume a response, or read shared history or budget.
+        Budget separates recent holds from unresolved holds aged at least 24 hours. Both reduce availability.
         Use usage for seven days of delegation costs and outcomes by model and lesson inclusion.
         Use memory for active lessons, unverified candidates and seven days of local activity.
         Use sync to retry queued verifications and refresh the cache from D1."""
