@@ -2,6 +2,16 @@
 
 A useful bug report includes the command, Python version, expected result, and actual result. Use a small fictional input that reproduces the issue. Leave out API keys, review history, and real project files.
 
+## Start a contribution
+
+1. Fork the repository, clone your fork and create a topic branch.
+2. Run the [offline example](README.md#try-it-offline) and the [test suite](#run-the-tests).
+3. Add a regression test for a fix or an offline example in the [user guide](GUIDE.md) for a new command.
+4. Open a pull request describing the behavior change, verification and any remaining limitations. Use [private reporting](SECURITY.md) for security issues.
+
+Pull requests run offline checks on Linux and Windows and exercise a temporary Worker.
+The [production job](worker/README.md#production-releases) runs only after tests pass on the upstream main branch.
+
 ## Working from two computers
 
 GitHub carries code and documentation. The shared D1 project carries synced
@@ -28,7 +38,7 @@ local history. Pulling code does not refresh a running MCP process.
    `git pull --ff-only origin main`. Reload affected services only when
    their code or settings changed. Verify the running project's identity.
 
-For each checkout, use its source project ID and `--cloud --memory --sync-lessons`.
+For optional cloud sync, use the same project ID for each checkout of a project and `--cloud --memory --sync-lessons`.
 The Worker enforces one D1 budget for all cloud connections. Enroll each device once in D1. Keep device tokens private.
 After upgrading, use `history(view="sync")` to retry verified uploads.
 Check `history(view="budget")` and verify that `recall` reports `scope=bank`
@@ -82,8 +92,6 @@ After changing the MCP version in `requirements.in`, regenerate the Windows pins
 - [reviewkit_router.py](reviewkit_router.py) owns model selection, Jev classification and token rates. Keep rates aligned with [worker/worker.ts](worker/worker.ts) and check routing with [test_router.py](test_router.py).
 - [engine.py](engine.py) selects sources, builds requests, calculates reservations and checks responses.
 - [test_review.py](test_review.py) exercises the workflow with synthetic inputs.
-
-Fork the repository and open a pull request with one focused change. Describe the behavior a user will see and how you tested it. For a bug fix, add a test that reproduces the failure before the change. For a new command, include an offline example in the README.
 
 ## Test the local MCP server
 

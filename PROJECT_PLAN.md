@@ -1,33 +1,23 @@
 # ReviewKit project plan
 
-Updated December 19, 2026
-
 ## Goal
 
 Reduce the premium agent capacity and API spend needed to finish equivalent
 work at acceptable quality. Report these outcomes separately. A subscription
 token saved is only a financial saving when it changes the developer's bill.
 
-## Current handoff
+## Release scope
 
-Read the [two-computer workflow](CONTRIBUTING.md#working-from-two-computers)
-before starting a branch. Check [open pull requests](https://github.com/paohenr1/ai-reviewkit/pulls)
-for live status. A pushed branch can contain work that main lacks.
+Developers can use the router offline, preview selected files and connect a
+coding agent. The optional Worker coordinates shared spending and lessons.
+The local plugin requires a build on the target machine. See the
+[user guide](GUIDE.md) for supported workflows and [contributing guide](CONTRIBUTING.md)
+for tests and deployment.
 
-GitHub Actions [deploys Worker changes](worker/README.md#production-releases)
-after checks pass on main. Check the deploy job before relying on new server
-behavior from either computer.
-
-[PR #16](https://github.com/paohenr1/ai-reviewkit/pull/16) established the
-capture comparison. [PR #17](https://github.com/paohenr1/ai-reviewkit/pull/17)
-merged D1 confirmation and preserved earlier retirements. With sync enabled,
-verified candidates wait for confirmation. A refresh cannot publish cached
-lessons or restore an item simply because its source was approved.
-
-[PR #18](https://github.com/paohenr1/ai-reviewkit/pull/18) merged independent
-evidence checks, import isolation, maintenance checks and activity reporting.
-The next change covers identical feedback queued under different task IDs.
-Test the Worker and client together before rollout. A merge does not update clients.
+Before a public release, check the repository history, pull requests and CI
+logs for private material. Verify a clean installation and the offline
+examples. Review write access to the production workflow and confirm a private
+reporting channel. Keep credentials and user data outside release archives.
 
 ## Shared bank rollout
 
@@ -107,13 +97,12 @@ an installed runtime between computers remain outside this build.
 
 | Area | State |
 | --- | --- |
-| Router | Published in commit `1a4dc59`. Fixed choices run offline. Jev requires opt-in. |
+| Router | Fixed choices run offline. Jev requires opt-in. |
 | Agent interface | MCP exposes `delegate`, `inspect`, `route`, `feedback`, `history`, `learn` and `recall`. Historical preparation stays in the CLI. |
 | Spending | Cloud projects share one D1 monthly budget and optional task cap. MCP startup and CLI cloud runs retry settlement from confirmed usage. Holds aged 24 hours appear separately and still count against the budget. Local MCP connections allow previews only for OpenAI work. TypeSafe usage is separate. |
 | Memory | Local SQLite by default when enabled. Unverified candidates expire after seven days. With D1 sync enabled, verified candidates remain queued until confirmed. |
-| Memory reporting | PR #9 added activity and Markdown export. Local follow-up adds retired lessons, opt-in automatic project notes and read-only D1 catalogs for Obsidian. Inclusion counts measure exposure only. |
+| Memory reporting | Activity reports and Markdown exports include retired lessons. Optional project notes and read-only D1 catalogs support Obsidian. Inclusion counts measure exposure only. |
 | Lesson lifecycle | D1 records project collection selections, note approvals and individual retirement or restore decisions. Local numbers, replacement links and recall ratings stay on each device. Approving a source preserves legacy retirements until an explicit restore. |
-| Storage migration | Completed. Verified 64 compact regression checks across two isolated projects. Rechecked retrieval after retiring R2 without a backup. Raw source evidence was not copied into D1. |
 | Retrieval | Ordinary MCP requests, CLI reviews, prompt hooks and local recall prioritize the first two matching project checks and include relevant guidance from either category, up to three items. Direct embeddings remain experimental. |
 
 ## Evaluation and publication
