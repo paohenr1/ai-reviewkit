@@ -3,7 +3,7 @@
 ## Before changing code
 
 Read the current priorities in [PROJECT_PLAN.md](PROJECT_PLAN.md) and the
-[two-computer workflow](CONTRIBUTING.md#working-from-two-computers).
+[contribution workflow](CONTRIBUTING.md#start-a-contribution).
 Check the working tree, fetch the latest remote branches when available
 and inspect open pull requests for overlapping work. Report an offline
 baseline as unverified. Preserve local edits and use one branch per task.

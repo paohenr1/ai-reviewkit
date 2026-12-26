@@ -4,7 +4,7 @@ Use a dedicated D1 database and a private device credential per computer. The Wo
 
 ## Test locally
 
-From this directory with Node.js 24 and npm, run the following commands.
+From this directory with Node.js 24, npm and Python 3.10 or newer, run the following commands.
 
 ```sh
 npm ci
@@ -82,23 +82,23 @@ INSERT INTO grants(token_hash,project) VALUES ('DEVICE_HASH','sample');
 
 ## Production releases
 
-In this repository, [Checks](../.github/workflows/checks.yml) builds the Worker
+In the upstream repository, [Checks](../.github/workflows/checks.yml) builds the Worker
 after the Linux, Windows and Worker tests pass on a push to `main`. Pull requests
-only run tests. A superseded commit skips deployment. An identical build skips
+only run tests. Forks skip the deployment job. A superseded commit skips deployment. An identical build skips
 the upload. For a changed build, check the deploy job for the previous and
 active version IDs. The job verifies the code, traffic allocation and bindings.
 
 The `worker-production` GitHub environment allows only the `main` branch.
 Keep `CLOUDFLARE_API_TOKEN` as an environment secret scoped to editing the
-`ai-reviewkit` Worker. The environment variables `CLOUDFLARE_ACCOUNT_ID`,
-`REVIEWKIT_D1_ID` and `BUDGET_RESET_UTC` identify the account and expected
-bindings. If the bindings differ, reconcile them before retrying the job.
+`ai-reviewkit` Worker. Store `CLOUDFLARE_ACCOUNT_ID`, `REVIEWKIT_D1_ID` and
+`BUDGET_RESET_UTC` as environment secrets too so GitHub masks the account
+and binding values in logs. If the bindings differ, reconcile them before retrying the job.
 Apply any required D1 migrations separately before merging dependent code.
 
 ## Monthly reset
 
 Set the Worker text variable `BUDGET_RESET_UTC` to the renewal day and time.
-For example, `19T01:04:55Z` starts each cycle on the 19th at 01:04:55 UTC.
+For example, `15T08:00:00Z` starts each cycle on the 15th at 08:00 UTC.
 Valid days are 01 through 28. Omitting the variable selects `01T00:00:00Z`.
 Keep this binding when deploying new versions. Invalid settings block budget
 reads and new reservations while existing settlements remain available.
@@ -132,7 +132,7 @@ rounds. For $5 per task use `INSERT INTO budgets VALUES ('task',500000000)
 ON CONFLICT(period) DO UPDATE SET cap=excluded.cap;` The Worker checks both
 limits atomically, including a prior round's actual spend.
 
-Delete a single grant with `DELETE FROM grants WHERE token_hash='DEVICE_HASH' AND project='sample';`. Delete all grants for that hash to revoke a computer completely. Revoking device access leaves historical records intact. Model credentials are managed separately at their providers.
+Delete a single grant with `DELETE FROM grants WHERE token_hash='DEVICE_HASH' AND project='sample';`. To revoke a device, delete all its project grants and its `bank_readers` entry. Revoking device access leaves historical records intact. Model credentials are managed separately at their providers.
 
 D1 uses a single conditional insert to claim each approved round. It counts unsettled holds against the shared monthly cap and enforces the per-review limit across both rounds. Verification requires a settled first round and the current decision count. A duplicate claim never authorizes another call. History lists the most recent 100 rounds, with an export command for the entire project. Use D1 SQL export for full backups. Protect database backups because they include access metadata and review excerpts.
 

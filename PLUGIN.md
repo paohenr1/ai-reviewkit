@@ -26,7 +26,7 @@ If you already have a built marketplace, skip the build command. Continue with i
 
 ### Fresh computer
 
-Extract the source kit to a permanent folder. Install the pinned dependencies in a virtual environment. This step needs access to the Python package index. Choose a stable, distinct ID and an existing folder for each project. Include all projects in one build.
+Clone the repository into a permanent folder and open PowerShell there. Install the pinned dependencies in a virtual environment. This step needs access to the Python package index. Replace the example paths with existing project folders. Each ID must start with a lowercase letter and contain only lowercase letters, digits and hyphens (64 characters maximum). Include all projects in one build.
 
 ```powershell
 python -m venv .venv

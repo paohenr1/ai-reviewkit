@@ -16,8 +16,7 @@ Completed experiments and their original inputs are available at [the pre-cleanu
 
 The goal is to avoid repeated investigation,
 clarifications and corrections when earlier work established a fact that
-changes a later decision. Router-only operation stays independent. Nexus is
-one evaluation project. Its conventions and reviewer workflow belong there.
+changes a later decision. Router-only operation stays independent. Keep project-specific reviewer instructions separate from general routing policy.
 
 ### What a lesson contains
 
