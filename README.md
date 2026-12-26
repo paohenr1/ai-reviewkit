@@ -1,8 +1,10 @@
 # AI ReviewKit
 
-ReviewKit helps coding agents choose a model, estimate API costs and reuse
-verified lessons. Use it from the command line, import the Python router or
-connect an agent through the Model Context Protocol (MCP).
+Estimate what a coding task could cost before sending it. ReviewKit is an
+open-source MCP server and Python CLI for model routing, cost previews and
+optional memory. Connect a coding agent or use the Python router on its own.
+
+**[Try it offline](#try-it-offline)** · [Watch the 45-second demo](examples/offline-demo.gif) · [Compare measured costs](RESEARCH.md)
 
 [User guide](GUIDE.md) · [Codex plugin](PLUGIN.md) · [Data handling](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
@@ -18,8 +20,9 @@ cd ai-reviewkit
 python review.py route --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
 ```
 
-The default standard mode selects Sol. With the [bundled rates](reviewkit_router.py),
-the estimate is $0.003. Routing alone reads no project files and creates no history.
+Look for `"alias": "sol"` and `"estimated_usd": 0.003`. Standard mode uses a
+fixed model. The $0.003 estimate uses the [bundled rates](reviewkit_router.py).
+This command spends nothing, reads no project files and creates no history.
 
 Next, preview a review of a fictional earnings report.
 
@@ -50,14 +53,23 @@ what would be sent, replace `ID` with the returned `id` in `python review.py pay
 
 ## Evaluate the results
 
-Replay a saved synthetic comparison without credentials.
+Compare two sets of six synthetic edits without credentials.
 
 ```sh
 python -B benchmark.py --report examples/routing-pilot.jsonl
+python -B benchmark.py --report examples/routing-multifile.jsonl
 ```
 
-Compare cost per successful task alongside failures and retries. The
-[research notes](RESEARCH.md) describe the sample sizes and limitations.
-Savings depend on your workload and the cost of checking the answer.
+All three measured policies passed every check in both sets. Jev routing
+cost less than the default for the single-file tasks and more for the
+multi-file tasks. See [methods and limitations](RESEARCH.md) before
+extrapolating to your workload.
+
+## Get help
+
+Ask a [setup question](https://github.com/paohenr1/ai-reviewkit/discussions)
+or [report a reproducible bug](https://github.com/paohenr1/ai-reviewkit/issues/new/choose).
+Use a fictional example and leave out keys, project files and logs.
+Report sensitive issues [privately](SECURITY.md).
 
 [MIT License](LICENSE) · Henry Pao

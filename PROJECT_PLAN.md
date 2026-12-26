@@ -14,10 +14,11 @@ The local plugin requires a build on the target machine. See the
 [user guide](GUIDE.md) for supported workflows and [contributing guide](CONTRIBUTING.md)
 for tests and deployment.
 
-Before a public release, check the repository history, pull requests and CI
-logs for private material. Verify a clean installation and the offline
-examples. Review write access to the production workflow and confirm a private
-reporting channel. Keep credentials and user data outside release archives.
+The repository is public. The [offline quick start](README.md#try-it-offline)
+requires no key or account. Use [Discussions](https://github.com/paohenr1/ai-reviewkit/discussions)
+for setup questions and the [security policy](SECURITY.md) for private reports.
+Before each release, verify a clean installation, replay the published examples
+and check that release archives contain no credentials or user data.
 
 ## Shared bank rollout
 
