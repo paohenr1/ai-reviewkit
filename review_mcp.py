@@ -178,12 +178,11 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
             raise ValueError("Choose a fixed mode or use intelligent mode with approve_jev=true")
         return prepare(task, files, role, action, answer, model, mode, review_type, cache, fresh, blind, background)
 
-    @server.tool()
+    @server.tool(description=review.e.LESSON_STANDARD + " Include verification only for an independent "
+                 "result already observed. This publishes confirmed guidance when sync is on. "
+                 "Omit verification to propose locally. Skip guesses, private details and routine work.")
     def learn(lesson: str, domain: Literal["engineering", "finance"] = "engineering",
               verification: str | None = None) -> dict[str, Any]:
-        """Save a reusable decision with its trigger, reason and exceptions. Include verification only
-        for an independent result already observed. This publishes confirmed guidance when sync is on.
-        Omit verification to propose locally. Skip guesses, private details and routine work."""
         if not memory:
             return dict(status="disabled")
         with closing(review.db_open()) as db:

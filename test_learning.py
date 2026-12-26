@@ -98,16 +98,37 @@ class Learning(unittest.TestCase):
         with self.assertRaises(ValueError):
             review.rate_recall(self.db, self.project, receipt["lookup"], min(finance, engineering), "missed")
 
+    def test_same_decision_reuses_pending_and_verified_rule_across_categories(self):
+        key = self.propose()["id"]
+        result = review.learn(self.db, self.project, "finance", "  " + self.lesson, "Changed one input.")
+        self.assertEqual(result["id"], key)
+        self.assertEqual(result["status"], "activated")
+        self.assertEqual(review.propose(self.db, self.project, "finance", self.lesson),
+                         dict(status="duplicate", lesson=result["lesson"]))
+        exception = self.lesson + " Preserve the cache for read-only snapshots."
+        self.assertEqual(review.propose(self.db, self.project, "finance", exception)["status"], "proposed")
+        self.db.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP")
+        self.assertEqual(review.propose(self.db, self.project, "finance", self.lesson)["status"], "retired")
+
+    def test_bank_rule_added_while_pending_prevents_second_publication(self):
+        key = self.propose()["id"]
+        rule = dict(domain="finance", text=self.lesson)
+        with patch.object(cloud, "request", return_value=[rule]):
+            cloud.load_bank(self.db, "example")
+        with patch.object(cloud, "request", side_effect=AssertionError):
+            result = review.feedback(self.db, self.project, key, "verified", "Changed one input.", publish=True)
+        self.assertEqual(result, dict(status="duplicate", lesson=cloud.bank_number("finance", self.lesson)))
+        self.assertFalse(review.memory_activity(self.db, self.project)["pending"])
+
     def test_collection_indexed_after_proposal(self):
         origin = self.propose()["id"]
-        finance = review.propose(self.db, self.project, "finance", self.lesson)["id"]
         case = dict(id="cache", title="Collector inputs", component="Cache", category="inputs",
                     keywords=[], check=self.lesson.replace(" ", "  "))
         review_memory.index_collection(self.db, self.project, "a" * 64, [case])
         number, = self.db.execute("SELECT id FROM lessons WHERE basis='collection'").fetchone()
-        for candidate in (origin, finance):
-            result = review.feedback(self.db, self.project, candidate, "verified", "Changed one input.")
-            self.assertEqual(result, dict(status="duplicate", lesson=number))
+        result = review.feedback(self.db, self.project, origin, "verified", "Changed one input.")
+        self.assertEqual(result, dict(status="duplicate", lesson=number))
+        self.assertEqual(review.propose(self.db, self.project, "finance", self.lesson)["lesson"], number)
         self.assertFalse(review.memory_activity(self.db, self.project)["pending"])
         self.assertEqual(self.db.execute("SELECT count(*) FROM lessons").fetchone()[0], 1)
 

@@ -242,36 +242,36 @@ def check_observation(db, project, lesson, evidence):
         raise ValueError("Describe an independent observation instead of repeating a lesson")
 
 
-def collection_duplicate(db, project, text):
+def existing_rule(db, project, text):
     for number, check in db.execute("""SELECT id,text FROM project_lessons
             WHERE project=? AND basis='collection'""", (project,)):
         if text == " ".join(check.split()):
-            return number
-    return None
+            return dict(status="duplicate", lesson=number)
+    banked = db.execute("""SELECT max(id) FROM available_lessons WHERE project=? AND text=?
+                          AND id>=4503599627370496""", (project, text)).fetchone()[0]
+    if banked:
+        return dict(status="duplicate", lesson=banked)
+    # Forgotten rules keep only their original category-specific identity.
+    origins = [e.fingerprint(["ordinary", project, label, text])[:16] for label in ("engineering", "finance")]
+    saved = db.execute("""SELECT id,retired,basis FROM lessons
+        WHERE project=? AND (text=? OR origin IN (?,?)) ORDER BY retired IS NULL DESC, id DESC LIMIT 1""",
+        (project, text, *origins)).fetchone()
+    if saved:
+        return dict(status="retired" if saved[1] or saved[2] == "deleted" else "duplicate", lesson=saved[0])
 
 
 def propose(db, project, domain, text, origin=None):
     text = " ".join(text.split())
     if not text or len(text) > 600 or private_note(text):
         raise ValueError("Supply a short lesson without private data")
-    number = collection_duplicate(db, project, text)
-    if number is not None:
-        return dict(status="duplicate", lesson=number)
-    banked = db.execute("""SELECT id FROM available_lessons WHERE project=? AND domain=? AND text=?
-                          AND id>=4503599627370496""", (project, domain, text)).fetchone()
-    if banked:
-        return dict(status="duplicate", lesson=banked[0])
-    identity = e.fingerprint(["ordinary", project, domain, text])[:16]
-    saved = db.execute("""SELECT id,retired,basis FROM lessons
-        WHERE project=? AND domain=? AND (text=? OR origin=?)""",
-        (project, domain, text, identity)).fetchone()
-    if saved:
-        return dict(status="retired" if saved[1] or saved[2] == "deleted" else "duplicate", lesson=saved[0])
-    pending = db.execute("SELECT origin FROM candidates WHERE project=? AND domain=? AND lesson=?",
-                         (project, domain, text)).fetchone()
+    existing = existing_rule(db, project, text)
+    if existing:
+        return existing
+    pending = db.execute("SELECT origin FROM candidates WHERE project=? AND lesson=? ORDER BY rowid LIMIT 1",
+                         (project, text)).fetchone()
     if pending:
         return dict(status="pending", id=pending[0])
-    key = origin or identity
+    key = origin or e.fingerprint(["ordinary", project, domain, text])[:16]
     db.execute("""INSERT INTO candidates(project,origin,domain,lesson,expires)
                   VALUES(?,?,?,?,datetime('now','+7 days'))""", (project, key, domain, text))
     db.execute("INSERT INTO memory_events(project,kind) VALUES(?,'proposed')", (project,))
@@ -333,13 +333,9 @@ def _apply_feedback(db, project, origin, outcome, verification, publish):
             raise ValueError("Supply a short verification summary without private data")
         domain, lesson, queued = row
         check_observation(db, project, lesson, verification)
-        number = collection_duplicate(db, project, lesson)
-        if number is None:
-            duplicate = db.execute("SELECT id FROM lessons WHERE project=? AND domain=? AND text=?",
-                                   (project, domain, lesson)).fetchone()
-            number = duplicate[0] if duplicate else None
-        if number is not None:
-            result = dict(status="duplicate", lesson=number)
+        existing = existing_rule(db, project, lesson)
+        if existing:
+            result = existing
         elif publish or queued:
             db.execute("UPDATE candidates SET verification=coalesce(verification,?) WHERE project=? AND origin=?",
                        (verification, project, origin))
@@ -941,8 +937,8 @@ def operate(db, root, a, transport=None, *, project=None):
         if hasattr(a, "learning"):
             spec["learning"] = a.learning and not spec["blind"]
             # Reconstruct pre-upgrade payloads unchanged when resuming paid requests.
-            if a.cmd == "develop" and spec["learning"]:
-                spec["lesson_prompt"] = "constraint-v1"
+            if spec["learning"]:
+                spec["lesson_prompt"] = "decision-v2"
         spec["memory"], checks = review_memory.select(db, project, spec)
         combined = (getattr(a, "lesson_ranker", None) is not None and a.cmd == "develop"
                     and mode == "intelligent" and spec.get("learning"))
