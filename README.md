@@ -266,6 +266,12 @@ if a worker kept stale settings after a configuration change, check the
 running worker's effective settings before declaring success. A single
 incident gives too little evidence to require a restart after every edit.
 
+Keep the example that proved the rule in the verification field. For instance,
+if an upload consumed temporary credentials and a retry switched accounts,
+the reusable rule is “When an operation consumes temporary credentials,
+require fresh credentials on retry to prevent an account switch.” Keep
+platform details only if the behavior depends on them.
+
 Describe the observed result in the verification field. ReviewKit rejects a verbatim restatement
 as verification and treats a copied collection check as a duplicate.
 The caller still has to judge whether the observation supports the rule.
@@ -924,10 +930,14 @@ candidates remain queued beyond the ordinary seven-day expiry. Startup and
 `history(view="sync")` retry them. Retirement and restoration require a
 current D1 revision and an online write. Refresh before retrying a stale edit.
 A refresh never uploads a cached lesson merely because it exists locally.
-If two bank projects verify identical feedback in the same domain,
+If two bank projects verify identical feedback, even under different categories,
 the first saved rule keeps its evidence and retirement status. Reconnecting
 with another copy cannot restore it. Use an explicit restore to reactivate
-the rule. Similar wording still requires review.
+the rule. Pending proposals with identical text in one project reuse the
+first proposal. ReviewKit collapses whitespace in proposals and preserves
+case and punctuation. Similar wording still requires review. Before using
+`supersede`, check that the replacement preserves every trigger and exception.
+Existing source records keep their IDs and revision histories.
 Local recall ratings, private case evidence, replacement links and search
 vectors stay on the device.
 

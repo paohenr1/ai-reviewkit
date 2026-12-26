@@ -253,20 +253,20 @@ def sync_lessons(db, project):
     if queued:
         # A task ID identifies the source. Another device can learn the same rule
         # from a different task while offline. Include retired rules in this lookup.
-        known = {(n["domain"], n["lessons"][0]) for _, n in remote.values()}
+        known = {n["lessons"][0] for _, n in remote.values()}
         for origin, domain, text, evidence in queued:
-            if origin not in remote and (domain, text) not in known:
+            if origin not in remote and text not in known:
                 result = publish(project, feedback_note(origin, 0, domain, text, evidence))
                 if result is None:
                     duplicates[origin] = None  # Worker confirmed an exact duplicate outside this project.
                 elif result:
                     submitted.add(origin)
-                known.add((domain, text))
+                    known.add(text)
         remote, curated = split_notes(project)
-        owners = {(n["domain"], n["lessons"][0]): key for key, (_, n) in remote.items()}
+        owners = {n["lessons"][0]: key for key, (_, n) in remote.items()}
         for origin, domain, text, _ in queued:
-            if origin not in remote and (domain, text) in owners:
-                duplicates[origin] = owners[domain, text]
+            if origin not in remote and text in owners:
+                duplicates[origin] = owners[text]
             elif origin in duplicates:
                 continue
             elif origin not in remote or (remote[origin][1]["domain"], remote[origin][1]["lessons"]) != (domain, [text]):

@@ -123,8 +123,8 @@ test("two devices share holds across projects and honor revocation", async t => 
   assert.equal(results.filter(r=>r.duplicate && r.confirmed).length,1);
   const [token,project,origin]=results[0].id?[a,"one",first]:[b,"two",second];
   assert.deepEqual(await (await insert(token,project,origin)).json(),results.find(r=>r.id));
-  assert.ok((await (await insert(a,"one",z,"finance")).json()).id);
+  assert.ok((await (await insert(a,"one",z,"finance")).json()).duplicate);
   const bank=await (await call(a,"one/bank")).json();
-  assert.equal(bank.filter(r=>r.text==="Compare the signed totals.").length,2);
+  assert.equal(bank.filter(r=>r.text==="Compare the signed totals.").length,1);
   console.log(stdout);
 });

@@ -143,7 +143,7 @@ def handle(db, project, event):
     messages = []
     learn_tool = event.get("feedback_tool", "feedback").removesuffix("feedback") + "learn"
     capture = (f"If a reusable fix is established, call {learn_tool}(lesson=rule, verification=observed_result) "
-               "once. State the trigger, action and reason. Use independent evidence already seen. "
+               f"once. {review.e.LESSON_STANDARD} Use independent evidence already seen. "
                "Skip guesses, private details and routine passes.")
     if kind == "UserPromptSubmit":
         db.execute("DELETE FROM recall_seen WHERE token=?", (review_token,))

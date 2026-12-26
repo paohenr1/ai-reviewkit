@@ -244,8 +244,7 @@ export default {
           AND substr(json_extract(body,'$.summary'),20) NOT GLOB '*[^0-9a-f]*'
           AND json_array_length(body,'$.lessons')=1
           AND ((project=?1 AND json_extract(body,'$.summary')=json_extract(?3,'$.summary')) OR
-              (json_extract(body,'$.domain')=json_extract(?3,'$.domain') AND
-               json_extract(body,'$.lessons[0]')=json_extract(?3,'$.lessons[0]'))))
+              json_extract(body,'$.lessons[0]')=json_extract(?3,'$.lessons[0]')))
         ON CONFLICT(project,id) DO NOTHING`).bind(project,id,note,Number(initial),key).run();
       if (!saved.meta.changes) {
         const existing = await DB.prepare("SELECT body FROM review_notes WHERE project=? AND id=?")

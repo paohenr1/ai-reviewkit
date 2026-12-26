@@ -188,7 +188,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert cli("lessons")[0]["retired"]
     # A different task on B reaches verification while disconnected.
     with closing(review.db_open()) as db:
-        review.propose(db, "cloud:one", "engineering", "Check unit rounding", "b"*16)
+        review.propose(db, "cloud:one", "finance", "Check unit rounding", "b"*16)
         with patch.object(cloud, "request", side_effect=OSError("offline")):
             queued = review.feedback(db, "cloud:one", "b"*16, "verified", "Second rounding test passed", publish=True)
         assert queued["status"] == "pending"
@@ -245,7 +245,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert reconcile("B")["retired"] and reconcile("A")["retired"]
     device("B")
     with closing(review.db_open()) as db:
-        key = review.propose(db, "cloud:two", "engineering", "Check unit rounding")["id"]
+        key = review.propose(db, "cloud:two", "finance", "Check unit rounding")["id"]
         duplicate = review.feedback(db, "cloud:two", key, "verified", "Decimal fixture passed.", publish=True)
         assert duplicate == dict(status="duplicate", sync="complete")
         assert not review.memory_activity(db, "cloud:two")["pending"]

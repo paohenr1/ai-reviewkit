@@ -88,6 +88,9 @@ Production D1 retention remains separate from this local policy.
 - Use one private D1 bank across projects. Rank verified guidance across
   engineering and finance. Keep raw work, evidence, proposals and checks at the source.
   Give devices access once. New projects need no bank membership.
+- Capture one decision per lesson. Keep the trigger, action, failure and
+  necessary exceptions. Consolidate new identical feedback across categories.
+  Review changed wording against the original evidence before replacing a rule.
 
 ## Delivery status
 

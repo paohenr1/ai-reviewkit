@@ -16,9 +16,11 @@ The test runs the TypeScript checks, starts a temporary Worker and D1 database, 
 ## Concurrent lesson submissions
 
 The Worker checks for an existing initial feedback record in the same
-insert that claims a rule. The comparison uses project, domain and exact
-lesson text. A duplicate response requires the client to read the saved
-record and confirm its identity before clearing queued evidence. An exact
+insert that claims a rule. It compares exact lesson text across categories
+within the project, or across the bank for enrolled readers. The first
+submission keeps its category and retirement history. The client confirms
+the winner from its project records or checks the Worker's confirmation
+against the submitted ID for a duplicate elsewhere in the bank. An exact
 retry of the original request still returns its saved ID.
 
 Use the updated client and Worker together for concurrent publication.
