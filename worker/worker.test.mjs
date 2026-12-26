@@ -10,8 +10,14 @@ import { Miniflare } from "miniflare";
 import worker from "./worker.ts";
 
 async function setup(t) {
-  const runtime = new Miniflare({ modules: true, compatibilityDate: "2026-01-01",
-    d1Databases: ["DB"], script: stripTypeScriptTypes(readFileSync("worker.ts","utf8")) });
+  const contents = stripTypeScriptTypes(readFileSync("worker.ts", "utf8"));
+  const config = {
+    name: "reviewkit-test",
+    compatibilityDate: "2026-01-01",
+    env: { DB: { type: "d1", id: "test" } },
+    manifest: { mainModule: "worker.js", modules: { "worker.js": { type: "esm", contents } } }
+  };
+  const runtime = new Miniflare({ workers: [{ config }], cf: false, telemetry: { enabled: false } });
   t.after(() => runtime.dispose());
   const DB = await runtime.getD1Database("DB");
   const schema = readFileSync("schema.sql","utf8").replace(/^--.*$/gm,"").split(";").filter(x=>x.trim());
