@@ -18,7 +18,7 @@ async def connect(root, project, state, *options):
         args=["-B", str(Path(__file__).with_name("review_mcp.py").resolve()),
               "--root", str(root), "--project-id", project, *options],
         env={**{k: os.environ[k] for k in ("SYSTEMROOT", "PATH", "TEMP", "TMP") if k in os.environ},
-             "REVIEW_HOME": str(state)})
+             "INFERTRIM_HOME": str(state)})
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         await client.initialize()
         yield client
@@ -27,7 +27,7 @@ async def connect(root, project, state, *options):
 async def check_route(root, state):
     import review
     import review_mcp
-    with patch.dict(os.environ, REVIEW_HOME=str(state)), patch.object(
+    with patch.dict(os.environ, INFERTRIM_HOME=str(state)), patch.object(
             review.e, "typesafe_key", return_value="fake"), patch.object(
             review.router, "classify", return_value={"scope":"bounded", "confidence":0.44}) as classify:
         server = review_mcp.build_server(root, "shared", shared=True, memory=True, allow_jev=True)
@@ -81,7 +81,7 @@ async def check_jev_lessons(root, state):
     import review
     import review_mcp
 
-    with patch.dict(os.environ, REVIEW_HOME=str(state)), patch.object(
+    with patch.dict(os.environ, INFERTRIM_HOME=str(state)), patch.object(
             review.e, "typesafe_key", return_value="fake"), patch.object(
             review.e, "reviewer_key", return_value="fake"), patch.object(
             review.e, "send") as send, patch("urllib.request.build_opener") as opener:
@@ -139,7 +139,7 @@ async def check_jev_lessons(root, state):
 async def check_execution(root, state):
     import review
     import review_mcp
-    with patch.dict(os.environ, REVIEW_HOME=str(state)), patch.object(
+    with patch.dict(os.environ, INFERTRIM_HOME=str(state)), patch.object(
             review.e, "reviewer_key", return_value="fake"), patch.object(review.e, "send") as send:
         server = review_mcp.build_server(root, "billing", limits=(100000000, 100000000, 100000000), memory=True)
         args = dict(role="develop", action="implement", files=["example.py"], task="Fix the sum")
@@ -155,7 +155,7 @@ async def check_execution(root, state):
             assert waiting["background"] and waiting["resume"] == waiting["id"]
             vault = state / "vault"
             server = review_mcp.build_server(root, "billing", limits=(100000000,)*3, memory=True, vault=vault)
-            note = vault / "ReviewKit-mcp-billing-memory.md"
+            note = vault / "InferTrim-mcp-billing-memory.md"
             assert "Unverified candidates" not in note.read_text(encoding="utf8")
             request = dict(view="resume", id=waiting["resume"])
             result = (await server.call_tool("history", request))[1]
@@ -280,7 +280,7 @@ async def check_sync(root, state):
 
     text = "Check fiscal dates against the printed quarterly heading."
     remote = {}
-    with patch.dict(os.environ, REVIEW_HOME=str(state)), patch("cloud.split_notes", return_value=(remote, [])), \
+    with patch.dict(os.environ, INFERTRIM_HOME=str(state)), patch("cloud.split_notes", return_value=(remote, [])), \
             patch("cloud.request", side_effect=OSError("offline")) as send:
         server = review_mcp.build_server(root, "publish", shared=True, memory=True, sync_lessons=True,
                                          vault=state / "vault")
@@ -305,8 +305,8 @@ async def check_sync(root, state):
         assert (await server.call_tool("history", dict(view="sync")))[1]["status"] == "synced"
         assert send.call_count == 2
         assert send.call_args_list[0].args[2] == dict(domain="finance", lessons=[text], evidence=proof["verification"],
-                                              summary="reviewkit/verified/" + proposal["id"])
-        assert text in (state / "vault" / "ReviewKit-cloud-publish-memory.md").read_text(encoding="utf8")
+                                              summary="infertrim/verified/" + proposal["id"])
+        assert text in (state / "vault" / "InferTrim-cloud-publish-memory.md").read_text(encoding="utf8")
         with patch("memory_semantic.embeddings", side_effect=FileNotFoundError):
             shared = (await server.call_tool("recall", dict(task="unit rounding")))[1]
             assert shared["scope"] == "bank" and shared["lessons"] == ["Check unit rounding."]
@@ -316,7 +316,7 @@ async def check_sync(root, state):
             assert report["week"]["useful_learned_rules"] == 1
             assert any(x["number"] == number and x["ratings"] == {"useful":1} for x in report["active"])
             assert (await server.call_tool("learn", dict(lesson="Check unit rounding.")))[1]["status"] == "duplicate"
-            assert "Check unit rounding." in (state / "vault" / "ReviewKit-cloud-publish-memory.md").read_text(encoding="utf8")
+            assert "Check unit rounding." in (state / "vault" / "InferTrim-cloud-publish-memory.md").read_text(encoding="utf8")
             args = dict(task="quarterly heading fiscal dates")
             found = (await server.call_tool("recall", args))[1]
             assert found["lessons"] == [text]
@@ -330,7 +330,7 @@ async def check_sync(root, state):
         result = (await server.call_tool("learn", observed))[1]
         assert result["sync"] == "complete" and result["status"] == "activated"
         assert remote[result["id"]][1]["evidence"] == observed["verification"]
-        assert observed["lesson"] in (state / "vault" / "ReviewKit-cloud-publish-memory.md").read_text(encoding="utf8")
+        assert observed["lesson"] in (state / "vault" / "InferTrim-cloud-publish-memory.md").read_text(encoding="utf8")
         assert (await server.call_tool("learn", observed))[1]["status"] == "duplicate"
         assert len(remote) == 2
 

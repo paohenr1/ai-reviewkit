@@ -12,7 +12,7 @@ import worker from "./worker.ts";
 async function setup(t) {
   const contents = stripTypeScriptTypes(readFileSync("worker.ts", "utf8"));
   const config = {
-    name: "reviewkit-test",
+    name: "infertrim-test",
     compatibilityDate: "2026-01-01",
     env: { DB: { type: "d1", id: "test" } },
     manifest: { mainModule: "worker.js", modules: { "worker.js": { type: "esm", contents } } }
@@ -179,7 +179,7 @@ test("two devices share holds across projects and honor revocation", async t => 
   await sql("INSERT INTO bank_readers VALUES (?)",hash(a));
   const insert = (token,project,origin,domain="engineering") => {
     const body={domain,evidence:"Observed "+origin,lessons:["Compare the signed totals."],
-      summary:"reviewkit/verified/"+origin};
+      summary:"infertrim/verified/"+origin};
     return call(token,project+"/notes/"+hash(JSON.stringify(body)).slice(0,16),body);
   };
   const first=hash("first").slice(0,16),second=hash("second").slice(0,16);

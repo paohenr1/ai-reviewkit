@@ -9,7 +9,7 @@ import urllib.request
 
 import engine
 
-CONFIG = Path.home() / ".local-review" / "cloudflare.json"
+CONFIG = Path.home() / ".infertrim" / "cloudflare.json"
 
 
 def provision(url):
@@ -38,7 +38,7 @@ def request(project, action, data=None):
     if data is not None and not isinstance(data, bytes):
         data = engine.encode(data).encode()
     req = urllib.request.Request(url, data=data,
-        headers={"User-Agent": "AI-ReviewKit/1.0", "Authorization": "Bearer " + cfg["token"], "Content-Type": "application/json"})
+        headers={"User-Agent": "InferTrim/1.0", "Authorization": "Bearer " + cfg["token"], "Content-Type": "application/json"})
     try:
         with urllib.request.build_opener(engine.NoRedirect()).open(req, timeout=3 if action.startswith("bank") else 20) as response:
             return json.load(response)
@@ -108,7 +108,7 @@ def notes(project):
 
 
 def sync_tag(note):
-    match = re.fullmatch(r"reviewkit/(verified|retired)/([a-f0-9]{16})(?:/([0-9]{1,12}))?", note["summary"])
+    match = re.fullmatch(r"infertrim/(verified|retired)/([a-f0-9]{16})(?:/([0-9]{1,12}))?", note["summary"])
     if not match or len(note["lessons"]) != 1:
         return None
     state, origin, version = match.groups()
@@ -170,7 +170,7 @@ def publish(project, note):
 def feedback_note(origin, revision, domain, text, evidence):
     state = "retired" if revision % 2 else "verified"
     suffix = f"/{revision}" if revision > 1 else ""
-    return dict(domain=domain, summary=f"reviewkit/{state}/{origin}{suffix}", evidence=evidence, lessons=[text])
+    return dict(domain=domain, summary=f"infertrim/{state}/{origin}{suffix}", evidence=evidence, lessons=[text])
 
 
 def decisions(rows):
@@ -178,7 +178,7 @@ def decisions(rows):
     latest = {}
     for row in rows:
         note = row["note"]
-        match = re.fullmatch(r"reviewkit/state/([a-z0-9-]+)/(\d+)", note["summary"])
+        match = re.fullmatch(r"infertrim/state/([a-z0-9-]+)/(\d+)", note["summary"])
         if match and not note["lessons"]:
             key, revision = match.groups()
             value = json.loads(note["evidence"])
@@ -195,7 +195,7 @@ def decisions(rows):
 def record(project, key, value, states):
     revision, previous = states.get(key, (0, None))
     if previous != value:
-        publish(project, dict(domain="engineering", summary=f"reviewkit/state/{key}/{revision + 1}",
+        publish(project, dict(domain="engineering", summary=f"infertrim/state/{key}/{revision + 1}",
                               evidence=json.dumps(value), lessons=[]))
 
 
@@ -221,7 +221,7 @@ def change_status(db, namespace, number, retired):
             raise ValueError("Cloud lesson changed. Sync before editing.")
         if legacy_restore:
             # The previous client retired locally. The first explicit restore is even.
-            publish(project, dict(domain="engineering", summary=f"reviewkit/state/{key}/2",
+            publish(project, dict(domain="engineering", summary=f"infertrim/state/{key}/2",
                                   evidence="false", lessons=[]))
             set_revision(db, number, 2)
             return

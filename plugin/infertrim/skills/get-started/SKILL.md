@@ -1,9 +1,9 @@
 ---
 name: get-started
-description: Check ReviewKit setup, explain project memory, or show which development lessons helped during the past week.
+description: Check InferTrim setup, explain project memory, or show which development lessons helped during the past week.
 ---
 
-Identify the ReviewKit server registered for the current project. Check the
+Identify the InferTrim server registered for the current project. Check the
 project root before reading history. If the folder is unregistered or the
 mapping is ambiguous, stop and explain what needs registering. Never try
 another project's tools to find a match.

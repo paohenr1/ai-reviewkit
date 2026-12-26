@@ -69,7 +69,7 @@ class SemanticRuntime(unittest.TestCase):
         with patch.object(Path, "read_bytes", return_value=b"corrupt"):
             with self.assertRaisesRegex(ValueError, "Unexpected MiniLM asset"):
                 semantic.embeddings(["invalid"])
-        folder = Path.home() / ".cache/reviewkit/minilm"
+        folder = Path.home() / ".cache/infertrim/minilm"
         if not all((folder / name).is_file() for name in ("tokenizer.json","model_quint8_avx2.onnx")):
             self.skipTest("Optional MiniLM assets unavailable")
         with patch.object(ort, "InferenceSession", side_effect=RuntimeError("failed session")):
@@ -111,7 +111,7 @@ class LocalMemory(unittest.TestCase):
     def cli(self, *args, fail=False, flag=()):
         p = subprocess.run([sys.executable, "-B", Path(__file__).with_name("review.py"),
                             "--project", self.root, *flag, "memory", *args],
-                           env=dict(os.environ, REVIEW_HOME=str(self.home)), capture_output=True)
+                           env=dict(os.environ, INFERTRIM_HOME=str(self.home)), capture_output=True)
         self.assertEqual(p.returncode, int(fail), p.stderr)
         return p.stderr if fail else json.loads(p.stdout)
 
@@ -223,7 +223,7 @@ class LocalMemory(unittest.TestCase):
         def run(items, *args, fail=False):
             p = subprocess.run([sys.executable, "-B", Path(__file__).with_name("review.py"),
                                 "--project", self.root, "memory", "curate", *args],
-                               env=dict(os.environ, REVIEW_HOME=str(self.home)),
+                               env=dict(os.environ, INFERTRIM_HOME=str(self.home)),
                                input=json.dumps(items).encode(), capture_output=True)
             self.assertEqual(p.returncode, int(fail), p.stderr)
             if not fail:

@@ -20,7 +20,7 @@ def run(preview):
     return cli("run",preview["id"],"--approve-usd","1","--confirm",preview["confirm"])
 
 def device(name):
-    os.environ["REVIEW_HOME"]=str(folder/name)
+    os.environ["INFERTRIM_HOME"]=str(folder/name)
     cloud.CONFIG=folder/(name+".json")
     cloud.CONFIG.write_text(json.dumps(dict(origin=os.environ["TEST_ORIGIN"],token=os.environ["TEST_"+name])))
 

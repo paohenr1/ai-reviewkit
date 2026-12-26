@@ -198,7 +198,7 @@ def run(args):
 
 def local_cases(project, batch=None, write=False, *, prior=None):
     batch = batch or {}
-    home = Path(os.environ.get("REVIEW_HOME", Path.home() / ".local-review"))
+    home = Path(os.environ.get("INFERTRIM_HOME", Path.home() / ".infertrim"))
     path = home / "memory.sqlite3"
     if write:
         home.mkdir(parents=True, exist_ok=True)

@@ -24,7 +24,7 @@ class Activity(unittest.TestCase):
         for i, tag in enumerate(["verified/0123456789abcdef", "verified/0123456789abcdef",
                                  "retired/0123456789abcdef", "verified/0123456789abcdef/2",
                                  "verified/zzzzzzzzzzzzzzzz", "verified/aaaaaaaaaaaaaaaa"]):
-            body = json.dumps(dict(summary="reviewkit/" + tag, lessons=["rule"]))
+            body = json.dumps(dict(summary="infertrim/" + tag, lessons=["rule"]))
             db.execute("INSERT INTO review_notes VALUES('app',?,?,datetime('now',?))",
                        (str(i), body, '-8 days' if i == 5 else '0 days'))
         self.assertEqual(db.execute("SELECT * FROM project_activity_7d ORDER BY project").fetchall(),

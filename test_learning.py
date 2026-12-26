@@ -260,15 +260,15 @@ class Learning(unittest.TestCase):
                       prompt="collector cache invalidation private-prompt")
         review_hooks.handle(self.db, self.project, prompt)
         stop = dict(hook_event_name="Stop", session_id=prompt["session_id"])
-        decision = f"ReviewKit #{number} led me to key the cache by input because timestamps can repeat."
-        ignored = f"I set aside ReviewKit #{number} because this cache is immutable."
+        decision = f"InferTrim #{number} led me to key the cache by input because timestamps can repeat."
+        ignored = f"I set aside InferTrim #{number} because this cache is immutable."
         with closing(review.db_open()) as db:
             def send(message, **fields):
                 self.assertEqual(review_hooks.handle(db, self.project,
                     dict(stop, last_assistant_message=message, **fields)), {})
 
             send(decision, session_id="unrelated")
-            send(f"ReviewKit #{number} matched. All tests passed. " + self.lesson)
+            send(f"InferTrim #{number} matched. All tests passed. " + self.lesson)
             send(f"```text\n{decision}\n```")
             send(f"~~~python\n- {decision}")
             send(f"````\n```\n{decision}\n````")
@@ -440,7 +440,7 @@ class Learning(unittest.TestCase):
                         (case["check"], self.lesson))
         self.db.execute("DELETE FROM guidance")
         def decision(key, value, revision=1):
-            return dict(note=dict(summary=f"reviewkit/state/{key}/{revision}", lessons=[],
+            return dict(note=dict(summary=f"infertrim/state/{key}/{revision}", lessons=[],
                                   evidence=json.dumps(value)))
 
         rows = [note, decision("collections", [pin]), decision("note-"+note["id"], note["confirm"])]
@@ -662,7 +662,7 @@ class Learning(unittest.TestCase):
         path = self.root / "hooks.json"
         original = {"hooks": [{"type": "command", "command": "echo unrelated"}]}
         path.write_text(json.dumps({"hooks": {"Stop": [original]}}))
-        env = dict(os.environ, CODEX_HOME=str(self.root), REVIEW_HOME=str(self.root))
+        env = dict(os.environ, CODEX_HOME=str(self.root), INFERTRIM_HOME=str(self.root))
         scoped = other / ".codex"
         scoped.mkdir()
         (scoped / "config.toml").write_text(registration("example", other, ["--cloud"]), encoding="utf8")
@@ -676,7 +676,7 @@ class Learning(unittest.TestCase):
         self.assertEqual(set(hooks), {"UserPromptSubmit", "Stop", "PostToolUse"})
         number = self.verify()["lesson"]
         origin = review.propose(self.db, "mcp:books", "engineering", "Check cache invalidation on changed prices.")["id"]
-        server = tomllib.loads(settings.read_text(encoding="utf8"))["mcp_servers"]["reviewkit-hooks"]
+        server = tomllib.loads(settings.read_text(encoding="utf8"))["mcp_servers"]["infertrim-hooks"]
         nested = other / "separate"
         (nested / ".git").mkdir(parents=True)
 
@@ -686,7 +686,7 @@ class Learning(unittest.TestCase):
                 await client.initialize()
                 async def send(name, cwd, **fields):
                     spec = hooks[name][-1]["hooks"][0]
-                    self.assertEqual((spec["type"], spec["server"]), ("mcp_tool", "reviewkit-hooks"))
+                    self.assertEqual((spec["type"], spec["server"]), ("mcp_tool", "infertrim-hooks"))
                     fields.update(cwd=str(cwd), session_id="abc")
                     event = {k: fields[v[2:-1]] if v.startswith("${") else v
                              for k, v in spec["input"]["event"].items()}
@@ -708,7 +708,7 @@ class Learning(unittest.TestCase):
                 self.assertIn(self.lesson, str(msg))
                 self.assertNotIn(origin, str(msg))
                 self.assertEqual(await send("UserPromptSubmit", other, prompt="debug collector cache invalidation"), {})
-                decision = f"ReviewKit #{number} led me to compare inputs because the cache was stale."
+                decision = f"InferTrim #{number} led me to compare inputs because the cache was stale."
                 self.assertEqual(await send("Stop", app, last_assistant_message=decision), {})
                 self.assertEqual(review.memory_activity(self.db, self.project)["week"]["unrated"], 1)
                 self.assertEqual(await send("Stop", other, last_assistant_message=decision), {})

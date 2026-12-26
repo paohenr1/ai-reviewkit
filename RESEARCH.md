@@ -1,4 +1,4 @@
-# What ReviewKit measured
+# What InferTrim measured
 
 **The cost of automatic routing depended on the task.** Across six single-file edits, Jev
 routing cost $0.007536 versus $0.014600 for the default. Across six multi-file

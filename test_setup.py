@@ -36,7 +36,7 @@ class SetupTest(unittest.TestCase):
     def test_offline_setup_is_repeatable(self):
         for _ in range(2):
             setup_codex.connect(self.root, None, False)
-        transport = self.servers["ai-reviewkit-sample-app"]["transport"]
+        transport = self.servers["infertrim-sample-app"]["transport"]
         self.assertEqual(transport["command"], sys.executable)
         self.assertEqual(transport["args"], [
             "-B", str(Path(__file__).resolve().with_name("review_mcp.py")),
@@ -46,7 +46,7 @@ class SetupTest(unittest.TestCase):
     def test_preserve_existing_options_and_prevent_duplicate_roots(self):
         setup_codex.connect(self.root, "demo", True)
         original = json.dumps(self.servers)
-        self.assertIn("--memory", self.servers["ai-reviewkit-demo"]["transport"]["args"])
+        self.assertIn("--memory", self.servers["infertrim-demo"]["transport"]["args"])
         for project in ("demo", "other"):
             with self.assertRaises(ValueError):
                 setup_codex.connect(self.root, project, False)

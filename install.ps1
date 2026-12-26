@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Python = 'python',
-    [ValidatePattern('^[a-z0-9-]{1,64}$')][string]$ProjectId = 'ai-reviewkit',
+    [ValidatePattern('^[a-z0-9-]{1,64}$')][string]$ProjectId = 'infertrim',
     [string]$ProjectRoot = $PSScriptRoot,
     [switch]$Hooks,
     [switch]$Cloud,

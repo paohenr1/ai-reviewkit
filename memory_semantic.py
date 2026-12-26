@@ -29,7 +29,7 @@ def _load_minilm():
         raise ValueError("Install the optional local semantic preview dependencies") from exc
 
     def asset(name, expected):
-        data = (Path.home() / ".cache/reviewkit/minilm" / name).read_bytes()
+        data = (Path.home() / ".cache/infertrim/minilm" / name).read_bytes()
         if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError(f"Unexpected MiniLM asset: {name}")
         return data

@@ -1,54 +1,51 @@
-# AI ReviewKit
+# InferTrim
 
-Estimate what a coding task could cost before sending it. ReviewKit is an
-open-source MCP server and Python CLI for model routing, cost previews and
-optional memory. Connect a coding agent or use the Python router on its own.
+Estimate API costs before your coding agent sends a request. InferTrim is an
+open-source MCP server and Python CLI that routes tasks to models, enforces
+shared spending limits when connected to Cloudflare and recalls verified
+lessons when you enable memory.
 
-**[Install](#install)** · [Try it offline](#try-it-offline) · [Watch the 45-second demo](examples/offline-demo.gif) · [Compare measured costs](RESEARCH.md)
-
-[User guide](GUIDE.md) · [Codex plugin](PLUGIN.md) · [Data handling](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+[PyPI](https://pypi.org/project/infertrim/) · [User guide](GUIDE.md) · [Codex plugin](PLUGIN.md) · [Measured costs](RESEARCH.md) · [Data handling](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 ## Install
 
-With [uv](https://docs.astral.sh/uv/getting-started/installation/), Git and
-the Codex CLI installed, run this in a trusted project folder.
+Use [uv](https://docs.astral.sh/uv/getting-started/installation/) to install
+the CLI and MCP server from PyPI. No Git checkout or API key is required.
 
 ```sh
-uv run --no-project https://raw.githubusercontent.com/paohenr1/ai-reviewkit/main/install.py
+uv tool install infertrim
 ```
-
-The [installer](install.py) runs from GitHub main. It installs the CLI and
-adds a global Codex connection that can read this folder. Start a new Codex
-session to use it. Paid delegation, memory, hooks and cloud sync stay off.
-
-**CLI only** (no Codex required)
-
-```sh
-uv tool install git+https://github.com/paohenr1/ai-reviewkit.git
-```
-
-Check either install with `ai-reviewkit route --task "Estimate a refactor"`.
-Expect `"alias": "sol"`. See [setup, upgrades and removal](GUIDE.md#install-with-uv).
 
 ## Try it offline
 
-Use Git and Python 3.10 or newer. These examples use the standard library
-and make no API calls. Run the scripts from the checkout. The similarly
-named package on PyPI belongs to another project.
-
 ```sh
-git clone https://github.com/paohenr1/ai-reviewkit.git
-cd ai-reviewkit
-python review.py route --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
+infertrim route --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
 ```
 
-Look for `"alias": "sol"` and `"estimated_usd": 0.003`. Standard mode uses a
-fixed model. The $0.003 estimate uses the [bundled rates](reviewkit_router.py).
-This command spends nothing, reads no project files and creates no history.
+Expect `"alias": "sol"` and `"estimated_usd": 0.003`. This estimate uses the
+[bundled rates](infertrim_router.py). It reads no project files, creates no
+history and spends nothing. [Watch the offline demo](examples/offline-demo.gif).
 
-Next, preview a review of a fictional earnings report.
+## Connect Codex
+
+Run this command inside a trusted project folder with the Codex CLI installed.
 
 ```sh
+infertrim setup
+```
+
+This registers a global Codex MCP server that can read files in that folder.
+Start a new Codex session and ask it to use InferTrim to estimate a task.
+Paid delegation, memory, hooks and cloud sync stay off by default.
+See [one-command setup, upgrades and removal](GUIDE.md#install-with-uv).
+
+## Preview a sample review
+
+With Git and Python 3.10 or newer, run the sample from a source checkout.
+
+```sh
+git clone https://github.com/paohenr1/infertrim.git
+cd infertrim
 python review.py finance --task "Does the reported revenue support the growth claim?" --answer examples/answer.json examples/earnings.txt
 ```
 
@@ -89,8 +86,8 @@ extrapolating to your workload.
 
 ## Get help
 
-Ask a [setup question](https://github.com/paohenr1/ai-reviewkit/discussions)
-or [report a reproducible bug](https://github.com/paohenr1/ai-reviewkit/issues/new/choose).
+Ask a [setup question](https://github.com/paohenr1/infertrim/discussions)
+or [report a reproducible bug](https://github.com/paohenr1/infertrim/issues/new/choose).
 Use a fictional example and leave out keys, project files and logs.
 Report sensitive issues [privately](SECURITY.md).
 

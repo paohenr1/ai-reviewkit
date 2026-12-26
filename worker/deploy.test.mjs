@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { deploy } from "./deploy.mjs";
 
 const env = { CLOUDFLARE_API_TOKEN:"fixture", CLOUDFLARE_ACCOUNT_ID:"example",
-  REVIEWKIT_D1_ID:"database", BUDGET_RESET_UTC:"19T01:04:55Z" };
+  INFERTRIM_D1_ID:"database", BUDGET_RESET_UTC:"19T01:04:55Z" };
 
 test("deploys once, preserves bindings and rejects drift before another upload", async () => {
   const settings = { compatibility_date:"2026-01-01", compatibility_flags:[], logpush:false, bindings:[
@@ -16,7 +16,7 @@ test("deploys once, preserves bindings and rejects drift before another upload",
   async function request(url, {method,body}) {
     if (method === "PUT") {
       uploads++;
-      assert.equal(url,"https://api.cloudflare.com/client/v4/accounts/example/workers/scripts/ai-reviewkit");
+      assert.equal(url,"https://api.cloudflare.com/client/v4/accounts/example/workers/scripts/infertrim");
       assert.deepEqual(JSON.parse(body.get("metadata")), {main_module:"worker.js", ...settings});
       source = await body.get("worker.js").text();
       return reply({});
@@ -32,7 +32,7 @@ test("deploys once, preserves bindings and rejects drift before another upload",
   assert.match(await deploy("new",env,request),/verified v1/);
   assert.equal(source,"new");
   assert.match(await deploy("new",env,request),/Already deployed/);
-  await assert.rejects(deploy("next",{...env,REVIEWKIT_D1_ID:"other"},request),/bindings/);
+  await assert.rejects(deploy("next",{...env,INFERTRIM_D1_ID:"other"},request),/bindings/);
   await assert.rejects(deploy("next",{...env,BUDGET_RESET_UTC:"01T00:00:00Z"},request),/bindings/);
   assert.equal(uploads,1);
 });

@@ -5,12 +5,12 @@ body:
     attributes:
       value: |
         This issue is public. Omit secrets, real project content, local paths and logs.
-        [Report security issues privately](https://github.com/paohenr1/ai-reviewkit/security/advisories/new).
+        [Report security issues privately](https://github.com/paohenr1/infertrim/security/advisories/new).
   - type: input
     id: environment
     attributes:
       label: Environment
-      description: Include the ReviewKit commit or version, OS, Python version and agent if applicable.
+      description: Include the InferTrim commit or version, OS, Python version and agent if applicable.
     validations:
       required: true
   - type: textarea

@@ -1,4 +1,4 @@
-# ReviewKit project plan
+# InferTrim project plan
 
 ## Goal
 
@@ -16,7 +16,7 @@ The local plugin requires a build on the target machine. See the
 for tests and deployment.
 
 The repository is public. The [offline quick start](README.md#try-it-offline)
-requires no key or account. Use [Discussions](https://github.com/paohenr1/ai-reviewkit/discussions)
+requires no key or account. Use [Discussions](https://github.com/paohenr1/infertrim/discussions)
 for setup questions and the [security policy](SECURITY.md) for private reports.
 Before each release, verify a clean installation, replay the published examples
 and check that release archives contain no credentials or user data.
@@ -76,7 +76,7 @@ Production D1 retention remains separate from this local policy.
   is the entry point. Independent review is one use case.
 - Keep the router usable alone. Use OpenAI first. Explicit model choice takes
   precedence. Optimize for quality unless the developer requests another policy.
-- Agents select files, own the plan, apply proposals and run tests. ReviewKit
+- Agents select files, own the plan, apply proposals and run tests. InferTrim
   owns preparation, model choice, spending controls, optional memory and reuse.
 - Approve spending during configuration. Hand work back to the caller when
   limits block execution. A host may suggest delegation proactively. MCP
@@ -120,7 +120,7 @@ premium agent usage and API spend. Include capture, retrieval, sync and
 retry costs. Show one useful transfer and one irrelevant or missed lesson
 where observed, with private details removed. Explain which design we kept
 and why, including any cases where memory increased cost. Keep published
-benchmarks separate from ReviewKit measurements.
+benchmarks separate from InferTrim measurements.
 
 ## Options to evaluate later
 
@@ -136,7 +136,7 @@ latency and finding quality. Treat advertised discounts as estimates until verif
 
 Keep PR coverage, cross-revision finding tracking and patch previews in an
 optional companion. Revisit it if repeated reviews regularly miss changed
-files or require manual tracking. ReviewKit must work independently.
+files or require manual tracking. InferTrim must work independently.
 
 ### Other open decisions
 

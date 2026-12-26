@@ -141,7 +141,7 @@ async def downstream(rows, path, controls=False, projects=NEW):
     import review_mcp
     root = path.resolve().with_suffix(".private")
     root.mkdir()
-    os.environ["REVIEW_HOME"] = str(root/"state")
+    os.environ["INFERTRIM_HOME"] = str(root/"state")
     source = {"value": 0, "enabled": 1}
     (root/"setting.json").write_text(json.dumps(source, indent=2))
     with path.open("x") as out:

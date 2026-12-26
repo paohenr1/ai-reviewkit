@@ -1,9 +1,9 @@
 ---
-name: reviewkit-delegate
-description: Consider ReviewKit before substantial investigations, independent reviews, design comparisons or implementation proposals when the developer has enabled delegation.
+name: infertrim-delegate
+description: Consider InferTrim before substantial investigations, independent reviews, design comparisons or implementation proposals when the developer has enabled delegation.
 ---
 
-Check whether the connected ReviewKit server serves this project. Follow
+Check whether the connected InferTrim server serves this project. Follow
 the developer's scope, sharing and spending instructions. Leave routine
 work local. Consider delegation before doing the same investigation yourself.
 

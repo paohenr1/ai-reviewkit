@@ -14,7 +14,7 @@ def connect(root, project, memory):
         project = re.sub("[^a-z0-9]+", "-", root.name.lower()).strip("-")
     if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,47}", project):
         raise ValueError("Choose --project-id with 1–48 lowercase letters, digits, underscores or hyphens. Start with a letter or digit.")
-    name = f"ai-reviewkit-{project}"
+    name = f"infertrim-{project}"
     codex = shutil.which("codex")
     if not codex:
         raise ValueError("Install the Codex CLI first.")
@@ -38,7 +38,7 @@ def connect(root, project, memory):
         if "--root" in existing and any(Path(arg).name == script.name for arg in existing):
             index = existing.index("--root") + 1
             if index < len(existing) and Path(existing[index]) == root:
-                raise ValueError(f"ReviewKit already serves this folder as {server['name']}. Check codex mcp list.")
+                raise ValueError(f"InferTrim already serves this folder as {server['name']}. Check codex mcp list.")
     if subprocess.run([codex, "mcp", "add", name, "--", sys.executable, *args]).returncode:
         raise ValueError("Codex registration failed. Check codex mcp list.")
     print(f"Registered {name} for {root}. Start a new Codex session to use it.")
