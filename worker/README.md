@@ -90,9 +90,9 @@ active version IDs. The job verifies the code, traffic allocation and bindings.
 
 The `worker-production` GitHub environment allows only the `main` branch.
 Keep `CLOUDFLARE_API_TOKEN` as an environment secret scoped to editing the
-`ai-reviewkit` Worker. The environment variables `CLOUDFLARE_ACCOUNT_ID`,
-`REVIEWKIT_D1_ID` and `BUDGET_RESET_UTC` identify the account and expected
-bindings. If the bindings differ, reconcile them before retrying the job.
+`ai-reviewkit` Worker. Store `CLOUDFLARE_ACCOUNT_ID`, `REVIEWKIT_D1_ID` and
+`BUDGET_RESET_UTC` as environment secrets too so GitHub masks the account
+and binding values in logs. If the bindings differ, reconcile them before retrying the job.
 Apply any required D1 migrations separately before merging dependent code.
 
 ## Monthly reset
