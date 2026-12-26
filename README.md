@@ -255,9 +255,10 @@ verified submission waits locally if D1 is unavailable. Startup and
 `history(view="sync")` retry it. Neither path needs another model call.
 
 Use `recall(task="Investigate collector cache invalidation")` for up to three
-matches. Engineering recall includes project regression checks. Both domains
-search the relevant bank or local guidance by topic words first, then try
-local MiniLM if available. The query stays local.
+matches. Hooks and recall search engineering and finance guidance together.
+The default includes matching checks from the current project. Passing
+`domain="finance"` skips those checks while searching the same guidance.
+Recall tries topic words first, then local MiniLM if available. The query stays local.
 
 Save a rule when it changes a future decision. Name the trigger, action
 and known reason. Keep exceptions that affect the decision. For example,
@@ -478,14 +479,12 @@ AI ReviewKit stores history in `~/.local-review/history.sqlite3`. Set `REVIEW_HO
 
 After a completed review, save a rule you have verified with `python review.py lesson ID "Rule" --basis test --evidence "Test and observed result"`. Choose `test`, `independent`, or `user` according to how you checked the rule. AI ReviewKit records your evidence without running the test.
 
-Ordinary memory-enabled MCP requests, hooks and explicit recall include up
+Ordinary memory-enabled MCP requests, CLI reviews, hooks and explicit recall include up
 to three matches. The first two matching archive checks take priority, then
 relevant guidance fills the remaining slots. A third check can appear when
 no guidance matches. File context can affect check ranking during delegation.
-Only delegation can include explicitly shared guidance from another project.
-The opt-in Jev selector has its own policy. Standalone CLI reviews retain
-up to ten recent lessons plus matching archive checks. Code and project
-reviews share the engineering domain. Finance guidance is separate.
+All roles can retrieve relevant guidance from either category. Identical
+text appears once. The opt-in Jev selector has its own ranking policy.
 Use `--shared` only for lessons safe to include in other projects' requests.
 Inspect lessons with `python review.py lessons` and retire one from its
 original project with `python review.py retire NUMBER`.
@@ -533,14 +532,14 @@ a `lookup` ID and `lesson_numbers` in the same order as `lessons`. When the
 outcome is known, call `feedback(id=lookup, lesson_number=number, outcome="useful")`
 if a suggestion changed a decision, or use `ignored` if you deliberately set
 it aside. Leave uncertain suggestions unrated. Use `missed` for an omitted
-active lesson identified later from the same project and domain. An empty
+active lesson that was eligible at lookup time. An empty
 explicit recall also provides a lookup ID. Empty prompt hooks stay silent.
 
 The first rating for each lookup and lesson stands. Ratings stay local for
 seven days. A useful rating breaks ties between equally strong keyword
 matches in project recall. It cannot override regression checks, raise a
 weaker match above a stronger one or activate a lesson. The ledger keeps
-project, domain, lookup ID, lesson number, time, outcome and a project-scoped
+project, search scope, lookup ID, lesson number, time, outcome and a project-scoped
 session hash for hook lookups. It stores neither prompts nor replies.
 The memory report shows counts per lesson and totals by outcome.
 `useful_learned_rules` counts distinct feedback or synced lessons reported
@@ -908,7 +907,7 @@ Start MCP with `--cloud --project-id sample` to use the matching shared project.
 Use `--cloud --memory --sync-lessons` with the same authorized project ID on
 each device. A device with bank access reads active verified lessons and
 approved notes across all projects automatically. Recall and delegation
-match the task locally by domain and relevance. The bank request sends no
+match the task locally by relevance across both categories. The bank request sends no
 task or files. Only lesson text and domain travel across projects. Write
 lessons without private details because selected text can reach another
 project's configured model. Reviews, evidence, proposals, regression checks

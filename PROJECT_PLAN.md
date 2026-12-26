@@ -85,8 +85,8 @@ Production D1 retention remains separate from this local policy.
   cannot force the host to delegate or read unrelated sessions.
 - Learning is optional. Use existing outcomes for feedback. Avoid extra tests,
   user prompts and a second model call for routine lesson production.
-- Use one private D1 bank across projects. Match verified rules by domain
-  and relevance. Keep raw work, evidence, proposals and checks at the source.
+- Use one private D1 bank across projects. Rank verified guidance across
+  engineering and finance. Keep raw work, evidence, proposals and checks at the source.
   Give devices access once. New projects need no bank membership.
 
 ## Delivery status
@@ -105,7 +105,7 @@ an installed runtime between computers remain outside this build.
 | Memory reporting | PR #9 added activity and Markdown export. Local follow-up adds retired lessons, opt-in automatic project notes and read-only D1 catalogs for Obsidian. Inclusion counts measure exposure only. |
 | Lesson lifecycle | D1 records project collection selections, note approvals and individual retirement or restore decisions. Local numbers, replacement links and recall ratings stay on each device. Approving a source preserves legacy retirements until an explicit restore. |
 | Storage migration | Completed. Verified 64 compact regression checks across two isolated projects. Rechecked retrieval after retiring R2 without a backup. Raw source evidence was not copied into D1. |
-| Retrieval | Ordinary MCP requests, prompt hooks and local recall prioritize the first two matching checks and include relevant guidance when available, up to three items. CLI reviews retain recent lessons. Direct embeddings remain experimental. |
+| Retrieval | Ordinary MCP requests, CLI reviews, prompt hooks and local recall prioritize the first two matching project checks and include relevant guidance from either category, up to three items. Direct embeddings remain experimental. |
 
 ## Evaluation and publication
 
