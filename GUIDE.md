@@ -582,8 +582,9 @@ lesson text. The report counts a resumed request once. Previews, handoffs
 before submission and cached replays add no submissions. Tracking starts
 at upgrade.
 
-The `development` summary compares all development submissions for this
-project with Sol. It uses the same input, output, cache reads and cache writes.
+The `development` summary compares this project's local development
+submissions over those seven days with Sol. It uses the same input, output,
+cache reads and cache writes.
 The estimate assumes identical usage. It cannot predict answer quality or
 how many tokens another model would need.
 
@@ -598,7 +599,9 @@ how many tokens another model would need.
   It stays null until there is an acceptance. Check `unknown` for missing feedback.
 
 Unpriced submissions make the total and both derived metrics unavailable.
-The report uses existing local records and makes no paid calls.
+The report uses existing local records and makes no paid calls. See
+[how to read the numbers](METHODOLOGY.md#how-to-read-the-numbers) for the
+difference between a recorded acceptance and a successful benchmark trial.
 
 When ordinary work establishes the outcome, call `feedback` with the original
 request ID and `accepted` for a usable result, `reworked` for a result needing
@@ -820,15 +823,18 @@ with `lesson`. No model output is automatically promoted.
 
 ## Optional intelligent routing
 
-For `develop`, intelligent routing sends the task description and selected action to Jev. Source files stay local during classification. Only the MCP `--jev-lessons` option adds saved lessons to this request.
+For `develop`, InferTrim sends Jev your task, the requested action, model
+descriptions and rates. The optional MCP `--jev-lessons` setting can also
+include up to three candidate lessons. InferTrim does not automatically
+send file contents, test output, prior model performance or your budget
+balance to Jev. Anything you paste into the task travels with it.
 
-Jev chooses among Luna, Terra, Sol and Astra using their standard input and
-output prices, the requested action and the task description. It weighs the
-cost of a mistake against the cost of a stronger model. Include known checks
-or previous failures in the task when they matter. For example, "Fix the
-pagination calculation. The tests cover empty pages and the last full page."
-The router does not run those tests, read past model performance automatically
-or send your budget balance to Jev.
+If you already know which check reproduces a bug, say so in the task.
+For example, "Fix duplicate results when two items have the same timestamp.
+The pagination regression test fails on the second page. I can rerun it
+after applying the edit." Mention a prior failed approach if it matters.
+Jev cannot verify these statements or run the test. Your coding agent
+still needs to check the proposed edit.
 
 Choose a model to bypass Jev. A preview never automatically escalates a failed submission or pays for a retry.
 

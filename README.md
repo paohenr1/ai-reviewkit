@@ -109,7 +109,11 @@ what would be sent, replace `ID` with the returned `id` in `python review.py pay
 
 ## Evaluate the results
 
-Compare two sets of six synthetic edits without credentials.
+Does a lower API price still save money after corrections? The
+[research methodology](METHODOLOGY.md) explains how to compare first-pass
+success, cost per successful task and developer effort.
+
+Recalculate the totals for two sets of six synthetic edits without credentials.
 
 ```sh
 python -B benchmark.py --report examples/routing-pilot.jsonl
