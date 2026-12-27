@@ -112,7 +112,7 @@ an installed runtime between computers remain outside this build.
 
 | Area | State |
 | --- | --- |
-| Router | Fixed choices run offline. Jev requires opt-in. |
+| Router | Explicit model estimates run offline. Jev requires opt-in. |
 | Agent interface | MCP exposes `delegate`, `inspect`, `route`, `feedback`, `history`, `learn` and `recall`. Historical preparation stays in the CLI. |
 | Spending | Cloud projects share one D1 monthly budget and optional task cap. MCP startup and CLI cloud runs retry settlement from confirmed usage. Holds aged 24 hours appear separately and still count against the budget. Local MCP connections allow previews only for OpenAI work. TypeSafe usage is separate. |
 | Memory | Local SQLite by default when enabled. Unverified candidates expire after seven days. With D1 sync enabled, verified candidates remain queued until confirmed. |
@@ -121,6 +121,12 @@ an installed runtime between computers remain outside this build.
 | Retrieval | Ordinary MCP requests, CLI reviews, prompt hooks and local recall prioritize the first two matching project checks and include relevant guidance from either category, up to three items. Direct embeddings remain experimental. |
 
 ## Evaluation and publication
+
+Use the [research methodology](METHODOLOGY.md) to compare routing and
+memory against direct model selection. When evaluating additional routing
+context, distinguish a check that reproduces the defect from the presence
+of a test suite. Give explicit models the same diagnostic evidence. Score
+first-attempt quality and rework before adopting changes to automatic routing.
 
 The [research record](RESEARCH.md) preserves earlier results, sources,
 methods and limitations. The [capture study](RESEARCH.md#december-19-lesson-capture-trials) covers

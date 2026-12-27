@@ -1,5 +1,9 @@
 # What InferTrim measured
 
+Start with the [research methodology](METHODOLOGY.md) for the comparison
+rules, worked example and evidence behind the design. This page records
+the individual studies, including cases where routing or memory cost more.
+
 The saved routing runs used the earlier task classifier. They do not measure
 Jev's [current development model recommendations](GUIDE.md#choose-a-model-or-jev).
 
@@ -21,11 +25,11 @@ already had enough information, adding memory increased estimated cost by
 | Could I supply the rule myself? | [Missing project conventions](#missing-project-conventions) |
 | Can a prompt produce better lessons? | [Capture trials](#december-19-lesson-capture-trials) and [public replay](#public-release-replay-december-19) |
 | When does retrieval add irrelevant context? | [Thresholds](#retrieval-threshold-calibration) and [cross-project retrieval](#december-19-storage-and-retrieval-pilot) |
-| Does caching reduce model spend? | [Local ranking time](#local-lesson-vector-reuse) |
+| Does reusing local embeddings speed up retrieval? | [Local ranking time](#local-lesson-vector-reuse) |
 
 These experiments describe the software and prices used in December 2026.
 Luna, Terra, Sol and Astra are model aliases. Jev is an optional TypeSafe
-classifier. Historical defaults vary by experiment. See the [user guide](GUIDE.md)
+router. Historical defaults vary by experiment. See the [user guide](GUIDE.md)
 for current behavior and [data handling](SECURITY.md) for sharing boundaries.
 
 ## Replay saved results
@@ -622,8 +626,9 @@ do not establish lower API spend.
 
 ## Related research
 
-Two 2026 preprints inform this experiment. Neither compares physical
-database layouts or establishes a need for separate upload destinations.
+The [methodology](METHODOLOGY.md#why-we-use-these-controls) explains the
+routing and cost comparisons. The following studies concern the reuse of
+experience. They leave the choice of database layout open.
 
 - Kim et al., [Memory Transfer Learning](https://arxiv.org/abs/2604.14004),
   report a 3.7% average performance gain across six coding benchmarks.
