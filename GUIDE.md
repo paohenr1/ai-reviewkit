@@ -4,6 +4,8 @@
 
 Run commands from the repository root unless a section specifies another directory.
 Replace uppercase placeholders with values from your own setup.
+The routing examples use the source checkout. For PyPI 0.1.2, see the
+[released routing guide](https://github.com/paohenr1/infertrim/blob/139a0da53ec1091516bf6652713222e2c78e8529/GUIDE.md#choose-a-mode).
 
 | Task | Start here |
 | --- | --- |
@@ -165,9 +167,22 @@ Do not combine a model with Jev approval.
 python review.py project --model astra --task "Check the rollout plan for missing steps" README.md
 ```
 
-When upgrading, replace the old economy, standard and deep presets with
-`--model terra`, `--model sol` and `--model astra` respectively. Remove the
-old mode argument when using Jev. Update saved MCP calls the same way.
+### Upgrade saved calls
+
+Remove `mode` from MCP calls and replace `--mode` in scripts.
+
+| Previous CLI | Current CLI | MCP arguments |
+| --- | --- | --- |
+| `--mode economy` | `--model terra` | `model="terra"` |
+| `--mode standard` | `--model sol` | `model="sol"` |
+| `--mode deep` | `--model astra` | `model="astra"` |
+| `--mode intelligent --approve-jev` | `--approve-jev` | Enable `--allow-jev` on the server. Omit `model` for `delegate` or pass `approve_jev=true` for `route` and `inspect`. |
+
+On a Jev-enabled server, omitting `model` on `delegate` authorizes a billable
+TypeSafe request for both development and independent reviews. This can
+incur a charge even if the OpenAI budget check later blocks submission.
+Without Jev, requests that previously defaulted to Astra for finance, project
+reviews, design or five or more files now use Sol. Specify Astra to keep it.
 
 ## Delegate through MCP
 
@@ -235,14 +250,14 @@ proposals. The calling agent applies edits and runs tests. Use `role` of
   to TypeSafe for paid routing. TypeSafe bills separately from OpenAI.
   Without that flag, omitted models default to Sol, including for finance,
   design and larger changes. Choose Astra explicitly when needed.
-  An unconfigured or offline budget still prevents paid delegation.
+  OpenAI submission requires a shared budget.
 - Existing clients must replace `preview` and `payload` with `inspect`,
   `run_development` with `delegate` and `resume_development` with
   `history(view="resume", id=ID)`. Remove `--allow-development` and
   `--curate`. Historical imports and curation are CLI utilities. Restart
   the MCP server after updating. No skill installation is required.
   The [optional delegation instructions](examples/delegate/SKILL.md) show
-  how to suggest early delegation and use feedback without interrupting the user.
+  how to handle a request to delegate and use feedback without interrupting the user.
 
 ### Optional combined routing and lesson selection
 
@@ -788,7 +803,14 @@ MCP uses `review_type` with the same three values. For development, compare `rou
 
 Run `python review.py check-jev` to validate the format of `.env.typesafe.local` beside `review.py`. Use one unquoted `TYPESAFE_API_KEY` assignment. Blank lines and full lines starting with `#` are allowed. The check runs offline and cannot confirm account access. To enable routing for one preview, use `--approve-jev` on the CLI.
 
-Read the task text before approving. The CLI sends it with a fixed classification question to TypeSafe. File contents, paths and lessons stay out of that request unless you include them in the task. Each new intelligent preview can incur a separate TypeSafe charge outside the OpenAI review ceiling. The preview records the decision, confidence, Jev version and input token count in `routing`. The CLI records each routing attempt before the call. If the process stops, a round-zero entry can remain in `routing_in_flight`, `routing_uncertain` or `routed` (classification finished before the preview was saved). Inspect the record and check TypeSafe usage before retrying. A new approval can incur another charge. Choose a model to continue without TypeSafe.
+Read the task before approving. The CLI sends the task and routing question
+to TypeSafe. Files, paths and lessons stay private unless you put them in
+the task. Each Jev preview can incur a charge outside the OpenAI ceiling.
+
+Check `routing` for the decision, confidence, Jev version and input tokens.
+If the process stops, round zero may show `routing_in_flight`,
+`routing_uncertain` or `routed`. Check TypeSafe usage before retrying.
+Choose an explicit model to continue without another TypeSafe call.
 
 ## Reuse the router in Python
 
@@ -801,10 +823,24 @@ decision = route("Estimate a refactor", model="sol", tokens=(1000, 100))
 print(decision["model"], decision["estimated_usd"])
 ```
 
-For automatic selection pass a `classifier` callable instead of `model`.
-For example, after approval, use `route(task, action="implement", classifier=lambda text: classify(text, api_key=key, action="implement"))` with `classify` imported from `infertrim_router`.
+For automatic selection, pass a `classifier` callable to `route`. This
+example sends the task to TypeSafe and can incur a charge. Run it only
+after approval with your TypeSafe API key in `key`.
 
-For development, pass the same `action` to `classify` and `review_route`. For independent reviews, call `classify(task, api_key=key)` from the same module after approval and pass the decision and optional review type to `review_route`. This sends the task and classification question to TypeSafe and can incur a charge. The calling application manages credentials, approvals, budget reservations, model requests and history. Importing the router alone does not connect an app to the shared budget.
+```python
+from infertrim_router import classify, route
+
+action = "implement"
+decision = route(
+    "Fix pagination for empty pages",
+    action=action,
+    classifier=lambda text: classify(text, api_key=key, action=action),
+)
+```
+
+For independent reviews, omit `action` from both calls and pass an optional
+`review_type` to `route`. Your application handles credentials, approvals,
+budget reservations, model submissions and history.
 
 ## Search local review cases
 
