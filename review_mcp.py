@@ -17,8 +17,15 @@ import infertrim_router as router
 
 Role = Literal["develop", "code", "project", "finance"]
 Action = Literal["investigate", "design", "implement"]
-Mode = Literal["economy", "standard", "deep", "intelligent"]
 ReviewType = Literal["financial", "qualification", "architecture"]
+
+
+class InferTrimServer(FastMCP):
+    async def call_tool(self, name, arguments):
+        # FastMCP ignores extra fields. A stale preset must never start a paid default call.
+        if arguments and "mode" in arguments:
+            raise ValueError("Remove mode and choose a model or use Jev")
+        return await super().call_tool(name, arguments)
 
 
 def usage(db, project):
@@ -54,7 +61,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         raise ValueError("Cloud projects use the D1 budget")
     if jev_lessons and not (memory and allow_jev):
         raise ValueError("--jev-lessons requires --memory and --allow-jev")
-    server = FastMCP("InferTrim")
+    server = InferTrimServer("InferTrim")
     ranker = LessonRanker() if memory else None
     namespace = ("cloud:" if shared else "mcp:") + project
 
@@ -103,23 +110,20 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
             return result
 
     @server.tool()
-    def route(task: str, mode: Mode = "standard", action: Action | None = None,
+    def route(task: str, model: str | None = None, action: Action | None = None,
               review_type: ReviewType | None = None, approve_jev: bool = False,
               input_tokens: int | None = None, output_tokens: int | None = None) -> dict[str, Any]:
         """Recommend a model without files, memory or execution. Optional uncached estimate
         needs both token counts. Intelligent routing incurs a separate TypeSafe charge."""
         if approve_jev and not allow_jev:
             raise ValueError("Jev disabled on this server")
-        return review.route_task(task, mode, action, review_type, approve_jev, input_tokens, output_tokens)
+        return review.route_task(task, model, action, review_type, approve_jev, input_tokens, output_tokens)
 
-    def prepare(task, files, role, action, answer, model, mode, review_type, cache, fresh, blind, background):
+    def prepare(task, files, role, action, answer, model, approve_jev, review_type, cache, fresh, blind, background):
         if not task.strip() or not files:
             raise ValueError("Supply a question and at least one source")
         if role == "develop" and action is None:
             action = "investigate"
-        if not model and not mode:
-            mode = ("intelligent" if jev_lessons and role == "develop" and not blind
-                    else router.automatic_mode(role, action, len(files)))
         if (role == "develop") != (action is not None):
             raise ValueError("Supply an action only for development")
         if (role == "finance") != (answer is not None):
@@ -128,16 +132,16 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
             raise ValueError("Use paths relative to the project")
         if model is not None and model not in router.MODELS:
             raise ValueError("Choose a model from " + ", ".join(router.MODELS))
-        if mode == "intelligent" and not allow_jev:
+        if approve_jev and not allow_jev:
             raise ValueError("Jev disabled on this server")
-        return execute(role, action=action, task=task, files=files, answer=answer, model=model, mode=mode,
-                       review_type=review_type, approve_jev=mode == "intelligent", cache=cache,
+        return execute(role, action=action, task=task, files=files, answer=answer, model=model,
+                       review_type=review_type, approve_jev=approve_jev, cache=cache,
                        background=role == "develop" if background is None else background,
                        fresh=fresh, blind=blind, learning=memory, lesson_ranker=ranker if jev_lessons else None)
 
     @server.tool()
     def delegate(task: str, files: list[str], role: Role = "develop", action: Action | None = None,
-                 answer: str | None = None, model: str | None = None, mode: Mode | None = None,
+                 answer: str | None = None, model: str | None = None,
                  review_type: ReviewType | None = None, cache: bool = False,
                  background: bool | None = None) -> dict[str, Any]:
         """Request analysis, design, proposed edits or an independent review.
@@ -146,11 +150,12 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         configured funds. On handoff continue locally without asking the user or retrying.
         Development defaults to temporary OpenAI background storage. Set background=false to opt out.
         If resume is returned, use history(view="resume", id=resume) instead of resubmitting.
-        Only use feedback for evidence already observed. Explicit model bypasses routing."""
+        Only use feedback for evidence already observed. Omit model for Jev when enabled or Sol otherwise."""
         if not (shared or limits):
             return dict(status="handoff", reason="Paid delegation disabled")
         try:
-            draft = prepare(task, files, role, action, answer, model, mode, review_type, cache, False, False, background)
+            draft = prepare(task, files, role, action, answer, model, allow_jev and model is None,
+                            review_type, cache, False, False, background)
             if draft.get("reused"):
                 return draft
             # D1 atomically checks remaining funds at reservation, including concurrent holds.
@@ -168,18 +173,15 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
     @server.tool()
     def inspect(task: str = "", files: list[str] | None = None, role: Role = "develop",
                 action: Action | None = None, answer: str | None = None, model: str | None = None,
-                mode: Mode | None = None, review_type: ReviewType | None = None,
+                review_type: ReviewType | None = None,
                 approve_jev: bool = False, cache: bool = False, fresh: bool = False,
                 blind: bool = False, background: bool | None = None, id: str | None = None) -> dict[str, Any]:
         """Preview a task without OpenAI execution, or pass just id to inspect its payload.
-        Intelligent mode requires explicit Jev authorization. Blind excludes memory and reuse."""
+        Set approve_jev for paid routing or choose a model. Blind excludes memory and reuse."""
         if id:
             return execute("payload", id=id)
-        if (mode == "intelligent") != approve_jev:
-            raise ValueError("Approve Jev only for intelligent routing")
-        if jev_lessons and role == "develop" and not model and not mode and not blind:
-            raise ValueError("Choose a fixed mode or use intelligent mode with approve_jev=true")
-        return prepare(task, files, role, action, answer, model, mode, review_type, cache, fresh, blind, background)
+        return prepare(task, files, role, action, answer, model, approve_jev,
+                       review_type, cache, fresh, blind, background)
 
     @server.tool(description=review.e.LESSON_STANDARD + " Include verification only for an independent "
                  "result already observed. This publishes confirmed guidance when sync is on. "
@@ -290,7 +292,8 @@ if __name__ == "__main__":
     parser.add_argument("--cloud", action="store_true", help="Enable delegation under the D1 budget and share project history")
     parser.add_argument("--memory", action="store_true", help="Use project lessons and collect local candidates")
     parser.add_argument("--sync-lessons", action="store_true", help="Use D1 as the verified lesson store for this project")
-    parser.add_argument("--allow-jev", action="store_true", help="Allow separately billed TypeSafe classification")
+    parser.add_argument("--allow-jev", action="store_true",
+                        help="Use paid TypeSafe routing for delegations without a model and allow approved previews")
     parser.add_argument("--jev-lessons", action="store_true",
                         help="Route development through Jev and allow sending up to three project lessons to TypeSafe")
     args = parser.parse_args()

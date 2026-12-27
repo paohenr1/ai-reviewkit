@@ -12,7 +12,7 @@ Use history(view="memory") to show active guidance, regression checks and
 pending candidates separately. Summarize seven-day ratings and distinct
 learned rules that helped. Leave unrated items unknown. Omit sensitive text.
 
-For a free preview use inspect with mode="standard" and relative files.
+For a free preview use inspect with model="sol" and relative files.
 Show the chosen model and reservation ceiling. A preview has no verdict.
 Never turn a preview into a paid request without authorization.
 

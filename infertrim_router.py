@@ -23,7 +23,7 @@ MODELS = {"luna": Model("gpt-6-luna", 10),
           "terra": Model("gpt-6.1-terra", 100), "sol": Model("gpt-6.2-sol", 200),
           "astra": Model("gpt-6.3-astra", 800)}
 
-MODES = {"economy": "terra", "standard": "sol", "deep": "astra"}
+DEFAULT_MODEL = "sol"
 
 
 @dataclass(frozen=True)
@@ -79,20 +79,8 @@ def review_route(decision: dict, review_type: str | None = None,
     result = dict(decision, review_type=review_type, reason=reason)
     if action is None:
         result["effective_scope"] = choice
-        choice = select_model("intelligent", scope=choice, policy=policy)
+        choice = getattr(policy, choice)
     return dict(result, reviewer=choice)
-
-
-def select_model(mode: str = "standard", *, scope: str | None = None,
-                 policy: ScopePolicy = ScopePolicy()) -> str:
-    """Return an alias without making a network request or authorizing a charge."""
-    if mode == "intelligent":
-        if scope not in SCOPE["criteria"]:
-            raise ValueError("Intelligent mode requires a valid task scope")
-        return getattr(policy, scope)
-    if scope is not None or mode not in MODES:
-        raise ValueError("Choose a fixed mode without a scope, or intelligent with a scope")
-    return MODES[mode]
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -116,14 +104,7 @@ SCOPE = {
 ACTIONS = ("investigate", "design", "implement")
 
 
-def automatic_mode(role: str, action: str | None, file_count: int) -> str:
-    """Conservative baseline for the delegation benchmark."""
-    if role in ("finance", "project") or action == "design" or file_count >= 5:
-        return "deep"
-    return "standard"
-
-
-def route(task: str, *, mode: str = "standard", tokens: tuple[int, int] | None = None,
+def route(task: str, *, model: str | None = None, tokens: tuple[int, int] | None = None,
           classifier: Callable[[str], dict] | None = None, action: str | None = None,
           review_type: str | None = None) -> dict:
     """Recommend a model without submitting the task or opening a project."""
@@ -131,18 +112,20 @@ def route(task: str, *, mode: str = "standard", tokens: tuple[int, int] | None =
         raise ValueError("Supply a task")
     if tokens is not None and (len(tokens) != 2 or any(type(n) is not int or n < 0 for n in tokens)):
         raise ValueError("Supply both nonnegative input and output token counts")
-    if review_type is not None and (mode != "intelligent" or review_type not in REVIEW_TYPES):
-        raise ValueError("Choose a valid review type with intelligent mode")
+    if review_type is not None and (classifier is None or review_type not in REVIEW_TYPES):
+        raise ValueError("Review types require Jev and a valid review type")
     if action is not None and action not in ACTIONS:
         raise ValueError("Choose a development action")
     routing = None
-    if mode == "intelligent":
-        if classifier is None:
-            raise ValueError("Intelligent mode requires a classifier")
+    if classifier is not None:
+        if model is not None:
+            raise ValueError("Choose a model or Jev, not both")
         routing = review_route(classifier(task), review_type, action=action)
         alias = routing["reviewer"]
     else:
-        alias = select_model(mode)
+        alias = DEFAULT_MODEL if model is None else model
+        if not isinstance(alias, str) or alias not in MODELS:
+            raise ValueError("Unknown model")
     model = MODELS[alias]
     return dict(alias=alias, model=model.name, routing=routing,
                 estimated_usd=None if tokens is None else model.cost_units(*tokens) / UNIT)

@@ -7,7 +7,7 @@ Replace uppercase placeholders with values from your own setup.
 
 | Task | Start here |
 | --- | --- |
-| Preview a request | [Offline review](#try-a-review-offline) · [Routing](#choose-a-model-without-a-review) · [Modes](#choose-a-mode) |
+| Preview a request | [Offline review](#try-a-review-offline) · [Routing](#choose-a-model-without-a-review) · [Model selection](#choose-a-model-or-jev) |
 | Connect a coding agent | [One-command setup](#install-with-uv) · [Windows setup](#install-on-windows) · [MCP tools](#delegate-through-mcp) · [Permissions](#permissions-and-upgrades) |
 | Use memory | [Learning](#optional-learning) · [Hooks](#optional-codex-reminders) · [Export](#read-memory-activity-or-export-a-note) · [Retirement](#manage-lesson-status) |
 | Control spending | [Reuse](#reuse-and-prompt-costs) · [Paid CLI requests](#send-a-paid-request) · [Recovery](#recover-a-disconnected-request) |
@@ -115,16 +115,15 @@ Configure credentials on each device. Git does not synchronize API keys, device 
 ## Choose a model without a review
 
 Use `route` for a recommendation without source files, memory, history or
-OpenAI execution. The standard mode below returns Sol and an uncached
+OpenAI execution. The offline default returns Sol and an uncached
 estimate of $0.003. Omit both counts for a null estimate.
 
 ```sh
 python review.py route --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
 ```
 
-The MCP tool `route` takes the same arguments with underscores. Fixed modes
-use the selected model regardless of wording. Intelligent mode requires
-`--mode intelligent --approve-jev` for one paid TypeSafe classification.
+The MCP tool `route` takes the same arguments with underscores. Choose an
+alias with `--model` or use `--approve-jev` for one paid TypeSafe request.
 Supply `--action implement` for development or `--review-type financial` for
 a financial check. Estimates exclude Jev. Each intelligent route call is
 separate and unrecorded. Go straight to a preview when preparing a review
@@ -151,22 +150,24 @@ Use `--project PATH` before the command to review another directory. Supply file
 
 For finance reviews, supply the answer separately from its sources. See [the sample answer](examples/answer.json). The JSON object may also be wrapped in an `answer` field. Optional fields include `limitations` and `claims`. Each claim has `text` and a list of `citations` with `chunk_id` and `quote`. Source labels are numbered. Identifying details inside the text remain visible.
 
-## Choose a mode
+## Choose a model or Jev
 
-| Mode | Selection | Network use during preview |
+| Selection | CLI | MCP |
 | --- | --- | --- |
-| `economy` | Terra | None |
-| `standard` (default) | Sol | None |
-| `deep` | Astra | None |
-| `intelligent` (experimental) | Jev recommends a development model directly or classifies the scope of an independent review. | One paid TypeSafe request with explicit approval |
+| Manual | `--model luna`, `terra`, `sol` or `astra` | Pass the alias in `model`. |
+| Automatic | `--approve-jev` | Omit `model` on a Jev-enabled `delegate`. For `route` and `inspect`, pass `approve_jev=true`. |
+
+A preview without either option uses Sol and makes no TypeSafe request.
+An explicit model bypasses Jev. Verification keeps the approved model.
+Do not combine a model with Jev approval.
 
 ```sh
-python review.py project --mode deep --task "Check the rollout plan for missing steps" README.md
+python review.py project --model astra --task "Check the rollout plan for missing steps" README.md
 ```
 
-Use `--model luna` for a manual GPT-6 Luna review of focused tasks. Shared runs require a Worker version that accepts Luna.
-
-Choose a mode or use `--model` to select an alias directly. Verification reuses the approved model. To request Astra for a difficult task, select `deep`.
+When upgrading, replace the old economy, standard and deep presets with
+`--model terra`, `--model sol` and `--model astra` respectively. Remove the
+old mode argument when using Jev. Update saved MCP calls the same way.
 
 ## Delegate through MCP
 
@@ -230,12 +231,11 @@ proposals. The calling agent applies edits and runs tests. Use `role` of
 - `--memory` enables project guidance and optional lesson candidates in the same
   model response. It is off by default. Normal task history and result reuse
   are separate. The memory-free `route` tool opens no database.
-- With no model or mode, the initial routing policy picks Astra for finance,
-  project reviews, design or five or more files and Sol otherwise. This is a
-  benchmark baseline. An explicit model or fixed mode overrides it.
-  Intelligent mode requires server opt-in with `--allow-jev`. TypeSafe bills
-  classification separately from the OpenAI budget. For intelligent `route`
-  and `inspect`, also supply `approve_jev=true`.
+- With `--allow-jev`, a `delegate` request without a model sends its task
+  to TypeSafe for paid routing. TypeSafe bills separately from OpenAI.
+  Without that flag, omitted models default to Sol, including for finance,
+  design and larger changes. Choose Astra explicitly when needed.
+  An unconfigured or offline budget still prevents paid delegation.
 - Existing clients must replace `preview` and `payload` with `inspect`,
   `run_development` with `delegate` and `resume_development` with
   `history(view="resume", id=ID)`. Remove `--allow-development` and
@@ -259,18 +259,17 @@ lessons locally on each new request. It skips other projects, retired entries,
 empty text, entries over 600 characters and detected sensitive patterns.
 These checks cannot guarantee that a lesson is safe to share.
 
-- Development `delegate` defaults to intelligent mode with this option.
+- Development `delegate` combines model and lesson selection with this option.
   Jev recommends a model and checks lesson relevance in one request. Only the highest-ranked
   accepted lesson goes to the working model. Separately activated archive
   checks still apply and are excluded from the Jev request.
-- To preview this path use `inspect` with `mode="intelligent"` and
-  `approve_jev=true`. Check `routing.retrieval`, `routing.candidates`
+- To preview this path use `inspect` with `approve_jev=true`. Check `routing.retrieval`, `routing.candidates`
   and the zero-based `routing.lesson_index` when candidates were sent.
   Inspect by ID for the actual working-model payload.
 - With no lessons or missing MiniLM assets, Jev receives the task alone.
   A failed classification returns a delegation handoff. Check TypeSafe
   usage before retrying. Changes to eligible lessons invalidate reuse.
-- Explicit fixed models and fixed modes bypass Jev and retain ordinary
+- Explicit models bypass Jev and retain ordinary
   memory behavior. Independent reviews and the standalone router keep
   their existing policies. Leave off all three flags for router-only use.
 
@@ -454,7 +453,7 @@ returned guidance, not whether the guidance proved useful.
 
 ## Reuse and prompt costs
 
-An identical completed first-round review in the same local project returns `reused=true` with its original ID, findings, historical spending and zero new cost. The current payload including source contents, task, model, lessons and options must match. Intelligent mode checks the routing policy before reuse. Supply all relevant dependencies. Changed evidence requires another review. Use `--fresh` (MCP `fresh=true`) for a deliberately independent repeat. Shared usage and history do not copy the local result cache between machines.
+An identical completed first-round review in the same local project returns `reused=true` with its original ID, findings, historical spending and zero new cost. The current payload including source contents, task, model, lessons and options must match. Jev requests check the routing policy before reuse. Supply all relevant dependencies. Changed evidence requires another review. Use `--fresh` (MCP `fresh=true`) for a deliberately independent repeat. Shared usage and history do not copy the local result cache between machines.
 
 For development, use `develop --action investigate|design|implement` or MCP `delegate` with `role="develop"` and the corresponding `action`. Inspect the preview and submit through the CLI or the optional development tool. Each action is independent. Supply relevant prior conclusions in the task if needed. Only implementation can propose edits. Each replacement references a unique, non-overlapping fragment of a supplied file. Include the relevant test files. Inspect proposals locally before applying them and run your own checks. InferTrim never writes or executes the proposed edits. Missing evidence can yield a proposal with no edits.
 
@@ -748,10 +747,10 @@ fit within 1,200 bytes of JSON, in addition to separately saved lessons.
 Only the check text enters the review request. Keep it free of private data
 and expected answers. No network retrieval occurs during a preview.
 
-In intelligent mode, Jev sees the task description and, for development, the action.
+For automatic routing, Jev sees the task description and, for development, the action.
 MCP development can also share ranked lessons with `--jev-lessons`. After routing, a keyword match for a scope or architecture case requires Astra.
 Other keyword matches require at least Sol. The original decision and reason
-remain visible. Explicit model choices and fixed modes are unchanged. A change
+remain visible. An explicit model choice bypasses Jev. A change
 to selected cases or their collection prevents reuse of the old result and
 requires a new preview. Activate a replacement digest to change collections.
 Disable a shared index with `python review.py --cloud sample memory disable`.
@@ -781,32 +780,29 @@ pagination calculation. The tests cover empty pages and the last full page."
 The router does not run those tests, read past model performance automatically
 or send your budget balance to Jev.
 
-Use a fixed model to bypass Jev. A preview never automatically escalates a failed submission or pays for a retry.
+Choose a model to bypass Jev. A preview never automatically escalates a failed submission or pays for a retry.
 
-Jev estimates the reasoning a task needs from its description. You can require a specific level of review. Set `--review-type qualification` for financial qualification or accounting logic and `--review-type architecture` for architectural or cross-system proof. Both select Astra even when Jev returns a simpler classification. For other financial work use `--review-type financial` (automatic for the finance command). Confidence below 0.50 then selects Astra. This is a provisional threshold. Routine tasks follow the classifier subject to any enabled historical minimum. Fixed modes and direct model choices stay unchanged.
+Jev estimates the reasoning a task needs from its description. You can require a specific level of review. Set `--review-type qualification` for financial qualification or accounting logic and `--review-type architecture` for architectural or cross-system proof. Both select Astra even when Jev returns a simpler classification. For other financial work use `--review-type financial` (automatic for the finance command). Confidence below 0.50 then selects Astra. This is a provisional threshold. Routine tasks follow the classifier subject to any enabled historical minimum. Manual model choices stay unchanged.
 
 MCP uses `review_type` with the same three values. For development, compare `routing.recommendation` with `routing.reviewer`, the model selected after safeguards. Independent reviews retain `routing.scope` and `routing.effective_scope`. Both paths report `confidence` and `reason`. A new review type or routing policy invalidates completed-result reuse. Older pending requests and verification rounds keep their original model.
 
-Run `python review.py check-jev` to validate the format of `.env.typesafe.local` beside `review.py`. Use one unquoted `TYPESAFE_API_KEY` assignment. Blank lines and full lines starting with `#` are allowed. The check runs offline and cannot confirm account access. To enable routing for one preview, combine `--mode intelligent` with `--approve-jev` on the CLI.
+Run `python review.py check-jev` to validate the format of `.env.typesafe.local` beside `review.py`. Use one unquoted `TYPESAFE_API_KEY` assignment. Blank lines and full lines starting with `#` are allowed. The check runs offline and cannot confirm account access. To enable routing for one preview, use `--approve-jev` on the CLI.
 
-Read the task text before approving. The CLI sends it with a fixed classification question to TypeSafe. File contents, paths and lessons stay out of that request unless you include them in the task. Each new intelligent preview can incur a separate TypeSafe charge outside the OpenAI review ceiling. The preview records the decision, confidence, Jev version and input token count in `routing`. The CLI records each routing attempt before the call. If the process stops, a round-zero entry can remain in `routing_in_flight`, `routing_uncertain` or `routed` (classification finished before the preview was saved). Inspect the record and check TypeSafe usage before retrying. A new approval can incur another charge. Choose an offline mode to continue without TypeSafe.
+Read the task text before approving. The CLI sends it with a fixed classification question to TypeSafe. File contents, paths and lessons stay out of that request unless you include them in the task. Each new intelligent preview can incur a separate TypeSafe charge outside the OpenAI review ceiling. The preview records the decision, confidence, Jev version and input token count in `routing`. The CLI records each routing attempt before the call. If the process stops, a round-zero entry can remain in `routing_in_flight`, `routing_uncertain` or `routed` (classification finished before the preview was saved). Inspect the record and check TypeSafe usage before retrying. A new approval can incur another charge. Choose a model to continue without TypeSafe.
 
 ## Reuse the router in Python
 
 Place [infertrim_router.py](infertrim_router.py) on your Python 3.10+ import path. This example runs offline with the standard library.
 
 ```python
-from infertrim_router import route, ScopePolicy, select_model
+from infertrim_router import route
 
-decision = route("Estimate a refactor", tokens=(1000, 100))
+decision = route("Estimate a refactor", model="sol", tokens=(1000, 100))
 print(decision["model"], decision["estimated_usd"])
-
-# An application can limit complex tasks to Sol.
-policy = ScopePolicy(deep="sol")
-assert select_model("intelligent", scope="deep", policy=policy) == "sol"
 ```
 
-Fixed modes (`economy`, `standard`, `deep`) work without a scope. For intelligent independent reviews, supply `lookup`, `local`, `bounded`, or `deep`. Both classified and explicit deep reviews default to Astra.
+For automatic selection pass a `classifier` callable instead of `model`.
+For example, after approval, use `route(task, action="implement", classifier=lambda text: classify(text, api_key=key, action="implement"))` with `classify` imported from `infertrim_router`.
 
 For development, pass the same `action` to `classify` and `review_route`. For independent reviews, call `classify(task, api_key=key)` from the same module after approval and pass the decision and optional review type to `review_route`. This sends the task and classification question to TypeSafe and can incur a charge. The calling application manages credentials, approvals, budget reservations, model requests and history. Importing the router alone does not connect an app to the shared budget.
 

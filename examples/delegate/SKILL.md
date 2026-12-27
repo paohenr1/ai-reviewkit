@@ -21,7 +21,8 @@ when ordinary work reveals an omitted applicable lesson. Leave unknowns
 unrated. Never interrupt work to collect ratings.
 
 Call `delegate` with a concrete task and the smallest relevant set of safe,
-project-relative files. Respect an explicit model choice. Default to
+project-relative files. Pass the requested model or omit it for automatic
+routing. With Jev disabled, omitting the model selects Sol. Default to
 `investigate`, use `design` for tradeoffs and `implement` for proposed edits.
 For an independent review set the role to code, project or finance. Include
 the separate finance answer file. Use `route` only for a recommendation,

@@ -31,7 +31,7 @@ async def check_route(root, state):
             review.e, "typesafe_key", return_value="fake"), patch.object(
             review.router, "classify", return_value={"scope":"bounded", "confidence":0.44}) as classify:
         server = review_mcp.build_server(root, "shared", shared=True, memory=True, allow_jev=True)
-        args = dict(role="code", files=["example.py"], task="Trace interactions", mode="intelligent",
+        args = dict(role="code", files=["example.py"], task="Trace interactions",
                     approve_jev=True, review_type="financial")
         import hashlib
         source = Path(__file__).with_name("examples") / "cases.json"
@@ -49,7 +49,7 @@ async def check_route(root, state):
                     db.close()
         await server.call_tool("inspect", args)
         classify.assert_called_once_with("Trace interactions", api_key="fake", action=None)
-        quote = (await server.call_tool("route", dict(task="Check totals", mode="intelligent",
+        quote = (await server.call_tool("route", dict(task="Check totals",
                                                        approve_jev=True, review_type="financial")))[1]
         assert quote["alias"] == "astra" and quote["routing"]["reason"] == "low_financial_confidence"
         db = review.db_open()
@@ -88,7 +88,9 @@ async def check_jev_lessons(root, state):
         server = review_mcp.build_server(root, "pilot", memory=True, allow_jev=True,
                                         jev_lessons=True, limits=(200000000,)*3)
         args = dict(task="Fix the sum", files=["example.py"], action="implement")
-        assert (await server.call_tool("inspect", dict(args, model="sol")))[1]["model"] == "sol"
+        assert (await server.call_tool("inspect", args))[1]["model"] == "sol"
+        assert (await server.call_tool("inspect", dict(args, model="terra")))[1]["model"] == "terra"
+        assert not opener.return_value.open.called
         proposal = dict(summary="Sum", assumptions=[], limitations="", checks=["Check total"], edits=[], lesson=None)
         send.return_value = dict(status="completed", model="gpt-6.2-sol",
             usage=dict(input_tokens=1000, output_tokens=100),
@@ -396,7 +398,7 @@ async def check(base):
     await check_jev_lessons(a, state)
     async with connect(a, "sample", state) as first:
         assert {t.name for t in (await first.list_tools()).tools} == {"delegate", "inspect", "history", "route", "feedback", "learn", "recall"}
-        quote = await first.call_tool("route", {"task":"Estimate", "mode":"economy",
+        quote = await first.call_tool("route", {"task":"Estimate", "model":"terra",
                                                  "input_tokens":1000,"output_tokens":100})
         assert quote.structuredContent["estimated_usd"] == .0015
         assert quote.structuredContent["alias"] == "terra"
@@ -413,13 +415,8 @@ async def check(base):
         luna = await first.call_tool("inspect", {"role": "project", "task": "Review the sum",
                                                  "files": ["example.py"], "model": "luna"})
         assert luna.structuredContent["model"] == "luna" and luna.structuredContent["api_requests"] == 0
-        for mode, model in [("economy", "terra"), ("standard", "sol"), ("deep", "astra")]:
-            args = {"role": "project", "task": "Review the sum", "files": ["example.py"], "mode": mode}
-            preview = await first.call_tool("inspect", args)
-            assert preview.structuredContent["model"] == model
-            assert preview.structuredContent["api_requests"] == 0
-        denied = await first.call_tool("inspect", {**args, "mode": "intelligent"})
-        assert denied.isError
+        assert (await first.call_tool("inspect", {**args, "approve_jev": True})).isError
+        assert (await first.call_tool("delegate", {**args, "mode": "economy"})).isError
         dev = dict(role="develop", task="Fix the sum", files=["example.py"], cache=True)
         assert (await first.call_tool("inspect", dev)).structuredContent["action"] == "investigate"
         for action in ("investigate", "design", "implement"):

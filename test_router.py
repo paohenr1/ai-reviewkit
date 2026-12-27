@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from infertrim_router import MODELS, review_route, UNIT, ScopePolicy, classify, select_model
+from infertrim_router import MODELS, review_route, UNIT, ScopePolicy, classify, route
 
 
 class RouterTests(unittest.TestCase):
@@ -28,21 +28,20 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(post.call_count, 3)
 
     def test_route_without_project(self):
-        from infertrim_router import route
         result = route("Estimate a task", tokens=(1000, 100))
         self.assertEqual((result["alias"], result["model"], result["estimated_usd"]),
                          ("sol", "gpt-6.2-sol", 0.003))
         self.assertIsNone(route("No counts")["estimated_usd"])
         classify_task = lambda task: dict(recommendation="luna", confidence=.4)
-        quote = route("Add a test for an empty sum", mode="intelligent", classifier=classify_task,
+        quote = route("Add a test for an empty sum", classifier=classify_task,
                       action="implement", tokens=(1000, 100))
         self.assertEqual((quote["alias"], quote["estimated_usd"]), ("luna", 0.00015))
-        self.assertEqual(route("Diagnose a rounding bug", mode="intelligent", action="implement",
+        self.assertEqual(route("Diagnose a rounding bug", action="implement",
                                classifier=lambda _: dict(recommendation="sol", confidence=.9))["alias"], "sol")
-        self.assertEqual(route("Check attribution", mode="intelligent", classifier=classify_task,
+        self.assertEqual(route("Check attribution", classifier=classify_task,
                                action="implement", review_type="financial")["alias"], "astra")
         with self.assertRaises(ValueError):
-            route("Invalid", mode="intelligent", classifier=lambda _: self.fail("paid call"),
+            route("Invalid", classifier=lambda _: self.fail("paid call"),
                   tokens=(-1, 0))
 
     def test_development_floors_do_not_downgrade(self):
@@ -80,22 +79,20 @@ class RouterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             classify("Fix the total", **options)
 
-    def test_fixed_and_classified_depth(self):
-        self.assertEqual(select_model(), "sol")
-        self.assertEqual([select_model(m) for m in ("economy", "standard", "deep")],
-                         ["terra", "sol", "astra"])
-        self.assertEqual([select_model("intelligent", scope=s) for s in ("lookup", "local", "bounded", "deep")],
-                         ["luna", "sol", "sol", "astra"])
-        policy = ScopePolicy(deep="sol")
-        self.assertEqual(select_model("intelligent", scope="deep", policy=policy), "sol")
-        self.assertEqual(select_model("intelligent", scope="deep"), "astra")
+    def test_manual_model_and_conflicting_approval(self):
+        quote = route("Check sum", model="terra", tokens=(1000, 100))
+        self.assertEqual((quote["alias"], quote["estimated_usd"]), ("terra", 0.0015))
+        with self.assertRaises(ValueError):
+            route("Check sum", model="unknown")
+        with self.assertRaises(ValueError):
+            route("Check sum", model="sol", classifier=lambda _: self.fail("paid call"))
 
-    def test_invalid_selection(self):
+    def test_custom_review_policy(self):
+        decision = dict(scope="deep", confidence=.9)
+        self.assertEqual(review_route(decision, policy=ScopePolicy(deep="sol"))["reviewer"], "sol")
+        self.assertEqual(review_route(decision)["reviewer"], "astra")
         with self.assertRaises(ValueError):
             ScopePolicy(local="unknown")
-        for mode, scope in (("deep", "local"), ("intelligent", None), ("intelligent", "unknown"), ("unknown", None)):
-            with self.subTest(mode=mode, scope=scope), self.assertRaises(ValueError):
-                select_model(mode, scope=scope)
 
     def test_uncached_estimate(self):
         self.assertEqual([MODELS[m].cost_units(1000, 100) / UNIT for m in ("luna", "terra", "sol", "astra")],
@@ -117,4 +114,4 @@ class RouterTests(unittest.TestCase):
         body = json.loads(send.call_args.args[0].data)
         self.assertEqual(body["state"], "Find a date")
         self.assertEqual(body["questions"]["scope"]["instructions"], "Classify lookup tasks")
-        self.assertEqual(select_model("intelligent", scope=decision["scope"]), "sol")
+        self.assertEqual(review_route(decision)["reviewer"], "sol")

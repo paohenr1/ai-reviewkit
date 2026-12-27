@@ -79,7 +79,7 @@ what would be sent, replace `ID` with the returned `id` in `python review.py pay
 
 | Goal | Getting started |
 | --- | --- |
-| Choose a model in your application | [Import the Python router](GUIDE.md#reuse-the-router-in-python) or [select a mode](GUIDE.md#choose-a-mode). |
+| Choose a model in your application | [Import the Python router](GUIDE.md#reuse-the-router-in-python) or [choose a model or Jev](GUIDE.md#choose-a-model-or-jev). |
 | Delegate an investigation or code review | [Connect an MCP client](GUIDE.md#delegate-through-mcp). Your agent chooses the files, applies changes and runs tests. |
 | Remember a verified fix | [Enable memory](GUIDE.md#optional-learning). Save the decision and an independent observation. Recall ranks relevant lessons for later tasks. |
 | Use Codex on Windows | [Install a local connection](GUIDE.md#install-on-windows) or [build the plugin](PLUGIN.md). Hooks are optional. |
