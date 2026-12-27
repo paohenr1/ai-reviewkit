@@ -1,5 +1,8 @@
 # What InferTrim measured
 
+The saved routing runs used the earlier task classifier. They do not measure
+Jev's [current development model recommendations](GUIDE.md#choose-a-model-or-jev).
+
 **The cost of automatic routing depended on the task.** Across six single-file edits, Jev
 routing cost $0.007536 versus $0.014600 for the default. Across six multi-file
 edits, Jev cost $0.074706 versus $0.061366. Both policies passed every check

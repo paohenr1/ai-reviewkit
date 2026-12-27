@@ -26,6 +26,22 @@ Expect `"alias": "sol"` and `"estimated_usd": 0.003`. This estimate uses the
 [bundled rates](infertrim_router.py). It reads no project files, creates no
 history and spends nothing. [Watch the offline demo](examples/offline-demo.gif).
 
+## Choose who picks the model
+
+With InferTrim 0.2.0 or later, use `--model` to compare estimates offline.
+
+```sh
+infertrim route --model luna --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
+```
+
+Expect `"alias": "luna"` and `"estimated_usd": 0.00015`. The other choices are
+`terra`, `sol` and `astra`.
+
+When you ask an agent to delegate, name a model to bypass Jev. If you leave
+the model out, a server with `--allow-jev` sends the task to TypeSafe for
+paid selection. Other servers use Sol. See [routing and upgrade instructions](GUIDE.md#choose-a-model-or-jev)
+for the changes since PyPI 0.1.2.
+
 ## Connect Codex
 
 Run this command inside a trusted project folder with the Codex CLI installed.
@@ -79,7 +95,7 @@ what would be sent, replace `ID` with the returned `id` in `python review.py pay
 
 | Goal | Getting started |
 | --- | --- |
-| Choose a model in your application | [Import the Python router](GUIDE.md#reuse-the-router-in-python) or [select a mode](GUIDE.md#choose-a-mode). |
+| Choose a model in your application | [Import the Python router](GUIDE.md#reuse-the-router-in-python) or [choose a model or Jev](GUIDE.md#choose-a-model-or-jev). |
 | Delegate an investigation or code review | [Connect an MCP client](GUIDE.md#delegate-through-mcp). Your agent chooses the files, applies changes and runs tests. |
 | Remember a verified fix | [Enable memory](GUIDE.md#optional-learning). Save the decision and an independent observation. Recall ranks relevant lessons for later tasks. |
 | Use Codex on Windows | [Install a local connection](GUIDE.md#install-on-windows) or [build the plugin](PLUGIN.md). Hooks are optional. |
@@ -88,7 +104,7 @@ what would be sent, replace `ID` with the returned `id` in `python review.py pay
 ## Before spending or sharing data
 
 - **CLI.** Inspect the payload and the model ID before [approving a paid request](GUIDE.md#send-a-paid-request). Check model access and rates with your provider.
-- **MCP.** A local connection can preview requests. Enabling cloud delegation allows the agent to spend under the shared budget. Optional TypeSafe classification is billed separately.
+- **MCP.** A local connection can preview requests. Enabling cloud delegation allows the agent to spend under the shared budget. Optional TypeSafe routing is billed separately.
 - **Memory.** Memory is off by default. In a shared bank, a verified lesson from one project can reach another project's model. Keep sensitive details out of lessons. Read [what leaves your device](SECURITY.md) before connecting projects.
 
 ## Evaluate the results
@@ -100,10 +116,10 @@ python -B benchmark.py --report examples/routing-pilot.jsonl
 python -B benchmark.py --report examples/routing-multifile.jsonl
 ```
 
-All three measured policies passed every check in both sets. Jev routing
-cost less than the default for the single-file tasks and more for the
-multi-file tasks. See [methods and limitations](RESEARCH.md) before
-extrapolating to your workload.
+These saved runs used the previous Jev classifier. All three policies passed
+both sets. Jev cost less than the baseline on single-file tasks and more on
+multi-file tasks. See [what the tests measured](RESEARCH.md) before using
+these results to estimate savings.
 
 ## Get help
 

@@ -120,7 +120,7 @@ class ReviewTest(unittest.TestCase):
         source = self.root / "collection.json"
         source.write_text(json.dumps(dict(version=1, cases=cases)))
         self.command("memory", "enable", sha256(source.read_bytes()).hexdigest(), "--file", str(source))
-        args = ["code", "example.py", "--mode", "intelligent", "--approve-jev", "--task"]
+        args = ["code", "example.py", "--approve-jev", "--task"]
         with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
                 review.router, "classify", return_value=dict(scope="local", confidence=.9)):
             single = self.command(*args, "Check ExampleCorp debt schedule ownership")
@@ -168,7 +168,7 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(result["memory"]["ids"], ["second"])
             with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
                     review.router, "classify", return_value={"scope":"lookup","confidence":.95}):
-                routed = self.command(*cmd, *args, "Indirect issue", "--mode", "intelligent", "--approve-jev")
+                routed = self.command(*cmd, *args, "Indirect issue", "--approve-jev")
                 self.assertEqual(routed["model"], "luna")
             self.assertEqual(self.command("--cloud", "other", *args, "Indirect issue")["checks"], [])
         with patch.object(memory_semantic, "scores", side_effect=AssertionError):
@@ -282,7 +282,7 @@ class ReviewTest(unittest.TestCase):
     def test_risk_routing_and_changed_archive(self):
         self.enable_cases()
         task = "Review closing price units"
-        args = ["code", "example.py", "--task", task, "--mode", "intelligent", "--approve-jev"]
+        args = ["code", "example.py", "--task", task, "--approve-jev"]
         with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
                 review.router, "classify", return_value={"scope":"lookup","confidence":.95}) as route:
             p = self.command(*args)
@@ -356,17 +356,15 @@ class ReviewTest(unittest.TestCase):
         self.assertIsNone(report["memory"])
         self.assertEqual(report["lessons"], [])
 
-    def test_modes_and_manual_model(self):
-        for args, target in [([], "gpt-6.2-sol"), (["--model","luna"], "gpt-6-luna"), (["--mode","economy"], "gpt-6.1-terra"),
-                             (["--mode","deep"], "gpt-6.3-astra"), (["--model","astra"], "gpt-6.3-astra")]:
+    def test_default_and_manual_model(self):
+        for args, target in [([], "gpt-6.2-sol"), (["--model", "luna"], "gpt-6-luna"),
+                             (["--model", "terra"], "gpt-6.1-terra"), (["--model", "astra"], "gpt-6.3-astra")]:
             preview = self.command("project", "example.py", "--task", "Check scope", *args)
             self.assertEqual(self.command("payload",preview["id"])["model"], target)
             self.assertEqual(preview["api_requests"], 0)
 
     def test_routing(self):
-        args = ["code","example.py","--task","Check addition","--mode","intelligent"]
-        with self.assertRaisesRegex(ValueError, "approve-jev"):
-            self.command(*args)
+        args = ["code","example.py","--task","Check addition"]
         with patch.object(review.e, "typesafe_key", return_value="fake"), patch("urllib.request.build_opener") as op:
             sender = op.return_value.open
             for scope, model in [("lookup","luna"), ("local","sol"), ("bounded","sol"), ("deep","astra")]:
@@ -391,7 +389,7 @@ class ReviewTest(unittest.TestCase):
                 self.command(*args, "--approve-jev")
 
     def test_routing_policy(self):
-        args = ["code", "example.py", "--task", "Check evidence", "--mode", "intelligent", "--approve-jev"]
+        args = ["code", "example.py", "--task", "Check evidence", "--approve-jev"]
         with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
                 review.router, "classify") as route:
             route.return_value = dict(scope="bounded", confidence=0.44)
@@ -419,10 +417,10 @@ class ReviewTest(unittest.TestCase):
         args = ["finance", "example.py", "--answer", "answer.json", "--task", "Check total"]
         with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
                 review.router, "classify", return_value=dict(scope="local", confidence=.49)):
-            preview = self.command(*args, "--mode", "intelligent", "--approve-jev")
+            preview = self.command(*args, "--approve-jev")
             self.assertEqual(preview["model"], "astra")
             self.assertEqual(preview["routing"]["reason"], "low_financial_confidence")
-        with self.assertRaisesRegex(ValueError, "intelligent"):
+        with self.assertRaisesRegex(ValueError, "approve-jev"):
             self.command(*args, "--review-type", "qualification")
 
     def test_typesafe_comments(self):
@@ -550,7 +548,7 @@ class ReviewTest(unittest.TestCase):
                 patch.object(review.router, "classify", side_effect=TimeoutError("private detail")):
             with self.assertRaises(TimeoutError):
                 self.command("code", "example.py", "--task", "Check addition",
-                             "--mode", "intelligent", "--approve-jev")
+                             "--approve-jev")
         record, = self.command("history")
         self.assertEqual((record["round"], record["status"]), (0, "routing_uncertain"))
         self.assertNotIn("private detail", encode(self.command("show", record["id"])))
@@ -783,7 +781,7 @@ class ReviewTest(unittest.TestCase):
             for label in ("PRIVATE KEY", "RSA PRIVATE KEY", "OPENSSH PRIVATE KEY"):
                 self.file.write_text("-"*5 + "BEGIN " + label + "-"*5)
                 with self.assertRaisesRegex(ValueError, "sensitive"):
-                    self.command("code", "example.py", "--task", "Check", "--mode", "intelligent", "--approve-jev")
+                    self.command("code", "example.py", "--task", "Check", "--approve-jev")
             route.assert_not_called()
 
     def test_reuse_and_fresh(self):
@@ -802,9 +800,9 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(self.preview()["status"], "pending")
 
     def test_reuse_skips_jev(self):
-        args = ["code", "example.py", "--task", "Lookup", "--mode", "intelligent", "--approve-jev"]
+        args = ["code", "example.py", "--task", "Lookup", "--approve-jev"]
         with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
-                review.router, "classify", return_value={"scope":"lookup"}) as route:
+                review.router, "classify", return_value={"scope":"lookup","confidence":.9}) as route:
             first = self.command(*args)
             self.execute(first)
             self.assertEqual(self.command(*args)["api_requests"], 0)
@@ -850,14 +848,13 @@ class ReviewTest(unittest.TestCase):
     def test_development_routing(self):
         args = ("develop", "example.py", "--task", "Check addition", "--action", "implement")
         with patch.object(review.e, "typesafe_key", return_value="fake"), patch.object(
-                review.router, "classify", return_value={"scope":"local","confidence":.95}) as route:
+                review.router, "classify", return_value={"recommendation":"luna","confidence":.95}) as route:
             self.assertEqual(self.command(*args, "--model", "astra")["model"], "astra")
-            with self.assertRaises(ValueError):
-                self.command(*args, "--mode", "intelligent")
+            self.assertEqual(self.command(*args)["model"], "sol")
             route.assert_not_called()
-            intelligent = (*args, "--mode", "intelligent", "--approve-jev")
+            intelligent = (*args, "--approve-jev")
             p = self.command(*intelligent)
-            self.assertEqual(p["model"], "terra")
+            self.assertEqual(p["model"], "luna")
             route.assert_called_once_with("Check addition", api_key="fake", action="implement")
             response = self.reply(self.command("payload", p["id"]))
             response["output"][0]["content"][0]["text"] = encode(dict(
@@ -866,14 +863,15 @@ class ReviewTest(unittest.TestCase):
             self.execute(p, transport=lambda _: response)
             self.assertTrue(self.command(*intelligent)["reused"])
             self.assertEqual(route.call_count, 1)
-            with patch.object(review.router, "DEVELOPMENT_POLICY", review.router.ScopePolicy()):
+            route.return_value = dict(recommendation="sol", confidence=.95)
+            with patch.dict(review.router.MODELS, luna=review.router.Model("new-luna", 20)):
                 rerouted = self.command(*intelligent)
                 self.assertEqual(rerouted["model"], "sol")
                 self.assertEqual(route.call_count, 2)
             self.assertEqual(self.command(*intelligent, "--review-type", "qualification")["model"], "astra")
             self.assertEqual(self.command(*intelligent, "--review-type", "architecture")["model"], "astra")
-            self.assertEqual(self.command("code", "example.py", "--task", "Check addition", "--mode", "intelligent",
-                                          "--approve-jev")["model"], "sol")
+            route.return_value = dict(scope="local", confidence=.9)
+            self.assertEqual(self.command("code", "example.py", "--task", "Check addition", "--approve-jev")["model"], "sol")
 
     def test_cleanup_preserves_accounting_open_work_and_unconfirmed_settlements(self):
         args = ["develop", "example.py", "--task", "Private detail", "--action", "design"]

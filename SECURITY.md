@@ -16,10 +16,10 @@ Removing a file from a branch leaves earlier copies in Git history.
 
 | Feature | Data boundary |
 | --- | --- |
-| Fixed routing | Uses local rates and token counts. No network request. |
+| Offline route estimate | Uses local rates and token counts. No network request. |
 | Local preview | Saves the request locally. Use `payload ID` or MCP `inspect` to review the contents before submission. |
 | OpenAI submission | Sends the selected context, task, instructions and any included lessons or checks. MCP development tasks default to background processing with temporary provider storage. Set `background=false` to opt out of background processing. |
-| TypeSafe routing | Sends the task description for classification. Optional combined lesson selection also sends candidate guidance. |
+| TypeSafe routing | Sends your task and a routing question to TypeSafe. For development, the question includes the action and model rates. Optional lesson selection also sends candidate guidance. Avoid pasting sensitive code into the task. |
 | Shared Worker | Stores accounting records and project history in D1. Findings can quote source material. Lesson verification includes an evidence summary. Devices with bank access can retrieve verified guidance across projects. |
 | Codex hooks | A user-level listener receives events even outside registered projects. It checks the working directory locally before reading memory. Review the [hook scope](GUIDE.md#optional-codex-reminders) before enabling it. |
 

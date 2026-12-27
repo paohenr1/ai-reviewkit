@@ -156,11 +156,13 @@ async def routing_trials(root, jev, multifile=False, jev_only=False, sol_control
         for name, source in sources.items():
             (root/name).write_text(json.dumps(source, indent=2))
         server = review_mcp.build_server(root, f"routing-{n}", limits=(310000000,)*3, allow_jev=jev)
-        variants = [] if jev_only else [("baseline", {}), ("explicit-terra", {"model": "terra"})]
-        if sol_control and len(sources) >= 5:
+        # Pin the historical comparison arm independently of live routing defaults.
+        baseline = "astra" if len(sources) >= 5 else "sol"
+        variants = [] if jev_only else [("baseline", {"model": baseline}), ("explicit-terra", {"model": "terra"})]
+        if sol_control and baseline == "astra":
             variants.append(("sol-control", {"model": "sol"}))
         if jev:
-            variants.append(("jev", {"mode": "intelligent"}))
+            variants.append(("jev", {}))
         for strategy, options in variants:
             start = time.perf_counter()
             params = dict(task=task, files=list(sources), action="implement", **options)

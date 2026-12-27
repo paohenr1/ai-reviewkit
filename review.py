@@ -29,21 +29,19 @@ def cli():
     review_memory.commands(sub)
     for role in ("route", *e.ROLES):
         about = "Recommend a model without files or execution" if role == "route" else f"Prepare a local {role} review"
-        s = sub.add_parser(role, help=about)
+        s = sub.add_parser(role, help=about, allow_abbrev=False)
         s.add_argument("--task", required=True)
         selection = s.add_mutually_exclusive_group()
-        selection.add_argument("--mode", choices=[*router.MODES, "intelligent"], help="Default: standard")
+        selection.add_argument("--model", choices=router.MODELS, help=f"Default: {router.DEFAULT_MODEL}")
         s.add_argument("--review-type", choices=router.REVIEW_TYPES,
                        help="Intelligent routing policy. Finance defaults to financial.")
-        s.add_argument("--approve-jev", action="store_true",
+        selection.add_argument("--approve-jev", action="store_true",
                        help="Authorize one paid TypeSafe classification of the task and optional development action")
         if role == "route":
-            s.set_defaults(mode="standard")
             s.add_argument("--action", choices=router.ACTIONS)
             s.add_argument("--input-tokens", type=int)
             s.add_argument("--output-tokens", type=int)
             continue
-        selection.add_argument("--model", choices=router.MODELS)
         s.add_argument("files", nargs="+", help="Explicit files relative to the project root")
         s.add_argument("--background", action=argparse.BooleanOptionalAction, default=role == "develop",
                        help="Allow temporary provider storage for resumable requests (default for develop)")
@@ -668,16 +666,13 @@ def matching_review(db, project, root, spec, checks):
         if old.get("compacted") or len(old["rounds"]) != 1 or old["rounds"][0]["status"] != "complete":
             continue
         saved = old["spec"]
-        if any(saved.get(k) != spec.get(k) for k in ("role", "mode", "files", "answer", "task", "action", "lesson_prompt")):
+        if any(saved.get(k) != spec.get(k) for k in ("role", "policy", "files", "answer", "task", "action", "lesson_prompt")):
             continue
         if saved.get("blind") or saved.get("memory") != spec.get("memory") or saved.get("learning") != spec.get("learning"):
             continue
         if bool(saved.get("cache")) != spec["cache"]:
             continue
-        if spec["mode"] == "intelligent":
-            if saved.get("policy") != spec["policy"]:
-                continue
-        elif spec["model"] != saved["model"]:
+        if "policy" not in spec and spec["model"] != saved["model"]:
             continue
         if saved.get("routing", {}).get("retrieval") == "unavailable":
             continue
@@ -724,7 +719,7 @@ def summary(r):
     spec = r["spec"]
     return dict(background=spec.get("background", False), response_id=pending.get("response_id"),
                 error=pending.get("error"), client_request_id=pending.get("client_request_id"),
-                action=spec.get("action"), max_output_tokens=spec.get("max_output_tokens", 4096), memory=spec.get("memory"), blind=spec.get("blind", False), usage=usage_summary(r), cache=spec.get("cache", False), id=r["id"], mode=spec.get("mode", "manual"), routing=spec.get("routing"),
+                action=spec.get("action"), max_output_tokens=spec.get("max_output_tokens", 4096), memory=spec.get("memory"), blind=spec.get("blind", False), usage=usage_summary(r), cache=spec.get("cache", False), id=r["id"], routing=spec.get("routing"),
                 role=spec["role"], model=spec["model"],
                 round=len(r["rounds"]), status=pending["status"], compacted=r.get("compacted", False),
                 spent_usd=sum(x.get("cost", 0) for x in r["rounds"]) / UNIT,
@@ -975,17 +970,13 @@ def operate(db, root, a, transport=None, *, project=None):
     if creating_review:
         if not a.task.strip():
             raise ValueError("Provide a review question")
-        if a.mode and a.model:
-            raise ValueError("Choose either a mode or a model")
-        mode = a.mode or ("manual" if a.model else "standard")
+        if a.model is not None and a.approve_jev:
+            raise ValueError("Choose a model or Jev, not both")
         review_type = getattr(a, "review_type", None)
-        if review_type and mode != "intelligent":
-            raise ValueError("--review-type requires intelligent mode")
-        if (mode == "intelligent") != a.approve_jev:
-            raise ValueError("Intelligent mode requires --approve-jev to send the task to TypeSafe")
-        # A local preflight validates the files before requesting a paid classification.
-        model = a.model or router.select_model("standard" if mode == "intelligent" else mode)
-        spec = dict(role=a.cmd, mode=mode, model=model,
+        if review_type and not a.approve_jev:
+            raise ValueError("--review-type requires --approve-jev")
+        # Use the offline default for file validation before calling Jev.
+        spec = dict(role=a.cmd, model=a.model or router.DEFAULT_MODEL,
                     task=a.task, files=a.files, answer=getattr(a, "answer", None))
         if a.cmd == "develop":
             if a.action not in router.ACTIONS:
@@ -1003,7 +994,7 @@ def operate(db, root, a, transport=None, *, project=None):
                 spec["lesson_prompt"] = "decision-v2"
         spec["memory"], checks = review_memory.select(db, project, spec)
         combined = (getattr(a, "lesson_ranker", None) is not None and a.cmd == "develop"
-                    and mode == "intelligent" and spec.get("learning"))
+                    and a.approve_jev and spec.get("learning"))
         candidates = []
         if combined:
             pool = project_lessons(db, project)
@@ -1012,13 +1003,12 @@ def operate(db, root, a, transport=None, *, project=None):
         else:
             lessons, _ = active_lessons(db, project, spec, checks)
         fresh = spec["blind"] or getattr(a, "fresh", False)
-        if mode == "intelligent":
+        if a.approve_jev:
             if a.cmd == "finance" and not review_type:
                 review_type = "financial"
             action = spec.get("action")
-            policy = router.policy_for(action)
-            question = router.development_scope(action) if action else router.SCOPE
-            rules = [router.JEV_MODEL, question, vars(policy), review_type]
+            question = router.development_question(action) if action else router.SCOPE
+            rules = [router.JEV_MODEL, question, vars(router.ScopePolicy()), review_type]
             if combined:
                 rules.extend(["minilm-top3-v1", router.LESSON_MATCH, spec["lesson_pool"]])
             spec["policy"] = e.fingerprint(rules)
@@ -1029,7 +1019,7 @@ def operate(db, root, a, transport=None, *, project=None):
                 return match
         r = dict(id=uuid.uuid4().hex[:16], spec=spec, rounds=[], decision_history=[],
                  fresh=fresh)
-        if mode == "intelligent":
+        if a.approve_jev:
             e.prepare(root, spec, lessons)
             if combined:
                 db.commit()
@@ -1055,7 +1045,7 @@ def operate(db, root, a, transport=None, *, project=None):
                         spec["selected_lesson"] = e.fingerprint(candidates[index])
                 memory = spec["memory"] or {}
                 risks = () if memory.get("method") == "semantic" else memory.get("categories", ())
-                route = router.review_route(decision_data, review_type, policy, history=risks)
+                route = router.review_route(decision_data, review_type, action=action, history=risks)
             except Exception as exc:
                 r["routing_attempt"].update(status="routing_uncertain", error=type(exc).__name__)
                 save()
@@ -1155,7 +1145,7 @@ def operate(db, root, a, transport=None, *, project=None):
         lesson_ids = saved_input["lesson_ids"]
         digest, reserve = current["digest"], current["reserve"]
     else:
-        if not creating_review or spec["mode"] == "intelligent":
+        if not creating_review or "policy" in spec:
             memory, checks = review_memory.select(db, project, spec)
             if spec.get("memory") != memory:
                 raise ValueError("Review memory changed. Prepare a new review.")
@@ -1291,15 +1281,13 @@ def operate(db, root, a, transport=None, *, project=None):
     return dict(summary(r), result=result, responses=latest(events), candidate=candidate)
 
 
-def route_task(task, mode, action, review_type, approve_jev, input_tokens, output_tokens):
-    if (mode == "intelligent") != approve_jev:
-        raise ValueError("Approve Jev only for intelligent routing")
+def route_task(task, model, action, review_type, approve_jev, input_tokens, output_tokens):
     tokens = None if input_tokens is None and output_tokens is None else (input_tokens, output_tokens)
 
     def jev(question):
         return router.classify(question, api_key=e.typesafe_key(), action=action)
 
-    return router.route(task, mode=mode, action=action, review_type=review_type,
+    return router.route(task, model=model, action=action, review_type=review_type,
                         tokens=tokens, classifier=jev if approve_jev else None)
 
 
@@ -1310,7 +1298,7 @@ def main():
         connect(a.project.resolve(strict=True), a.project_id, a.memory)
         return
     if a.cmd == "route":
-        print(json.dumps(route_task(a.task, a.mode, a.action, a.review_type, a.approve_jev,
+        print(json.dumps(route_task(a.task, a.model, a.action, a.review_type, a.approve_jev,
                                     a.input_tokens, a.output_tokens), indent=2))
         return
     if a.cmd == "memory" and a.action not in ("enable", "disable", "status", "list"):
