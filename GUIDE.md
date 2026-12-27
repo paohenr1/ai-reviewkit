@@ -4,7 +4,7 @@
 
 Run commands from the repository root unless a section specifies another directory.
 Replace uppercase placeholders with values from your own setup.
-The routing examples use the source checkout. For PyPI 0.1.2, see the
+The routing examples require InferTrim 0.2.0 or later. For PyPI 0.1.2, see the
 [released routing guide](https://github.com/paohenr1/infertrim/blob/139a0da53ec1091516bf6652713222e2c78e8529/GUIDE.md#choose-a-mode).
 
 | Task | Start here |

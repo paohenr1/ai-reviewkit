@@ -28,10 +28,10 @@ history and spends nothing. [Watch the offline demo](examples/offline-demo.gif).
 
 ## Choose who picks the model
 
-In the source checkout, you can try a different model offline from the repository root.
+With InferTrim 0.2.0 or later, use `--model` to compare estimates offline.
 
 ```sh
-python review.py route --model luna --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
+infertrim route --model luna --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
 ```
 
 Expect `"alias": "luna"` and `"estimated_usd": 0.00015`. The other choices are
