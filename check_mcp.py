@@ -52,6 +52,15 @@ async def check_route(root, state):
         quote = (await server.call_tool("route", dict(task="Check totals",
                                                        approve_jev=True, review_type="financial")))[1]
         assert quote["alias"] == "astra" and quote["routing"]["reason"] == "low_financial_confidence"
+        with patch.dict(os.environ, INFERTRIM_JEV_MODELS="luna,sol"), patch.object(review.e, "send") as send:
+            limited = review_mcp.build_server(root, "limited", allow_jev=True, limits=(100000000,) * 3)
+            blocked = (await limited.call_tool("delegate", dict(role="code", files=["example.py"],
+                task="Check totals", review_type="financial")))[1]
+            assert blocked["status"] == "handoff" and "astra" in blocked["reason"]
+            history = (await limited.call_tool("history", {}))[1]
+            attempt, = history["records"]
+            assert attempt["status"] == "routing_blocked" and attempt["model"] is None
+            send.assert_not_called()
         db = review.db_open()
         try:
             row = db.execute("SELECT id FROM reviews WHERE project='cloud:shared'").fetchone()
@@ -123,7 +132,12 @@ async def check_jev_lessons(root, state):
             assert "which failure it prevents" in instructions and "Keep necessary exceptions" in instructions
             assert json.loads(send.call_args.args[0]["input"][1]["content"])["lessons"] == ["A"]
             assert (await server.call_tool("delegate",args))[1]["reused"]
-            measured, = (await server.call_tool("history", {"view":"usage"}))[1]["groups"]
+            await server.call_tool("feedback", dict(id=result["id"], outcome="accepted"))
+            report = (await server.call_tool("history", {"view":"usage"}))[1]
+            measured, = report["groups"]
+            costs = report["development"]
+            assert costs["estimated_sol_usd"] == .003 and costs["estimated_net_savings_usd"] == -.0000252
+            assert costs["estimated_usd_per_accepted"] == costs["estimated_total_usd"] == .0030252
             assert measured["lessons_included"] and measured["jev_tokens"] == 600
             assert measured["model"] == result["model"] and measured["submitted"] == 1
             assert post.call_count == send.call_count == rank.call_count == 1
@@ -136,6 +150,10 @@ async def check_jev_lessons(root, state):
             assert json.loads(send.call_args.args[0]["input"][1]["content"])["lessons"] == []
             assert (await server.call_tool("delegate",args))[1]["status"] == "handoff"
             assert post.call_count == 3 and send.call_count == 2
+            await server.call_tool("feedback", dict(id=result["id"], outcome="reworked"))
+            costs = (await server.call_tool("history", {"view":"usage"}))[1]["development"]
+            assert costs["accepted"] == costs["reworked"] == 1
+            assert costs["estimated_usd_per_accepted"] == .0060504
 
 
 async def check_execution(root, state):
@@ -154,6 +172,8 @@ async def check_execution(root, state):
             output=[dict(type="message", content=[dict(type="output_text", text=json.dumps(proposal))])])
         with patch.object(review.e, "poll", side_effect=[(None, "RemoteDisconnected"), (completed, None)]):
             waiting = (await server.call_tool("delegate", dict(args, model="sol")))[1]
+            pending = (await server.call_tool("history", {"view":"usage"}))[1]["development"]
+            assert pending["unpriced"] == 1 and pending["estimated_net_savings_usd"] is None
             assert waiting["background"] and waiting["resume"] == waiting["id"]
             vault = state / "vault"
             server = review_mcp.build_server(root, "billing", limits=(100000000,)*3, memory=True, vault=vault)
@@ -185,6 +205,8 @@ async def check_execution(root, state):
             recorded = await server.call_tool("feedback", dict(id=result["id"], outcome="reworked"))
             assert recorded[1]["status"] == "reworked"
         group, = await usage(server)
+        costs = (await server.call_tool("history", {"view":"usage"}))[1]["development"]
+        assert costs["estimated_usd_per_accepted"] is None and costs["estimated_net_savings_usd"] == 0
         assert group["reworked"] == 1 and group["unknown"] == 0
         async def activity():
             return (await server.call_tool("history", {"view": "memory"}))[1]

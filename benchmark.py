@@ -15,9 +15,6 @@ import engine
 import review
 import review_memory
 
-# USD per input token. https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost
-JEV_INPUT_USD = Decimal("0.042") / 1_000_000
-
 # Fictional project conventions and a negative control. Never execute model output.
 CHECKS = [
     ("Session expiry", "The internal session expiry must be 17 minutes, expressed in seconds."),
@@ -208,7 +205,7 @@ def routing_report(rows):
     for name, data in runs.items():
         rows = [data[i] for i in range(len(cases))]
         generation = sum(Decimal(str(row["openai_usd"])) for row in rows)
-        classification = JEV_INPUT_USD * sum(row["jev_tokens"] for row in rows)
+        classification = review.router.JEV_INPUT_USD * sum(row["jev_tokens"] for row in rows)
         correct = sum(row["passed"] for row in rows)
         per_success = str(round((generation + classification) / correct, 9)) if correct else None
         yield dict(strategy=name, correct=correct, usd_per_success=per_success,

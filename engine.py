@@ -227,11 +227,14 @@ def poll(response_id, key):
 
 
 def charge(model, response, *, cache=False):
-    selected = MODELS[model]
-    name = selected.name
+    name = MODELS[model].name
     if response["model"] != name and not response["model"].startswith(name + "-"):
         raise ValueError("Unexpected model")
-    usage = response["usage"]
+    return usage_cost(model, response["usage"], cache=cache)
+
+
+def usage_cost(model, usage, *, cache):
+    selected = MODELS[model]
     i, o = usage["input_tokens"], usage["output_tokens"]
     if type(i) is not int or i <= 0 or type(o) is not int or not 0 <= o <= OUTPUT[model]:
         raise ValueError("Invalid usage")

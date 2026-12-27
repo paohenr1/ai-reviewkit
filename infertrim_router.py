@@ -1,5 +1,6 @@
 """Standalone model selection and pricing for Python 3.10+. No local configuration or storage."""
 from dataclasses import dataclass
+from decimal import Decimal
 import json
 from typing import Callable, NamedTuple
 import urllib.request
@@ -46,8 +47,12 @@ class ScopePolicy:
 REVIEW_TYPES = ("financial", "qualification", "architecture")
 
 
+class ModelUnavailable(ValueError):
+    """No enabled model satisfies the automatic route."""
+
+
 def review_route(decision: dict, review_type: str | None = None,
-                 policy: ScopePolicy = ScopePolicy(), *, action=None, history=()) -> dict:
+                 policy: ScopePolicy = ScopePolicy(), *, action=None, history=(), allowed_models=None) -> dict:
     """Keep the original recommendation and apply mandatory review and history floors."""
     if not isinstance(decision, dict) or (review_type is not None and review_type not in REVIEW_TYPES):
         raise ValueError("Invalid routing decision or review type")
@@ -80,6 +85,16 @@ def review_route(decision: dict, review_type: str | None = None,
     if action is None:
         result["effective_scope"] = choice
         choice = getattr(policy, choice)
+    if allowed_models is not None and choice not in allowed_models:
+        # MODELS is ordered from the smallest to the strongest model.
+        aliases = tuple(MODELS)
+        for alias in aliases[aliases.index(choice) + 1:]:
+            if alias in allowed_models:
+                result["availability_upgrade_from"] = choice
+                choice = alias
+                break
+        else:
+            raise ModelUnavailable(f"Jev routing requires {choice} or stronger. No eligible model enabled.")
     return dict(result, reviewer=choice)
 
 
@@ -88,6 +103,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+# https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost
+JEV_INPUT_USD = Decimal("0.042") / 1_000_000
 JEV_MODEL = "jev-1.14.0"
 SCOPE = {
     "criteria": {
@@ -106,7 +123,7 @@ ACTIONS = ("investigate", "design", "implement")
 
 def route(task: str, *, model: str | None = None, tokens: tuple[int, int] | None = None,
           classifier: Callable[[str], dict] | None = None, action: str | None = None,
-          review_type: str | None = None) -> dict:
+          review_type: str | None = None, allowed_models=None) -> dict:
     """Recommend a model without submitting the task or opening a project."""
     if not task.strip():
         raise ValueError("Supply a task")
@@ -120,7 +137,7 @@ def route(task: str, *, model: str | None = None, tokens: tuple[int, int] | None
     if classifier is not None:
         if model is not None:
             raise ValueError("Choose a model or Jev, not both")
-        routing = review_route(classifier(task), review_type, action=action)
+        routing = review_route(classifier(task), review_type, action=action, allowed_models=allowed_models)
         alias = routing["reviewer"]
     else:
         alias = DEFAULT_MODEL if model is None else model
