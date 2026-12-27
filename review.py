@@ -1009,6 +1009,9 @@ def operate(db, root, a, transport=None, *, project=None):
             action = spec.get("action")
             question = router.development_question(action) if action else router.SCOPE
             rules = [router.JEV_MODEL, question, vars(router.ScopePolicy()), review_type]
+            allowed = jev_models()
+            if allowed is not None:
+                rules.append(allowed)
             if combined:
                 rules.extend(["minilm-top3-v1", router.LESSON_MATCH, spec["lesson_pool"]])
             spec["policy"] = e.fingerprint(rules)
@@ -1045,7 +1048,13 @@ def operate(db, root, a, transport=None, *, project=None):
                         spec["selected_lesson"] = e.fingerprint(candidates[index])
                 memory = spec["memory"] or {}
                 risks = () if memory.get("method") == "semantic" else memory.get("categories", ())
-                route = router.review_route(decision_data, review_type, action=action, history=risks)
+                route = router.review_route(decision_data, review_type, action=action, history=risks,
+                                            allowed_models=allowed)
+            except router.ModelUnavailable as exc:
+                r["spec"] = dict(role=a.cmd, action=action, model=None, routing=decision_data)
+                r["routing_attempt"].update(status="routing_blocked", error=str(exc))
+                save()
+                raise
             except Exception as exc:
                 r["routing_attempt"].update(status="routing_uncertain", error=type(exc).__name__)
                 save()
@@ -1281,6 +1290,16 @@ def operate(db, root, a, transport=None, *, project=None):
     return dict(summary(r), result=result, responses=latest(events), candidate=candidate)
 
 
+def jev_models():
+    value = os.environ.get("INFERTRIM_JEV_MODELS")
+    if value is None:
+        return None
+    aliases = {name.strip() for name in value.split(",")}
+    if not aliases.issubset(router.MODELS):
+        raise ValueError("Set INFERTRIM_JEV_MODELS to a comma-separated list of " + ", ".join(router.MODELS))
+    return sorted(aliases)
+
+
 def route_task(task, model, action, review_type, approve_jev, input_tokens, output_tokens):
     tokens = None if input_tokens is None and output_tokens is None else (input_tokens, output_tokens)
 
@@ -1288,7 +1307,8 @@ def route_task(task, model, action, review_type, approve_jev, input_tokens, outp
         return router.classify(question, api_key=e.typesafe_key(), action=action)
 
     return router.route(task, model=model, action=action, review_type=review_type,
-                        tokens=tokens, classifier=jev if approve_jev else None)
+                        tokens=tokens, classifier=jev if approve_jev else None,
+                        allowed_models=jev_models() if approve_jev else None)
 
 
 def main():

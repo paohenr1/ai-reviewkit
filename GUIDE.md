@@ -167,6 +167,24 @@ Do not combine a model with Jev approval.
 python review.py project --model astra --task "Check the rollout plan for missing steps" README.md
 ```
 
+### Limit automatic model selection
+
+Set `INFERTRIM_JEV_MODELS` in your shell or MCP server environment to the
+aliases your provider account can use. Restart the server after a change.
+For example, set `INFERTRIM_JEV_MODELS=terra,sol` to allow only Terra and Sol
+on new Jev routes. Leave it unset to allow all four models.
+
+InferTrim applies the list after Jev and the review safeguards. An excluded
+recommendation moves up to the next enabled model in Luna, Terra, Sol, Astra
+order. This can cost more. The route records `availability_upgrade_from`.
+With the example list, Luna moves to Terra. If a task requires Astra, the
+CLI stops and MCP delegation hands back the task before OpenAI submission.
+The Jev decision can still incur a charge.
+
+This setting applies only to Jev. Explicit choices, the offline Sol default
+and previously approved requests keep their models. A changed list prevents
+reuse of results from a different routing policy.
+
 ### Upgrade saved calls
 
 Remove `mode` from MCP calls and replace `--mode` in scripts.
@@ -562,8 +580,25 @@ Call `history(view="usage")` for the last seven days of new MCP submissions
 on this device. Each role and model has separate rows for requests with and without
 lesson text. The report counts a resumed request once. Previews, handoffs
 before submission and cached replays add no submissions. Tracking starts
-at upgrade. OpenAI costs exclude unpriced requests and TypeSafe charges.
-Jev input tokens cover only the classifications attached to these submissions.
+at upgrade.
+
+The `development` summary compares all development submissions for this
+project with Sol. It uses the same input, output, cache reads and cache writes.
+The estimate assumes identical usage. It cannot predict answer quality or
+how many tokens another model would need.
+
+- `estimated_total_usd` adds recorded OpenAI costs and the estimated Jev cost
+  attached to submitted requests. Standalone routing, agent subscriptions
+  and work outside InferTrim are excluded.
+- `estimated_net_savings_usd` subtracts that total from the Sol estimate.
+  Negative values mean the observed mix cost more. Missing usage or an output
+  beyond Sol's limit makes the comparison unavailable.
+- `estimated_usd_per_accepted` divides the entire total, including rework,
+  discarded submissions and new attempts, by the number marked accepted.
+  It stays null until there is an acceptance. Check `unknown` for missing feedback.
+
+Unpriced submissions make the total and both derived metrics unavailable.
+The report uses existing local records and makes no paid calls.
 
 When ordinary work establishes the outcome, call `feedback` with the original
 request ID and `accepted` for a usable result, `reworked` for a result needing

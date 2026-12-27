@@ -25,8 +25,13 @@ and check that release archives contain no credentials or user data.
 
 When a developer requests intelligent delegation, Jev recommends the model
 directly. Keep mandatory review and history rules separate from that choice.
-Measure cost per accepted change and latency against a fixed low-cost model
-before expanding the default. Include cases with incomplete verification.
+Use `INFERTRIM_JEV_MODELS` to restrict automatic choices. The local seven-day
+[usage report](GUIDE.md#history-and-lessons) compares recorded development usage with Sol
+and reports cost per accepted submission. Treat repricing as an estimate.
+Before using past outcomes to change routing, compare similar tasks across
+models on a later set of tasks. Include retries, latency and incomplete
+verification. Keep automatic outcome-based changes off until the comparison
+shows lower cost per accepted change without reducing quality.
 Independent reviews continue to use scope classification.
 
 ## Shared bank rollout

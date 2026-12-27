@@ -1,5 +1,6 @@
 """InferTrim MCP. Cloud delegates use the D1 budget."""
 import argparse
+import json
 import os
 import sqlite3
 import sys
@@ -31,27 +32,49 @@ class InferTrimServer(FastMCP):
 def usage(db, project):
     """Count each new submission once, including requests awaiting reconciliation."""
     groups = {}
-    for role, model, lessons, status, cost, tokens, outcome in db.execute("""
+    development = dict(submitted=0, accepted=0, reworked=0, discarded=0, unknown=0, unpriced=0,
+                       units=0, jev_tokens=0, sol_units=0, incomparable=0)
+    for role, model, lessons, status, cost, tokens, outcome, usage_json in db.execute("""
         SELECT json_extract(body,'$.spec.role'), json_extract(body,'$.spec.model'),
                json_extract(body,'$.rounds[0].delegation.lessons'),
                json_extract(body,'$.rounds[0].status'), json_extract(body,'$.rounds[0].cost'),
                coalesce(json_extract(body,'$.spec.routing.input_tokens'),0),
-               json_extract(body,'$.rounds[0].delegation.outcome')
+               json_extract(body,'$.rounds[0].delegation.outcome'), json_extract(body,'$.rounds[0].usage')
         FROM reviews WHERE project=? AND json_type(body,'$.rounds[0].delegation')='object'
         AND datetime(json_extract(body,'$.rounds[0].started'))>=datetime('now','-7 days')""", (project,)):
         key = role, model, bool(lessons)
         group = groups.setdefault(key, dict(role=role, model=model, lessons_included=bool(lessons), submitted=0,
             completed=0, accepted=0, reworked=0, discarded=0, unknown=0, unpriced=0, units=0, jev_tokens=0))
-        group["submitted"] += 1
-        group["units"] += cost or 0
-        group["unpriced"] += cost is None
-        group["jev_tokens"] += tokens
+        for row in (group, development) if role == "develop" else (group,):
+            row["submitted"] += 1
+            row["units"] += cost or 0
+            row["unpriced"] += cost is None
+            row["jev_tokens"] += tokens
+            if status == "complete":
+                row[outcome or "unknown"] += 1
         if status == "complete":
             group["completed"] += 1
-            group[outcome or "unknown"] += 1
+        if role == "develop":
+            usage = json.loads(usage_json) if usage_json else None
+            if not usage or usage["output_tokens"] > review.e.OUTPUT["sol"]:
+                development["incomparable"] += 1
+            else:
+                development["sol_units"] += review.e.usage_cost("sol", usage, cache=True)
     for group in groups.values():
         group["openai_usd"] = group.pop("units") / router.UNIT
-    return dict(days=7, groups=list(groups.values()))
+    openai = Decimal(development.pop("units")) / router.UNIT
+    jev = development["jev_tokens"] * router.JEV_INPUT_USD
+    total = openai + jev
+    baseline = Decimal(development.pop("sol_units")) / router.UNIT
+    priced = development["submitted"] and not development["unpriced"]
+    comparable = priced and not development["incomparable"]
+    accepted = development["accepted"]
+    development.update(openai_usd=float(openai), estimated_jev_usd=float(jev),
+                       estimated_total_usd=float(total) if priced else None,
+                       estimated_sol_usd=float(baseline) if comparable else None,
+                       estimated_net_savings_usd=float(baseline - total) if comparable else None,
+                       estimated_usd_per_accepted=float(total / accepted) if priced and accepted else None)
+    return dict(days=7, development=development, groups=list(groups.values()))
 
 
 def build_server(root: Path, project: str, shared=False, *, limits=None, memory=False, allow_jev=False,
@@ -165,7 +188,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
                 return dict(status="handoff", reason="D1 budget disabled")
             return execute("run", id=draft["id"], confirm=draft["confirm"], limits=limits,
                            delegation=True, approve_usd=approval, cloud=project if shared else None)
-        except review.LessonRoutingError as exc:
+        except (review.LessonRoutingError, router.ModelUnavailable) as exc:
             return dict(status="handoff", reason=str(exc))
         except (review.BudgetExceeded, cloud.ReservationConflict) as exc:
             return dict(status="handoff", reason=str(exc), id=draft["id"])
@@ -252,7 +275,7 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
                 id: str | None = None) -> dict[str, Any]:
         """List records, resume a response, or read shared history or budget.
         Budget separates recent holds from unresolved holds aged at least 24 hours. Both reduce availability.
-        Use usage for seven days of delegation costs and outcomes by model and lesson inclusion.
+        Use usage for seven days of local costs, outcomes and estimated development savings versus Sol.
         Use memory for active lessons, unverified candidates and seven days of local activity.
         Use sync to retry queued verifications and refresh the cache from D1."""
         if view == "sync":
