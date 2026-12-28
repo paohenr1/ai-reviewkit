@@ -5,7 +5,7 @@ import json
 import re
 
 from engine import source_path
-from review_memory import FIELDS, digest, local_cases, parse
+from review_memory import FIELDS, digest, parse
 
 HEADING = re.compile(r"^(#{1,6})\s+(.+)$")
 ANCHOR = re.compile(r'^<a id="([^"]+)"></a>$')
@@ -171,7 +171,7 @@ def lesson_page(drafts, offset, limit):
                 next_offset=offset+limit if offset+limit < total else None)
 
 
-def plan(root, file, history=None, offset=0, limit=10, *, distill=False, semantic=False, consolidate=False, records=None, usd_per_million=None):
+def plan(root, file, history=None, offset=0, limit=10, *, records, distill=False, semantic=False, consolidate=False, usd_per_million=None):
     if sum((semantic, consolidate, distill)) > 1:
         raise ValueError("Choose one preview mode")
     drafts = []
@@ -202,8 +202,6 @@ def plan(root, file, history=None, offset=0, limit=10, *, distill=False, semanti
     else:
         rows = journal(text, name, document(history, {".md"}) if history else None, skipped, distill)
 
-    if records is None:
-        records = local_cases(str(root.resolve(strict=True)))
     counts = Counter()
     seen, items, groups = {}, [], {}
     size = 0

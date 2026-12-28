@@ -75,10 +75,6 @@ def validate(case):
     return json.dumps(case, sort_keys=True, separators=(",", ":")).encode()
 
 
-def preview(path, confirmation):
-    return parse(path.read_bytes(), confirmation)
-
-
 def parse(data, confirmation):
     pin = digest(data)
     if confirmation is not None and confirmation != pin:
@@ -188,12 +184,36 @@ def run(args):
     if args.action == "curate":
         import sys
         return curate(Path(project), json.load(sys.stdin.buffer, object_pairs_hook=unique_keys), args.confirm)
-    batch = {}
     if args.action == "import":
-        pin, batch = preview(args.file, args.confirm)
-    write = bool(batch and args.confirm)
-    records = local_cases(project, batch, write)
-    return result(args, project, records, batch, write, pin if batch else None)
+        pin, batch = parse(args.file.read_bytes(), args.confirm)
+        records = local_cases(project, batch, write=bool(args.confirm))
+        new = len(batch.keys() - records.keys())
+        if args.confirm:
+            return dict(sha256=pin, added=new, unchanged=len(batch)-new)
+        return dict(project=project, sha256=pin, new=new,
+                    cases=[summary(json.loads(body)) for _, body in batch.values()])
+
+    records = local_cases(project)
+    if args.action == "preview":
+        from memory_preview import plan
+        return plan(Path(project), args.file, args.history, args.offset, args.limit,
+                    records=records, distill=args.distill, semantic=args.semantic,
+                    consolidate=args.consolidate, usd_per_million=args.usd_per_million)
+    if args.action == "verify":
+        return dict(verified=len(records), evidence=sum(len(c["evidence"]) for c in records.values()))
+    if args.action == "inspect":
+        if args.case_id not in records:
+            raise ValueError("Unknown case in this project")
+        return records[args.case_id]
+    if args.action == "export":
+        return dict(version=1, cases=list(records.values()))
+    terms = ' '.join(args.terms).split()
+    results = []
+    for case in records.values():
+        text = " ".join(case[k] for k in FIELDS).casefold()
+        if all(t.casefold() in text for t in terms):
+            results.append(dict(summary(case), check=case["check"]))
+    return results
 
 
 def local_cases(project, batch=None, write=False, *, prior=None):
@@ -231,34 +251,6 @@ def local_cases(project, batch=None, write=False, *, prior=None):
                     ON CONFLICT(project,id) DO UPDATE SET sha256=excluded.sha256,body=excluded.body""",
                     ((project, k, *v) for k, v in batch.items() if k not in records or prior is not None and prior[k] != v[0]))
     return records
-
-
-def result(args, project, records, batch, write, pin):
-    if batch:
-        new = len(batch.keys() - records.keys())
-        if write:
-            return dict(sha256=pin, added=new, unchanged=len(batch)-new)
-        return dict(project=project, sha256=pin, new=new,
-                    cases=[summary(json.loads(body)) for _, body in batch.values()])
-    if args.action == "preview":
-        from memory_preview import plan
-        return plan(Path(project), args.file, args.history, args.offset, args.limit,
-                    records=records, distill=args.distill, semantic=args.semantic, consolidate=args.consolidate, usd_per_million=args.usd_per_million)
-    if args.action == "verify":
-        return dict(verified=len(records), evidence=sum(len(c["evidence"]) for c in records.values()))
-    if args.action == "inspect":
-        if args.case_id not in records:
-            raise ValueError("Unknown case in this project")
-        return records[args.case_id]
-    if args.action == "export":
-        return dict(version=1, cases=list(records.values()))
-    terms = ' '.join(args.terms).split()
-    results = []
-    for case in records.values():
-        text = " ".join(case[k] for k in FIELDS).casefold()
-        if all(t.casefold() in text for t in terms):
-            results.append(dict(summary(case), check=case["check"]))
-    return results
 
 
 def index_collection(db, project, pin, cases):
