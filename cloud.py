@@ -43,6 +43,8 @@ def request(project, action, data=None):
         with urllib.request.build_opener(engine.NoRedirect()).open(req, timeout=3 if action.startswith("bank") else 20) as response:
             return json.load(response)
     except urllib.error.HTTPError as err:
+        if err.code == 412 and action.startswith("reserve"):
+            raise ReservationConflict("Cloud pricing changed. No funds held. Update InferTrim and prepare again.") from None
         if err.code == 409 and action.startswith("reserve"):
             raise ReservationConflict("Cloud conflict. Shared budget or reservation unavailable") from None
         if err.code == 409:

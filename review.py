@@ -1067,7 +1067,7 @@ def operate(db, root, a, transport=None, *, project=None):
             r["routing_attempt"]["status"] = "routed"
             save()
             db.execute("BEGIN IMMEDIATE")
-        spec["max_output_tokens"] = e.OUTPUT[spec["model"]]
+        spec["max_output_tokens"] = router.MODELS[spec["model"]].max_output_tokens
     else:
         row = db.execute("SELECT body FROM reviews WHERE id=? AND project=?", (a.id, project)).fetchone()
         if not row:
@@ -1209,7 +1209,7 @@ def operate(db, root, a, transport=None, *, project=None):
         if shared:
             endpoint = "reserve-output/" if "max_output_tokens" in spec else "reserve/"
             hold = cloud.request(shared, endpoint + r["id"], dict(
-                max_output_tokens=payload["max_output_tokens"],
+                max_output_tokens=payload["max_output_tokens"], expected_reserve=reserve,
                 round=len(r["rounds"]), digest=digest, ceiling=limit, role=spec["role"], model=spec["model"],
                 bytes=len(e.encode(payload).encode()), version=len(events)))
             if hold["reserve"] != reserve:

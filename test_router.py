@@ -8,6 +8,20 @@ from infertrim_router import MODELS, review_route, UNIT, ScopePolicy, classify, 
 
 
 class RouterTests(unittest.TestCase):
+    def test_each_model_can_be_quoted_and_recommended(self):
+        from infertrim_router import development_question
+        criteria = development_question("implement")["criteria"]
+        self.assertEqual(set(criteria), set(MODELS))
+        for alias, model in MODELS.items():
+            with self.subTest(alias=alias):
+                quote = route("Fix the sum", model=alias, tokens=(1, model.max_output_tokens))
+                self.assertEqual(quote["model"], model.name)
+                self.assertGreater(quote["estimated_usd"], 0)
+                self.assertGreater(model.max_output_tokens, 0)
+                self.assertTrue(0 <= model.cache_read_percent <= 100)
+                self.assertTrue(model.capability.guidance.strip())
+                self.assertIn(model.capability.guidance, criteria[alias])
+
     @patch("urllib.request.build_opener")
     def test_lesson_choice_is_optional_but_all_answers_are_required(self, opener):
         post = opener.return_value.open

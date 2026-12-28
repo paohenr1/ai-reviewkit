@@ -56,7 +56,7 @@ def usage(db, project):
             group["completed"] += 1
         if role == "develop":
             usage = json.loads(usage_json) if usage_json else None
-            if not usage or usage["output_tokens"] > review.e.OUTPUT["sol"]:
+            if not usage or usage["output_tokens"] > router.MODELS["sol"].max_output_tokens:
                 development["incomparable"] += 1
             else:
                 development["sol_units"] += review.e.usage_cost("sol", usage, cache=True)

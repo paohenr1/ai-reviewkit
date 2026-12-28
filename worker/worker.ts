@@ -305,6 +305,7 @@ export default {
           || (role==="develop" && round!==1))
         return invalid();
       const reserve=rate*((bytes+16384)*2+10*output);
+      if ("expected_reserve" in body && body.expected_reserve!==reserve) return invalid(412);
       const [,result]=await DB.batch([
         DB.prepare("INSERT OR IGNORE INTO budgets(period,cap) SELECT ?,cap FROM budgets WHERE period='default'")
           .bind(period),

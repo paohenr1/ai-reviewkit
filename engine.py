@@ -10,7 +10,6 @@ import urllib.request
 
 from infertrim_router import MODELS, NoRedirect
 
-OUTPUT = {"luna": 16384, "terra": 16384, "sol": 24576, "astra": 32768}
 LESSON_STANDARD = ("Keep one decision that would change a future action. State when it applies, "
                    "what to do and which failure it prevents. Keep necessary exceptions. "
                    "Drop incident details without broadening the rule beyond the evidence. "
@@ -236,7 +235,7 @@ def charge(model, response, *, cache=False):
 def usage_cost(model, usage, *, cache):
     selected = MODELS[model]
     i, o = usage["input_tokens"], usage["output_tokens"]
-    if type(i) is not int or i <= 0 or type(o) is not int or not 0 <= o <= OUTPUT[model]:
+    if type(i) is not int or i <= 0 or type(o) is not int or not 0 <= o <= selected.max_output_tokens:
         raise ValueError("Invalid usage")
     details = usage.get("input_tokens_details") or {}
     reads = details.get("cached_tokens", 0)
@@ -249,7 +248,7 @@ def usage_cost(model, usage, *, cache):
                                   or durations.get("ttl_12h_tokens") != 0):
         raise ValueError("Unexpected cache lifetime")
     rate = selected.cost_units(1, 0, long_context=i > 272000)
-    read_percent = 10 if model == "luna" else 5
+    read_percent = selected.cache_read_percent
     adjustment = rate * (25 * writes - (100 - read_percent) * reads)
     return selected.cost_units(i, o) + (adjustment + 99) // 100
 

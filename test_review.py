@@ -871,9 +871,9 @@ class ReviewTest(unittest.TestCase):
                 self.assertEqual(changed["routing"]["availability_upgrade_from"], "luna")
                 self.assertEqual(self.command(*args, "--model", "astra")["model"], "astra")
             route.return_value = dict(recommendation="sol", confidence=.95)
-            profiles = review.router.CAPABILITIES
-            luna = review.router.MODELS["luna"].name
-            with patch.dict(profiles, {luna: profiles[luna]._replace(terminal_bench=99.9)}):
+            luna = review.router.MODELS["luna"]
+            updated = luna._replace(capability=luna.capability._replace(terminal_bench=99.9))
+            with patch.dict(review.router.MODELS, luna=updated):
                 rerouted = self.command(*intelligent)
                 self.assertEqual(rerouted["model"], "sol")
                 self.assertEqual(route.call_count, 3)

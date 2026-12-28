@@ -250,7 +250,8 @@ async def check_execution(root, state):
                 return {"limit_usd":100}
             if path.startswith("reserve-output/"):
                 assert body["ceiling"] == 10000000000 and body["role"] == "code"
-                return {"reserve": 200*((body["bytes"]+16384)*2+10*24576)}
+                assert body["expected_reserve"] == 200*((body["bytes"]+16384)*2+10*24576)
+                return {"reserve": body["expected_reserve"]}
             assert path.startswith("settle/")
             assert body["actual"] == 300000 and body["result"] == dict(findings=[], verified=[])
             return {"settled":True}
