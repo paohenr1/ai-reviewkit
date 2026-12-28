@@ -76,6 +76,12 @@ class RouterTests(unittest.TestCase):
         prices = questions["recommendation"]["criteria"]
         self.assertEqual({k:v.split(". ")[0] for k,v in prices.items()},
                          {"luna":"$0.1/$0.5", "terra":"$1/$5", "sol":"$2/$10", "astra":"$8/$40"})
+        self.assertEqual({k:v.split(". ")[1] for k,v in prices.items()},
+                         {"luna":"15.2%/25.2%", "terra":"53.3%/42.1%",
+                          "sol":"61.5%/44.4%", "astra":"68.2%/48.4%"})
+        instructions = questions["recommendation"]["instructions"]
+        self.assertIn("Terminal-Bench 4.1", instructions)
+        self.assertIn("FrontierCode-AA 2.0", instructions)
         with self.assertRaises(ValueError):
             classify("Fix the total", **options)
 

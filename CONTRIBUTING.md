@@ -97,6 +97,7 @@ After changing the MCP version in `pyproject.toml`, regenerate the Windows pins 
 
 - [review.py](review.py) handles commands, local history, spending approval, and verification.
 - [infertrim_router.py](infertrim_router.py) owns model selection, Jev requests and token rates. Keep rates aligned with [worker/worker.ts](worker/worker.ts) and check routing with [test_router.py](test_router.py).
+  When changing a model or score, verify the exact model ID and evaluation settings against the [published comparisons](RESEARCH.md#published-model-comparisons). Update the table, capability entry and `CATALOG_VERSION` together.
 - [engine.py](engine.py) selects sources, builds requests, calculates reservations and checks responses.
 - [test_review.py](test_review.py) exercises the workflow with synthetic inputs.
 

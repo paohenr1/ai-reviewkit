@@ -32,6 +32,30 @@ Luna, Terra, Sol and Astra are model aliases. Jev is an optional TypeSafe
 router. Historical defaults vary by experiment. See the [user guide](GUIDE.md)
 for current behavior and [data handling](SECURITY.md) for sharing boundaries.
 
+## Published model comparisons
+
+InferTrim's December 28, 2026 snapshot gives Jev two comparisons for
+development tasks. These scores come from external evaluations. The price
+columns show standard USD per million uncached input or output tokens.
+
+| Model | Terminal-Bench 4.1 | FrontierCode-AA 2.0 | Input | Output |
+| --- | ---: | ---: | ---: | ---: |
+| GPT-6 Luna | 15.2% | 25.2% | $0.10 | $0.50 |
+| GPT-6.1 Terra | 53.3% | 42.1% | $1 | $5 |
+| GPT-6.2 Sol | 61.5% | 44.4% | $2 | $10 |
+| GPT-6.3 Astra | 68.2% | 48.4% | $8 | $40 |
+
+[Terminal-Bench](https://www.tbench.ai/?version=4.1) reports Codex runs
+at maximum effort. OpenRouter lists Artificial Analysis's best published
+FrontierCode-AA results for [Luna and Terra](https://openrouter.ai/compare/openai/gpt-6-luna/openai/gpt-6.1-terra)
+and [Sol and Astra](https://openrouter.ai/compare/openai/gpt-6.2-sol/openai/gpt-6.3-astra).
+Rates come from [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
+
+InferTrim uses medium effort. Compare models within each column. A score
+cannot tell you the odds of fixing a particular bug or whether showing Jev
+these numbers saves money. To test that, compare both prompts on the same
+repairs and count accepted changes, retries and total cost.
+
 ## Replay saved results
 
 From the repository root, run these commands with Python 3.10 or newer.

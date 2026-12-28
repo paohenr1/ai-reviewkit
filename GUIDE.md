@@ -824,9 +824,12 @@ with `lesson`. No model output is automatically promoted.
 ## Optional intelligent routing
 
 For `develop`, InferTrim sends Jev your task, the requested action, model
-descriptions and rates. The optional MCP `--jev-lessons` setting can also
+descriptions, rates and a [snapshot of public coding scores](RESEARCH.md#published-model-comparisons).
+Jev uses the scores to compare models alongside the consequences of a mistake
+and the checks you describe. The scores add no extra request or automatic retry.
+The optional MCP `--jev-lessons` setting can also
 include up to three candidate lessons. InferTrim does not automatically
-send file contents, test output, prior model performance or your budget
+send file contents, test output, your past model results or your budget
 balance to Jev. Anything you paste into the task travels with it.
 
 If you already know which check reproduces a bug, say so in the task.
