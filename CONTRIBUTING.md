@@ -53,24 +53,14 @@ the repository's [agent instructions](AGENTS.md) in that local override.
 
 ## Retiring experiments
 
-Use a root-level Python file ending in `_pilot.py` for a temporary runner.
-Register it under **Active experiments** in [the plan](PROJECT_PLAN.md)
-with a specific decision that ends the experiment. Use the existing entries
-as examples. Name its tests by prefixing the runner name with `test_`.
-Keep runtime code and permanent tests independent of pilot imports.
+Keep one-off comparisons, their tests and saved outputs outside the
+checkout. When a finding changes product behavior, test the behavior
+through its normal entry point. Summarize publishable results and limits
+in [RESEARCH.md](RESEARCH.md). Remove obsolete code and fixtures together.
 
-Run `python -B -m unittest test_maintenance` locally. The existing GitHub
-test job runs it through discovery. It checks the pilot list, static Python
-imports, orphaned pilot tests and pilot filenames in Markdown. Document
-each retained JSONL replay under `examples/` in Markdown. The check flags
-missing files and unreferenced outputs without reading their data. It cannot
-decide whether a research question has been answered. Review that condition
-when changing an experiment or adopting its result.
-
-When the condition is met, preserve the conclusion and its limitations,
-remove the runner, its entry and unused evidence, and update consumers.
-In the PR, identify removed work and explain any remaining temporary files.
-After merge, pull on each computer to remove tracked files there too.
+Run `python -B -m unittest test_maintenance` locally. CI runs the same
+check for pilot files, imports, stale instructions and saved comparison
+outputs. Review the diff for experiments under other names.
 
 ## Run the tests
 

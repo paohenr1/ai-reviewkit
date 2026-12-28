@@ -19,13 +19,6 @@
 *.sqlite*
 *.db
 *.jsonl
-!/examples/routing-pilot.jsonl
-!/examples/routing-multifile.jsonl
-!/examples/retrieval.jsonl
-!/examples/retrieval-work.jsonl
-!/examples/threshold.jsonl
-!/examples/threshold-work.jsonl
-!/examples/threshold-short.jsonl
 *.pem
 *.key
 cloudflare.json

@@ -16,7 +16,7 @@ The routing examples require InferTrim 0.2.0 or later. For PyPI 0.1.2, see the
 | Review a change | [Check a fix](#check-a-fix) · [Decisions](#decision-history) · [Verified checks](#use-verified-checks-in-a-review) |
 | Customize routing | [Jev](#optional-intelligent-routing) · [Python API](#reuse-the-router-in-python) |
 | Manage shared data | [Local cases](#search-local-review-cases) · [Shared history](#share-history-through-cloudflare) · [Lesson bank](#share-verified-lessons-across-projects) |
-| Evaluate outcomes | [Benchmarks](#benchmark-delegation) · [Retrieval](#retrieval-and-downstream-results) |
+| Evaluate outcomes | [Compare cost and quality](RESEARCH.md) |
 
 ## Install with uv
 
@@ -600,7 +600,7 @@ how many tokens another model would need.
 
 Unpriced submissions make the total and both derived metrics unavailable.
 The report uses existing local records and makes no paid calls. See
-[how to read the numbers](METHODOLOGY.md#how-to-read-the-numbers) for the
+[how to read the numbers](RESEARCH.md#how-to-read-the-numbers) for the
 difference between a recorded acceptance and a successful benchmark trial.
 
 When ordinary work establishes the outcome, call `feedback` with the original
@@ -1143,65 +1143,3 @@ python review.py --cloud sample import-note ID --confirm FULL_FINGERPRINT
 ```
 
 Inspect the text returned by `notes` before approving a note for the project. Publishing identical content is safe to retry. Import records approval in D1 and caches lessons for the selected project and domain. New previews can use them without fetching notes again. Bank readers can retrieve the approved text across projects. Reimport skips duplicates and retired lessons. Publishing revised text creates a separate note. Retire outdated lessons for the project with `python review.py --cloud sample retire NUMBER`.
-
-## Benchmark delegation
-
-Run `python -B benchmark.py` for an offline scoring check. Replay the
-saved [synthetic routing run](examples/routing-pilot.jsonl) without API calls.
-
-```sh
-python -B benchmark.py --report examples/routing-pilot.jsonl
-python -B benchmark.py --report examples/routing-multifile.jsonl
-```
-
-For a new paid run, use the MCP environment. `--live --routing-only` sends
-six self-contained tasks to both the default policy and explicit Terra
-(12 OpenAI requests). Adding `--jev` authorizes six separately billed TypeSafe
-classifications plus six additional OpenAI tasks. Save stdout to a fresh
-JSONL file for `--report`. The selective replay uses Terra for two literal
-assignments and Jev for the other four tasks, without extra paid calls.
-
-Use `--live --multifile` instead of `--live --routing-only` for six coordinated
-configuration changes spanning two to five files. Each test checks the final
-contents of every supplied file, including unchanged settings. Add
-`--sol-control` for two extra OpenAI requests on the five-file tasks.
-The Sol replay uses these controls and the four default Sol results. To add the
-classification arm to an existing run, append the output of
-`--live --multifile --jev --jev-only` to the same run's JSONL file once.
-The report rejects duplicate attempts and mixed suites. USD per success
-includes the cost of unsuccessful attempts, excluding any follow-up fixes.
-
-`--live --memory-only` runs the separate three-question
-keyword, MiniLM, direct OpenAI embedding and hybrid experiments. Install
-the optional MiniLM assets first. Running `--live` without either subset
-runs the routing and memory experiments. Each run uses temporary isolated
-projects with synthetic files, no production project records or cloud ledger.
-
-The benchmark compares the resulting JSON to an independently specified
-object. No generated code executes. It reports estimated generation cost,
-provider usage, selected check and delegation time. The routing report adds
-[TypeSafe input charges](https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost).
-Retrieval setup, embeddings, host agent overhead and subscription usage need
-separate measurement. These small tests cannot establish net savings.
-
-### Retrieval and downstream results
-
-Replay offline with
-`python -B retrieval_pilot.py --picks examples/retrieval.jsonl --report examples/retrieval-work.jsonl`.
-For a paid embedding comparison use `--retrieve .evals/new-picks.jsonl`
-with the optional MiniLM assets installed. Then use `--picks` with that
-file and `--collect .evals/new-work.jsonl` for paid Sol proposals. Add
-`--controls` with a fresh output path for the separate clarified controls.
-The pilot uses synthetic data and keeps vectors in memory.
-
-### Threshold calibration
-
-Replay selection and downstream outcomes offline with
-`python -B threshold_pilot.py examples/threshold.jsonl --report examples/threshold-work.jsonl`.
-Substitute `examples/threshold-short.jsonl` to replay the shorter search
-query diagnostic. Only development rows determine thresholds.
-
-For paid measurements use a new scores path with `--measure` and optional
-`--short`. This uses local MiniLM assets and OpenAI embeddings. Supply the
-scores path with `--collect .evals/new-work.jsonl` for fresh Sol proposals.
-Keep the private ledger local.

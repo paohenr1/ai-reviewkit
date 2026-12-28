@@ -78,11 +78,6 @@ Production D1 retention remains separate from this local policy.
    Test keyword matching, local MiniLM and direct embeddings before adding
    hosted indexing. Any unauthorized disclosure blocks rollout.
 
-## Active experiments
-
-- `retrieval_pilot.py` — retire when the held-out retrieval comparison no longer uses its development fixtures, scoring and downstream runner.
-- `threshold_pilot.py` — retire when the held-out comparison selects a retrieval policy and its abstention thresholds.
-
 ## Product decisions
 
 - Support developers working through coding assistants. General delegation
@@ -122,24 +117,11 @@ an installed runtime between computers remain outside this build.
 
 ## Evaluation and publication
 
-Use the [research methodology](METHODOLOGY.md) to compare routing and
-memory against direct model selection. When evaluating additional routing
-context, distinguish a check that reproduces the defect from the presence
-of a test suite. Give explicit models the same diagnostic evidence. Score
-first-attempt quality and rework before adopting changes to automatic routing.
-
-The [research record](RESEARCH.md) preserves earlier results, sources,
-methods and limitations. The [capture study](RESEARCH.md#december-19-lesson-capture-trials) covers
-prompt comparisons and hook delivery. Use the [seven-day activity report](worker/README.md#seven-day-activity-across-devices)
-for observed usage. An inclusion count cannot establish usefulness.
-
-Record the task set, code revision, model versions, budgets and scoring
-rules for each comparison. Report success counts, rework, elapsed time,
-premium agent usage and API spend. Include capture, retrieval, sync and
-retry costs. Show one useful transfer and one irrelevant or missed lesson
-where observed, with private details removed. Explain which design we kept
-and why, including any cases where memory increased cost. Keep published
-benchmarks separate from InferTrim measurements.
+Follow the [evaluation protocol](RESEARCH.md#how-to-run-a-fair-comparison).
+For routing changes, give explicit models the same diagnostic evidence as
+Jev. Distinguish a check that reproduces the defect from the presence of
+a test suite. The [seven-day activity report](worker/README.md#seven-day-activity-across-devices)
+measures usage. Lesson inclusion alone cannot establish usefulness.
 
 ## Options to evaluate later
 
