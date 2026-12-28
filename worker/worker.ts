@@ -90,7 +90,6 @@ async function lessons(db: D1Database, project: string, key: string, pin?: strin
   return reply({content:row.body});
 }
 
-// Resolve decisions at their source. Only domain and check text leave this function.
 async function bank(db: D1Database, key: string, lifecycle: boolean) {
   if (!await db.prepare("SELECT 1 FROM bank_readers WHERE token_hash=?").bind(key).first())
     return invalid(403);

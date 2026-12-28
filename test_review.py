@@ -76,19 +76,6 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT text FROM lessons").fetchall(), [("Check sum",)])
             self.assertEqual(review.memory_activity(db, "a")["week"]["rejected"], 1)
 
-    def test_period_limits_count_usage_and_outstanding_attempts(self):
-        from contextlib import closing
-        with closing(review.db_open()) as db:
-            now = db.execute("SELECT datetime('now')").fetchone()[0]
-            body = encode(dict(rounds=[dict(started=now, cost=5, reserve=20), dict(started=now, reserve=10),
-                                       dict(started="2001-01-01", cost=100)]))
-            db.execute("INSERT INTO reviews(id,project,body) VALUES('review','a',?)", (body,))
-            review.check_limits(db, "a", 5, (5,20,20))
-            review.check_limits(db, "b", 5, (5,5,5))
-            for limits in [(4,20,20), (5,19,20), (5,20,19)]:
-                with self.assertRaises(review.BudgetExceeded):
-                    review.check_limits(db, "a", 5, limits)
-
     def test_task_establishes_topic_before_filename_or_check_text_can_rank_it(self):
         self.enable_cases()
         (self.root / "price.py").write_bytes(self.file.read_bytes())

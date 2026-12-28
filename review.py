@@ -205,26 +205,6 @@ def usage_summary(r):
     return dict(**tokens, cache_savings_usd=savings / UNIT)
 
 
-class BudgetExceeded(ValueError):
-    pass
-
-
-def check_limits(db, project, reserve, limits):
-    # Called under BEGIN IMMEDIATE, before saving the in-flight reservation.
-    per_task, daily, monthly = limits
-    day, month = db.execute("""
-        WITH usage AS (
-          SELECT json_extract(j.value,'$.started') AS started,
-            coalesce(json_extract(j.value,'$.cost'),json_extract(j.value,'$.reserve')) AS units
-          FROM reviews r, json_each(r.body,'$.rounds') j WHERE r.project=?
-        )
-        SELECT coalesce(sum(units) FILTER(WHERE date(started)=date('now')),0),coalesce(sum(units),0)
-        FROM usage WHERE substr(started,1,7)=strftime('%Y-%m','now')
-    """,(project,)).fetchone()
-    if reserve > min(per_task, daily-day, monthly-month):
-        raise BudgetExceeded("Reservation exceeds the remaining project budget")
-
-
 def private_note(text):
     return e.sensitive(text) or re.search(
         r"\b(?:bearer\s+\S+|(?:api[_-]?key|password|secret|token)\s*[:=]\s*\S+|gh[pousr]_[A-Za-z0-9]{20,})",
@@ -1190,8 +1170,6 @@ def operate(db, root, a, transport=None, *, project=None):
         if not a.approve_usd.is_finite() or a.approve_usd <= 0:
             raise ValueError("Invalid approval")
         limit = int(a.approve_usd * UNIT)
-        if getattr(a, "limits", None):
-            check_limits(db, project, reserve, a.limits)
         if limit != r.setdefault("limit", limit) or sum(x.get("cost", 0) for x in r["rounds"]) + reserve > limit:
             raise ValueError("Exceeds or changes the approved total for this review")
         if len(r["rounds"]) == 1 and not r.get("fresh"):

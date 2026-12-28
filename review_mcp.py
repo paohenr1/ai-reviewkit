@@ -77,11 +77,8 @@ def usage(db, project):
     return dict(days=7, development=development, groups=list(groups.values()))
 
 
-def build_server(root: Path, project: str, shared=False, *, limits=None, memory=False, allow_jev=False,
+def build_server(root: Path, project: str, shared=False, *, memory=False, allow_jev=False,
                  sync_lessons=False, jev_lessons=False, vault=None):
-    # Only isolated evaluation harnesses supply local limits.
-    if shared and limits is not None:
-        raise ValueError("Cloud projects use the D1 budget")
     if jev_lessons and not (memory and allow_jev):
         raise ValueError("--jev-lessons requires --memory and --allow-jev")
     server = InferTrimServer("InferTrim")
@@ -174,22 +171,21 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         Development defaults to temporary OpenAI background storage. Set background=false to opt out.
         If resume is returned, use history(view="resume", id=resume) instead of resubmitting.
         Only use feedback for evidence already observed. Omit model for Jev when enabled or Sol otherwise."""
-        if not (shared or limits):
+        if not shared:
             return dict(status="handoff", reason="Paid delegation disabled")
         try:
             draft = prepare(task, files, role, action, answer, model, allow_jev and model is None,
                             review_type, cache, False, False, background)
             if draft.get("reused"):
                 return draft
-            approval = (Decimal(str(cloud.request(project, "budget")["limit_usd"])) if shared
-                        else Decimal(limits[0])/router.UNIT)
+            approval = Decimal(str(cloud.request(project, "budget")["limit_usd"]))
             if approval <= 0:
                 return dict(status="handoff", reason="D1 budget disabled")
-            return execute("run", id=draft["id"], confirm=draft["confirm"], limits=limits,
-                           delegation=True, approve_usd=approval, cloud=project if shared else None)
+            return execute("run", id=draft["id"], confirm=draft["confirm"],
+                           delegation=True, approve_usd=approval, cloud=project)
         except (review.LessonRoutingError, router.ModelUnavailable) as exc:
             return dict(status="handoff", reason=str(exc))
-        except (review.BudgetExceeded, cloud.ReservationConflict) as exc:
+        except cloud.ReservationConflict as exc:
             return dict(status="handoff", reason=str(exc), id=draft["id"])
 
     @server.tool()
@@ -291,9 +287,9 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
         if view == "memory":
             return execute("activity") if memory else dict(status="disabled")
         if view == "resume":
-            if not id or not (shared or limits):
+            if not id or not shared:
                 raise ValueError("Resume requires a review ID and delegation enabled")
-            return execute("resume", id=id, cloud=project if shared else None)
+            return execute("resume", id=id, cloud=project)
         if view == "local":
             return dict(records=execute("history"))
         if not shared:

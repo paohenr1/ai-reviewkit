@@ -55,7 +55,7 @@ async def check_route(root, state):
                                                        approve_jev=True, review_type="financial")))[1]
         assert quote["alias"] == "astra" and quote["routing"]["reason"] == "low_financial_confidence"
         with patch.dict(os.environ, INFERTRIM_JEV_MODELS="luna,sol"), patch.object(review.e, "send") as send:
-            limited = review_mcp.build_server(root, "limited", allow_jev=True, limits=(100000000,) * 3)
+            limited = review_mcp.build_server(root, "limited", allow_jev=True, shared=True)
             blocked = (await limited.call_tool("delegate", dict(role="code", files=["example.py"],
                 task="Check totals", review_type="financial")))[1]
             assert blocked["status"] == "handoff" and "astra" in blocked["reason"]
@@ -86,6 +86,15 @@ async def check_route(root, state):
         assert blind[1]["memory"] is None and blind[1]["lessons"] == 0
 
 
+def development_ledger(project, path, body=None):
+    if path == "budget":
+        return {"limit_usd": 100}
+    if path.startswith("reserve-output/"):
+        return {"reserve": body["expected_reserve"]}
+    assert path.startswith("settle/") and body["actual"] == 300000
+    return {"settled": True}
+
+
 async def check_jev_lessons(root, state):
     import io
     from contextlib import closing
@@ -95,9 +104,10 @@ async def check_jev_lessons(root, state):
     with patch.dict(os.environ, INFERTRIM_HOME=str(state)), patch.object(
             review.e, "typesafe_key", return_value="fake"), patch.object(
             review.e, "reviewer_key", return_value="fake"), patch.object(
-            review.e, "send") as send, patch("urllib.request.build_opener") as opener:
-        server = review_mcp.build_server(root, "pilot", memory=True, allow_jev=True,
-                                        jev_lessons=True, limits=(200000000,)*3)
+            review.e, "send") as send, patch("urllib.request.build_opener") as opener, patch.object(
+            review.cloud, "request", side_effect=development_ledger):
+        server = review_mcp.build_server(root, "selection", memory=True, allow_jev=True,
+                                        jev_lessons=True, shared=True)
         args = dict(task="Fix the sum", files=["example.py"], action="implement")
         assert (await server.call_tool("inspect", args))[1]["model"] == "sol"
         assert (await server.call_tool("inspect", dict(args, model="terra")))[1]["model"] == "terra"
@@ -107,12 +117,12 @@ async def check_jev_lessons(root, state):
             usage=dict(input_tokens=1000, output_tokens=100),
             output=[dict(type="message", content=[dict(type="output_text", text=json.dumps(proposal))])])
         with closing(review.db_open()) as db:
-            for project,text,retired in [("pilot","A",None), ("pilot","B",None), ("pilot","C",None),
-                                         ("other","other project",None), ("pilot","obsolete","today"),
-                                         ("pilot","sk-proj-"+"x"*28,None)]:
+            for project,text,retired in [("selection","A",None), ("selection","B",None), ("selection","C",None),
+                                         ("other","other project",None), ("selection","obsolete","today"),
+                                         ("selection","sk-proj-"+"x"*28,None)]:
                 db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence,retired)
                               VALUES(?,'engineering',0,'fixture',?,'test','example',?)""",
-                           ("mcp:"+project,text,retired))
+                           ("cloud:"+project,text,retired))
 
         def respond(*answers):
             data = {"recommendation":{"choice":"sol","confidence":.9}}
@@ -144,7 +154,7 @@ async def check_jev_lessons(root, state):
             assert measured["model"] == result["model"] and measured["submitted"] == 1
             assert post.call_count == send.call_count == rank.call_count == 1
         with closing(review.db_open()) as db:
-            db.execute("UPDATE lessons SET retired='today' WHERE project='mcp:pilot' AND text='A'")
+            db.execute("UPDATE lessons SET retired='today' WHERE project='cloud:selection' AND text='A'")
         with patch("memory_semantic.embeddings",side_effect=FileNotFoundError):
             result = (await server.call_tool("delegate",args))[1]
             assert result["routing"]["retrieval"] == "unavailable"
@@ -162,8 +172,9 @@ async def check_execution(root, state):
     import review
     import review_mcp
     with patch.dict(os.environ, INFERTRIM_HOME=str(state)), patch.object(
-            review.e, "reviewer_key", return_value="fake"), patch.object(review.e, "send") as send:
-        server = review_mcp.build_server(root, "billing", limits=(100000000, 100000000, 100000000), memory=True)
+            review.e, "reviewer_key", return_value="fake"), patch.object(review.e, "send") as send, patch.object(
+            review.cloud, "request", side_effect=development_ledger):
+        server = review_mcp.build_server(root, "development", shared=True, memory=True)
         args = dict(role="develop", action="implement", files=["example.py"], task="Fix the sum")
         proposal = dict(summary="Proposed fix", assumptions=[], limitations="Not run",
                         checks=["Check total"], edits=[dict(source="example.py", before="5", after="6")])
@@ -178,8 +189,8 @@ async def check_execution(root, state):
             assert pending["unpriced"] == 1 and pending["estimated_net_savings_usd"] is None
             assert waiting["background"] and waiting["resume"] == waiting["id"]
             vault = state / "vault"
-            server = review_mcp.build_server(root, "billing", limits=(100000000,)*3, memory=True, vault=vault)
-            note = vault / "InferTrim-mcp-billing-memory.md"
+            server = review_mcp.build_server(root, "development", shared=True, memory=True, vault=vault)
+            note = vault / "InferTrim-cloud-development-memory.md"
             assert "Unverified candidates" not in note.read_text(encoding="utf8")
             request = dict(view="resume", id=waiting["resume"])
             result = (await server.call_tool("history", request))[1]
@@ -188,13 +199,6 @@ async def check_execution(root, state):
         send.return_value = completed
         assert result["spent_usd"] == .003 and result["candidate"] == proposal["lesson"]
         assert "lesson" not in result["result"]
-        with closing(review.db_open()) as db:
-            try:
-                review.check_limits(db, "mcp:billing", 1, (1, 300000, 300000))
-            except review.BudgetExceeded:
-                pass
-            else:
-                raise AssertionError("Resumed spend missing from budget")
         again = (await server.call_tool("delegate", dict(args, model="sol")))[1]
         assert again["reused"] and send.call_count == 1
         async def usage(server):
@@ -233,9 +237,7 @@ async def check_execution(root, state):
         plain = review_mcp.build_server(root, "billing")
         assert (await plain.call_tool("history", {"view": "memory"}))[1]["status"] == "disabled"
         assert (await plain.call_tool("inspect", args))[1]["lessons"] == 0
-        for limits in [(1,100000000,100000000),(100000000,1,100000000),(100000000,100000000,1)]:
-            limited = review_mcp.build_server(root, "billing", limits=limits)
-            assert (await limited.call_tool("delegate", args))[1]["status"] == "handoff"
+        assert (await plain.call_tool("delegate", args))[1]["status"] == "handoff"
         assert send.call_count == 1
         shared = review_mcp.build_server(root, "billing", shared=True)
         with patch.object(review.cloud, "request", return_value={"limit_usd": 0}) as remote:

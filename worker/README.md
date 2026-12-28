@@ -15,6 +15,12 @@ The test runs the TypeScript checks, starts a temporary Worker and D1 database, 
 
 ## Reservation recovery
 
+The client sends its expected reservation in integer accounting units.
+The Worker calculates the amount independently. If the two disagree,
+it returns HTTP 412 before writing a hold. Update the Worker first.
+Older clients that omit the expected amount still receive the server's
+calculation without this check. Existing holds remain subject to settlement.
+
 The budget groups the current cycle's open reservations by age. Holds at least
 24 hours old stay reserved until settlement. No scheduled job or schema
 change is required. The original client can replay settlement after checking
