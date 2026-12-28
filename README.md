@@ -1,5 +1,7 @@
 # InferTrim
 
+[![Awesome MCP Servers](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/paohenr1/infertrim)
+
 Estimate API costs before your coding agent sends a request. InferTrim is an
 open-source MCP server and Python CLI that routes tasks to models, enforces
 shared spending limits when connected to Cloudflare and recalls verified
