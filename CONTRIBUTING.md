@@ -62,6 +62,20 @@ Run `python -B -m unittest test_maintenance` locally. CI runs the same
 check for pilot files, imports, stale instructions and saved comparison
 outputs. Review the diff for experiments under other names.
 
+## Lint and review
+
+With Python 3.10+ and pip 25.1 or later, run these checks from the checkout.
+
+```sh
+python -m pip install --group lint
+ruff check .
+ruff check --select C901 --exit-zero .
+```
+
+CI blocks lint violations and reports complexity for review. Keyword-style
+`dict(...)` calls are allowed. The Worker runs compiler checks with its tests.
+Keep lint tools out of the installed application.
+
 ## Run the tests
 
 From the repository root with Python 3.10 or newer, run the following command.

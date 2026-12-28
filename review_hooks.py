@@ -150,9 +150,9 @@ def handle(db, project, event):
         prompt = event["prompt"]
         if len(review_memory.terms(prompt) - {'thank', 'thanks', 'you', 'please', 'okay', 'continue'}) < 2:
             return {}
-        if re.search(r"\b(?:you (?:missed|forgot|misread)|that (?:was|is) (?:incorrect|wrong))\b", prompt, re.I):
-            if review.first_notice(db, project, session, "correction"):
-                messages.append("Check the correction against the evidence before proposing any reusable lesson.")
+        if (re.search(r"\b(?:you (?:missed|forgot|misread)|that (?:was|is) (?:incorrect|wrong))\b", prompt, re.I)
+                and review.first_notice(db, project, session, "correction")):
+            messages.append("Check the correction against the evidence before proposing any reusable lesson.")
         receipt = {}
         if event.get("sync_lessons") and project.startswith("cloud:"):
             review.cloud.load_bank(db, project.removeprefix("cloud:"))

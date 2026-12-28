@@ -2,7 +2,8 @@
 from dataclasses import dataclass
 from decimal import Decimal
 import json
-from typing import Callable, NamedTuple
+from typing import NamedTuple
+from collections.abc import Callable
 import urllib.request
 
 UNIT = 100_000_000  # Integer accounting units per USD.
@@ -59,6 +60,7 @@ class ScopePolicy:
                 raise ValueError(f"Unknown model alias: {alias}")
 
 
+DEFAULT_POLICY = ScopePolicy()
 REVIEW_TYPES = ("financial", "qualification", "architecture")
 
 
@@ -67,7 +69,7 @@ class ModelUnavailable(ValueError):
 
 
 def review_route(decision: dict, review_type: str | None = None,
-                 policy: ScopePolicy = ScopePolicy(), *, action=None, history=(), allowed_models=None) -> dict:
+                 policy: ScopePolicy = DEFAULT_POLICY, *, action=None, history=(), allowed_models=None) -> dict:
     """Keep the original recommendation and apply mandatory review and history floors."""
     if not isinstance(decision, dict) or (review_type is not None and review_type not in REVIEW_TYPES):
         raise ValueError("Invalid routing decision or review type")

@@ -52,7 +52,7 @@ def obj(properties):
 
 TEXT = {"type": "string"}
 FINDING = obj({"severity": {"type": "string", "enum": ["high", "medium", "low"]},
-               **{k: TEXT for k in ("source", "quote", "issue", "impact", "correction")}})
+               **dict.fromkeys(("source", "quote", "issue", "impact", "correction"), TEXT)})
 SCHEMA = obj({"summary": TEXT, "limitations": TEXT, "lesson": TEXT,
               "findings": {"type": "array", "items": FINDING},
               "verified": {"type": "array", "items": {"type": "integer"}}})

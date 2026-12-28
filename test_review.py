@@ -544,11 +544,13 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(h["spent_usd"], .003)
 
     def test_failed_routing_visible(self):
-        with patch.object(review.e, "typesafe_key", return_value="fake"), \
-                patch.object(review.router, "classify", side_effect=TimeoutError("private detail")):
-            with self.assertRaises(TimeoutError):
-                self.command("code", "example.py", "--task", "Check addition",
-                             "--approve-jev")
+        with (
+            patch.object(review.e, 'typesafe_key', return_value='fake'),
+            patch.object(review.router, 'classify', side_effect=TimeoutError('private detail')),
+            self.assertRaises(TimeoutError),
+        ):
+            self.command("code", "example.py", "--task", "Check addition",
+                         "--approve-jev")
         record, = self.command("history")
         self.assertEqual((record["round"], record["status"]), (0, "routing_uncertain"))
         self.assertNotIn("private detail", encode(self.command("show", record["id"])))
@@ -703,7 +705,7 @@ class ReviewTest(unittest.TestCase):
                 self.execute(p, str((expected - 1) / 1e8), lambda _: self.fail("sent"))
             response = self.reply(payload)
             response["usage"]["output_tokens"] = limit
-            result = self.execute(p, "10", lambda _: response)
+            result = self.execute(p, "10", lambda _, response=response: response)
             self.assertEqual(result["spent_usd"], rate * (1000 + 5 * limit) / 1e8)
             response["usage"]["output_tokens"] += 1
             with self.assertRaises(ValueError):
@@ -860,7 +862,7 @@ class ReviewTest(unittest.TestCase):
             response["output"][0]["content"][0]["text"] = encode(dict(
                 summary="Already correct", assumptions=[], limitations="No changes needed",
                 edits=[], checks=["Check sum"]))
-            self.execute(p, transport=lambda _: response)
+            self.execute(p, transport=lambda _, response=response: response)
             self.assertTrue(self.command(*intelligent)["reused"])
             self.assertEqual(route.call_count, 1)
             with patch.dict(os.environ, INFERTRIM_JEV_MODELS="terra,sol"):
@@ -956,7 +958,7 @@ class ReviewTest(unittest.TestCase):
                             edits=[edit] if action == "implement" else [], checks=["Expect six"])
             response = self.reply(payload)
             response["output"][0]["content"][0]["text"] = encode(proposal)
-            result = self.execute(p, transport=lambda _: response)
+            result = self.execute(p, transport=lambda _, response=response: response)
             self.assertEqual(result["result"], proposal)
             self.assertEqual(self.file.read_text(), "total = 5")
             self.assertTrue(self.command(*args, action)["reused"])

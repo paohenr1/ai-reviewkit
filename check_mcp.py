@@ -38,15 +38,17 @@ async def check_route(root, state):
         case = json.loads(source.read_bytes())["cases"][0]
         del case["evidence"]
         data = json.dumps(dict(version=2, source="a"*64, cases=[case])).encode()
-        with patch.object(review.cloud, "request", return_value={"content":data.decode()}), \
-                patch.object(review.cloud, "notes", return_value=[]), patch.object(review.cloud, "publish"):
-            with patch("sys.argv", ["review.py", "--cloud", "shared", "memory", "enable",
-                                    hashlib.sha256(data).hexdigest()]):
-                db = review.db_open()
-                try:
-                    review.operate(db, root, review.cli())
-                finally:
-                    db.close()
+        with (
+            patch.object(review.cloud, 'request', return_value={'content': data.decode()}),
+            patch.object(review.cloud, 'notes', return_value=[]),
+            patch.object(review.cloud, 'publish'),
+            patch('sys.argv', ['review.py', '--cloud', 'shared', 'memory', 'enable', hashlib.sha256(data).hexdigest()]),
+        ):
+            db = review.db_open()
+            try:
+                review.operate(db, root, review.cli())
+            finally:
+                db.close()
         await server.call_tool("inspect", args)
         classify.assert_called_once_with("Trace interactions", api_key="fake", action=None)
         quote = (await server.call_tool("route", dict(task="Check totals",

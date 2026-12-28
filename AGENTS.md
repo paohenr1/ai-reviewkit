@@ -30,7 +30,7 @@ limitations in RESEARCH.md and rely on Git history for completed experiments.
 Every temporary component needs a concrete removal condition.
 
 Follow the [cleanup rules](CONTRIBUTING.md#retiring-experiments). Run the
-maintenance check before handoff. State what was removed and why any
+[lint checks](CONTRIBUTING.md#lint-and-review) and maintenance check before handoff. State what was removed and why any
 temporary work remains. Never infer obsolescence from age alone or delete
 private records, live data or another checkout's work as part of source cleanup.
 

@@ -16,7 +16,7 @@ ELIGIBLE = {"confirmed", "corrected"}
 
 
 def sections(text, group=False):
-    title, start, lines, anchors = "", 1, [], []
+    title, start, lines, anchors, labels = "", 1, [], [], []
     fence = None
     for number, line in enumerate(text.splitlines(), 1):
         if fence:

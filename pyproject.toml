@@ -44,6 +44,13 @@ stay off by default.
 · [Support](https://github.com/paohenr1/infertrim/discussions)
 """
 
+[dependency-groups]
+lint = ["ruff==0.14.10"]
+
+[tool.ruff.lint]
+select = ["F", "B", "SIM", "C4", "UP", "RET", "ERA"]
+ignore = ["C408"]
+
 [project.urls]
 Repository = "https://github.com/paohenr1/infertrim"
 Documentation = "https://github.com/paohenr1/infertrim/blob/main/GUIDE.md"

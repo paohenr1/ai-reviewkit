@@ -259,6 +259,7 @@ def existing_rule(db, project, text):
         (project, text, *origins)).fetchone()
     if saved:
         return dict(status="retired" if saved[1] or saved[2] == "deleted" else "duplicate", lesson=saved[0])
+    return None
 
 
 def propose(db, project, domain, text, origin=None):
@@ -554,7 +555,7 @@ def relevant(task, pool, ranker=None, *, useful=()):
         return {word[:-1] if len(word) > 4 and word.endswith("s") and not word.endswith("ss")
                 else word for word in review_memory.terms(text)}
 
-    query = words(task) - set("please can you fix implement continue thank okay now just help".split())
+    query = words(task) - {"please", "can", "you", "fix", "implement", "continue", "thank", "okay", "now", "just", "help"}
     if len(query) < 2 or not pool:
         return []
 
@@ -684,6 +685,7 @@ def matching_review(db, project, root, spec, checks):
                                  (project, old["id"])).fetchone()
             return dict(summary(old), reused=True, api_requests=0, new_cost_usd=0, candidate=pending[0] if pending else None,
                         result=item["result"], responses=latest(decision_history(old)))
+    return None
 
 
 def active_lessons(db, project, spec, checks):
@@ -752,7 +754,7 @@ def cleanup(db, project, days, *, apply=False):
         if project is None:
             policy = db.execute("SELECT days FROM retention WHERE last_run IS NOT date('now')").fetchone()
             if not policy:
-                return
+                return None
             days, = policy
             db.execute("UPDATE retention SET last_run=date('now')")
         if days < 7:
@@ -975,7 +977,6 @@ def operate(db, root, a, transport=None, *, project=None):
         review_type = getattr(a, "review_type", None)
         if review_type and not a.approve_jev:
             raise ValueError("--review-type requires --approve-jev")
-        # Use the offline default for file validation before calling Jev.
         spec = dict(role=a.cmd, model=a.model or router.DEFAULT_MODEL,
                     task=a.task, files=a.files, answer=getattr(a, "answer", None))
         if a.cmd == "develop":
@@ -1008,7 +1009,7 @@ def operate(db, root, a, transport=None, *, project=None):
                 review_type = "financial"
             action = spec.get("action")
             question = router.development_question(action) if action else router.SCOPE
-            rules = [router.JEV_MODEL, question, vars(router.ScopePolicy()), review_type]
+            rules = [router.JEV_MODEL, question, vars(router.DEFAULT_POLICY), review_type]
             allowed = jev_models()
             if allowed is not None:
                 rules.append(allowed)
@@ -1259,9 +1260,9 @@ def operate(db, root, a, transport=None, *, project=None):
         if "learning" in spec:
             text = result.pop("lesson", None)
             if (spec["learning"] and isinstance(text, str) and text.strip() and len(text) <= 600
-                    and not private_note(text) and not prior):
-                if propose(db, project, domain, text, r["id"])["status"] == "proposed":
-                    candidate = text.strip()
+                    and not private_note(text) and not prior
+                    and propose(db, project, domain, text, r["id"])["status"] == "proposed"):
+                candidate = text.strip()
         for n in dict.fromkeys(result.get("verified", [])):
             events.append(decision(n, "resolved", responses[str(n)]["reason"],
                                    datetime.now(timezone.utc).isoformat()))

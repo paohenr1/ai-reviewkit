@@ -21,6 +21,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
+      - name: Lint Python
+        if: matrix.python == '3.14'
+        run: |
+          python -m pip install --group lint
+          ruff check .
+          ruff check --select C901 --exit-zero .
       - run: python -B -m unittest discover
       - run: python -B review.py finance --task "Check revenue growth" --answer examples/answer.json examples/earnings.txt
       - name: Smoke test installed commands outside the checkout

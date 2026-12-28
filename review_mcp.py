@@ -181,7 +181,6 @@ def build_server(root: Path, project: str, shared=False, *, limits=None, memory=
                             review_type, cache, False, False, background)
             if draft.get("reused"):
                 return draft
-            # D1 atomically checks remaining funds at reservation, including concurrent holds.
             approval = (Decimal(str(cloud.request(project, "budget")["limit_usd"])) if shared
                         else Decimal(limits[0])/router.UNIT)
             if approval <= 0:
