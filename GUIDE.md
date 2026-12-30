@@ -4,8 +4,6 @@
 
 Run commands from the repository root unless a section specifies another directory.
 Replace uppercase placeholders with values from your own setup.
-The routing examples require InferTrim 0.2.0 or later. For PyPI 0.1.2, see the
-[released routing guide](https://github.com/paohenr1/infertrim/blob/139a0da53ec1091516bf6652713222e2c78e8529/GUIDE.md#choose-a-mode).
 
 | Task | Start here |
 | --- | --- |
@@ -55,7 +53,7 @@ relative paths require the checkout. To add another project, run
 `infertrim setup` in its folder. For hooks and cloud configuration,
 follow the checkout instructions below.
 
-Upgrade with `uv tool upgrade infertrim`. To uninstall, remove each
+See [upgrade instructions](#upgrade-shared-memory). To uninstall, remove each
 connection with `codex mcp remove SERVER_NAME`, then run
 `uv tool uninstall infertrim`. Your local history stays on disk.
 
@@ -185,22 +183,21 @@ This setting applies only to Jev. Explicit choices, the offline Sol default
 and previously approved requests keep their models. A changed list prevents
 reuse of results from a different routing policy.
 
-### Upgrade saved calls
+## Upgrade shared memory
 
-Remove `mode` from MCP calls and replace `--mode` in scripts.
+InferTrim 0.4.0 removes the `domain` argument from `learn` and `recall`.
+All verified lessons share one pool. Regression checks stay with their project.
 
-| Previous CLI | Current CLI | MCP arguments |
-| --- | --- | --- |
-| `--mode economy` | `--model terra` | `model="terra"` |
-| `--mode standard` | `--model sol` | `model="sol"` |
-| `--mode deep` | `--model astra` | `model="astra"` |
-| `--mode intelligent --approve-jev` | `--approve-jev` | Enable `--allow-jev` on the server. Omit `model` for `delegate` or pass `approve_jev=true` for `route` and `inspect`. |
-
-On a Jev-enabled server, omitting `model` on `delegate` authorizes a billable
-TypeSafe request for both development and independent reviews. This can
-incur a charge even if the OpenAI budget check later blocks submission.
-Without Jev, requests that previously defaulted to Astra for finance, project
-reviews, design or five or more files now use Sol. Specify Astra to keep it.
+1. Stop clients that use the same local history. If you run a shared
+   [Worker](worker/README.md#production-releases), deploy the matching version.
+2. Upgrade each device. For a uv tool installation, run
+   `uv tool upgrade infertrim`. For a source installation, update the checkout.
+   Remove `domain` from saved MCP calls and new [curated notes](#share-history-through-cloudflare).
+3. Restart the clients. The first open migrates local history. Keep older
+   clients away from the upgraded database.
+4. If you sync lessons, run `history(view="sync")` to retry queued submissions.
+   Run `recall` again before rating a lesson. Bank numbers now depend only on
+   text. Local edit numbers and existing verification records stay intact.
 
 ## Delegate through MCP
 
@@ -1114,11 +1111,8 @@ vectors stay on the device.
 Cloud collection selection and reviewed-note approval apply to the project.
 The existing notes API stores these decisions as fingerprints with no lesson
 text. A new device with the same project and memory grants loads the approved
-content during sync. To migrate, first sync outstanding feedback with the
-previous client. Then update every device, re-enable the selected D1 sets
-by digest and confirm the intended reviewed notes once per project. Verify
-a fresh cache before retiring any old device. Keep private evidence backups.
-Avoid mixing older clients with this protocol.
+content during sync. For an existing installation, follow the
+[shared memory upgrade steps](#upgrade-shared-memory).
 
 The manual `--cloud PROJECT lesson` command submits verified guidance and its
 evidence to that project. Use a local project for private lessons. Cloud
