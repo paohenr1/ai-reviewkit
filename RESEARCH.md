@@ -4,7 +4,47 @@ Measure the cost of finishing a task at the required quality. A cheaper
 first call can cost more after corrections. Track first-pass success and
 developer effort alongside API spend.
 
-## What we learned
+## Twenty Python repairs
+
+In December 2026, we compared one-shot repairs on 20 historical issues
+from 17 repositories in [VibeMemBench](https://huggingface.co/datasets/Tongyi-ConvAI/VibeMemBench/tree/11164976b4f920cdb0d0cd570ca572e49acea1e8).
+The choice of baseline matters. Compared with Sol, routing passed two
+more tasks and cost less. Compared with Astra, it passed one fewer.
+
+| Selection | Tasks passed | Estimated API total | Cost per pass |
+| --- | ---: | ---: | ---: |
+| Luna | 7/20 | $0.0317 | $0.0045 |
+| Terra | 12/20 | $0.2204 | $0.0184 |
+| Sol | 12/20 | $0.4066 | $0.0339 |
+| Astra | 15/20 | $1.4596 | $0.0973 |
+| Jev routing | 14/20 | $0.2866 | $0.0205 |
+
+We tested each issue in an isolated container. Four other candidates
+failed the setup or reference checks and were excluded before model calls.
+Each included case reproduced the failure and passed with the reference
+repair. Each model received the same issue and pre-change code, with
+medium reasoning effort and a 4,096-token output limit. We used the
+reference diff to locate files and center excerpts of long files. Models
+did not see the solution or grading patch. This measures editing with
+the relevant code supplied. It excludes file discovery.
+
+We counted a pass only if the selected test files ran successfully and
+the expected fixes and regression checks passed. Empty or unusable edits
+counted as failures. Jev selected Sol nine times, Terra eight times and
+Luna three times. We scored its choices using the corresponding model
+attempts. The routing total includes those attempts and Jev's decisions.
+
+Divide estimated token charges for all attempts under a policy by its
+passing task count. That gives a **79% lower cost per pass** for Jev
+than Astra in this sample. This excludes developer time, local compute
+and retries. It does not predict subscription savings.
+
+The sample is small. A repeat of the failed RDT repair passed without
+changing the prompt. A manually selected rule helped on one setuptools
+attempt, but automatic retrieval selected no lessons in the original
+20 tasks. These results do not establish a benefit from automatic memory.
+
+## Earlier comparisons
 
 These small December 2026 comparisons used earlier software and prices.
 The routing results measure the previous classifier. See the [guide](GUIDE.md#choose-a-model-or-jev)

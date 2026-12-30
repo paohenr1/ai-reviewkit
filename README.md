@@ -28,6 +28,17 @@ Expect `"alias": "sol"` and `"estimated_usd": 0.003`. This estimate uses the
 [bundled rates](infertrim_router.py). It reads no project files, creates no
 history and spends nothing. [Watch the offline demo](examples/offline-demo.gif).
 
+## What did routing save?
+
+On 20 historical Python repairs, Jev's choices passed **14 of 20** tasks
+at an estimated **$0.29** in API costs. Using Astra every time passed
+**15 of 20** at **$1.46**. The cheaper route missed one additional repair.
+Your results will depend on the tasks and the model you usually use.
+
+[![24-second demo comparing API spend and passing repairs](examples/repair-cost.gif)](RESEARCH.md#twenty-python-repairs)
+
+[See all four models, test criteria and limitations](RESEARCH.md#twenty-python-repairs).
+
 ## Choose who picks the model
 
 With InferTrim 0.2.0 or later, use `--model` to compare estimates offline.
