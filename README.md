@@ -41,7 +41,7 @@ Your results will depend on the tasks and the model you usually use.
 
 ## Choose who picks the model
 
-With InferTrim 0.2.0 or later, use `--model` to compare estimates offline.
+Use `--model` to compare estimates offline.
 
 ```sh
 infertrim route --model luna --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
@@ -52,8 +52,12 @@ Expect `"alias": "luna"` and `"estimated_usd": 0.00015`. The other choices are
 
 When you ask an agent to delegate, name a model to bypass Jev. If you leave
 the model out, a server with `--allow-jev` sends the task to TypeSafe for
-paid selection. Other servers use Sol. See [routing and upgrade instructions](GUIDE.md#choose-a-model-or-jev)
-for the changes since PyPI 0.1.2.
+paid selection. Other servers use Sol. See [model selection](GUIDE.md#choose-a-model-or-jev).
+
+## Upgrade shared memory
+
+InferTrim 0.4.0 removes lesson categories. If you sync lessons, [upgrade the
+Worker and all clients together](GUIDE.md#upgrade-shared-memory) before resuming sync.
 
 ## Connect Codex
 
