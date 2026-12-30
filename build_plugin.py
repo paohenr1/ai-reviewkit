@@ -30,7 +30,8 @@ def build(output, projects):
         servers[name] = dict(type="stdio", command=sys.executable, args=[
             "-B", str(ROOT / "review_mcp.py"), "--root", str(root), "--project-id", name, "--memory"])
     if servers:
-        import mcp  # Fail before writing if this interpreter lacks the server dependencies.
+        from importlib import import_module
+        import_module("mcp")
         home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
         if (home / "config.toml").exists():
             registered = review_hooks.read_config(home).get("mcp_servers", {})

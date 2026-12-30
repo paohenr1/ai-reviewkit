@@ -8,6 +8,20 @@ from infertrim_router import MODELS, review_route, UNIT, ScopePolicy, classify, 
 
 
 class RouterTests(unittest.TestCase):
+    def test_each_model_can_be_quoted_and_recommended(self):
+        from infertrim_router import development_question
+        criteria = development_question("implement")["criteria"]
+        self.assertEqual(set(criteria), set(MODELS))
+        for alias, model in MODELS.items():
+            with self.subTest(alias=alias):
+                quote = route("Fix the sum", model=alias, tokens=(1, model.max_output_tokens))
+                self.assertEqual(quote["model"], model.name)
+                self.assertGreater(quote["estimated_usd"], 0)
+                self.assertGreater(model.max_output_tokens, 0)
+                self.assertTrue(0 <= model.cache_read_percent <= 100)
+                self.assertTrue(model.capability.guidance.strip())
+                self.assertIn(model.capability.guidance, criteria[alias])
+
     @patch("urllib.request.build_opener")
     def test_lesson_choice_is_optional_but_all_answers_are_required(self, opener):
         post = opener.return_value.open
@@ -76,6 +90,12 @@ class RouterTests(unittest.TestCase):
         prices = questions["recommendation"]["criteria"]
         self.assertEqual({k:v.split(". ")[0] for k,v in prices.items()},
                          {"luna":"$0.1/$0.5", "terra":"$1/$5", "sol":"$2/$10", "astra":"$8/$40"})
+        self.assertEqual({k:v.split(". ")[1] for k,v in prices.items()},
+                         {"luna":"15.2%/25.2%", "terra":"53.3%/42.1%",
+                          "sol":"61.5%/44.4%", "astra":"68.2%/48.4%"})
+        instructions = questions["recommendation"]["instructions"]
+        self.assertIn("Terminal-Bench 4.1", instructions)
+        self.assertIn("FrontierCode-AA 2.0", instructions)
         with self.assertRaises(ValueError):
             classify("Fix the total", **options)
 

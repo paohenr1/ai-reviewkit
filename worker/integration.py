@@ -277,5 +277,22 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not cli("notes", project="two")
     copies = [x for x in cli("activity", "--include-d1")["catalog"] if x["text"] == "Check unit rounding"]
     assert len(copies) == 1 and copies[0]["status"] == "retired"
+    from infertrim_router import MODELS
+    before = cli("budget")
+    for alias, model in MODELS.items():
+        output = model.max_output_tokens
+        reserve = model.cost_units(16384 + 1000, output, long_context=True)
+        path = "reserve-output/" + review.e.fingerprint(alias)[:16]
+        body = dict(round=1, digest=review.e.fingerprint(alias), version=0, model=alias,
+                    role="develop", ceiling=500000000, max_output_tokens=output, bytes=1000)
+        try:
+            cloud.request("one", path, dict(body, expected_reserve=reserve + 1))
+        except cloud.ReservationConflict as exc:
+            assert "pricing changed" in str(exc)
+        else:
+            raise AssertionError(f"Accepted mismatched {alias} pricing")
+        assert cli("budget")["held_usd"] == before["held_usd"]
+        assert cloud.request("one", path, dict(body, expected_reserve=reserve)) == {"reserve": reserve}
+        before = cli("budget")
     print("Shared workflow passed")
     print("Verified D1 memory")

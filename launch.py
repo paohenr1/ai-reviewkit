@@ -14,7 +14,7 @@ def cli():
     if sys.argv[1:2] == ["mcp"]:
         del sys.argv[1]
         return mcp()
-    _run("review.py")
+    return _run("review.py")
 
 
 def mcp():

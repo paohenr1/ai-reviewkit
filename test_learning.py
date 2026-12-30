@@ -352,10 +352,12 @@ class Learning(unittest.TestCase):
         other = "b"*16
         key = self.propose()["id"]
         winner = cloud.feedback_note(other, 0, "engineering", self.lesson, "Original observation.")
-        with patch.object(cloud, "request", return_value={"duplicate": True}), patch.object(
-                cloud, "split_notes", side_effect=[({}, []), ({}, [])]):
-            with self.assertRaisesRegex(ValueError, "did not confirm"):
-                review.feedback(self.db, self.project, key, "verified", "Other result.", publish=True)
+        with (
+            patch.object(cloud, 'request', return_value={'duplicate': True}),
+            patch.object(cloud, 'split_notes', side_effect=[({}, []), ({}, [])]),
+            self.assertRaisesRegex(ValueError, 'did not confirm'),
+        ):
+            review.feedback(self.db, self.project, key, "verified", "Other result.", publish=True)
         self.assertEqual(review.project_lessons(self.db, self.project), [])
         with patch.object(cloud, "request", side_effect=AssertionError), patch.object(
                 cloud, "split_notes", return_value=({other: (0, winner)}, [])):
@@ -416,15 +418,19 @@ class Learning(unittest.TestCase):
         number = review.memory_activity(self.db, self.project)["active"][0]["number"]
         args = argparse.Namespace(cmd="retire", number=number)
         current = cloud.feedback_note(origin, 0, "engineering", self.lesson, "Changed one input.")
-        with patch.object(cloud, "split_notes", return_value=({origin: (0, current)}, [])), \
-                patch.object(cloud, "request", side_effect=OSError("offline")):
-            with self.assertRaises(OSError):
-                review_memory.change_lesson(self.db, self.project, args)
+        with (
+            patch.object(cloud, 'split_notes', return_value=({origin: (0, current)}, [])),
+            patch.object(cloud, 'request', side_effect=OSError('offline')),
+            self.assertRaises(OSError),
+        ):
+            review_memory.change_lesson(self.db, self.project, args)
         self.assertEqual(review.project_lessons(self.db, self.project), [self.lesson])
-        with patch.object(cloud, "split_notes", return_value=({origin: (2, current)}, [])), \
-                patch.object(cloud, "request", side_effect=AssertionError):
-            with self.assertRaisesRegex(ValueError, "Sync before editing"):
-                review_memory.change_lesson(self.db, self.project, args)
+        with (
+            patch.object(cloud, 'split_notes', return_value=({origin: (2, current)}, [])),
+            patch.object(cloud, 'request', side_effect=AssertionError),
+            self.assertRaisesRegex(ValueError, 'Sync before editing'),
+        ):
+            review_memory.change_lesson(self.db, self.project, args)
         self.assertEqual(review.project_lessons(self.db, self.project), [self.lesson])
 
     def test_enabling_sources_does_not_restore_legacy_retirements(self):

@@ -7,4 +7,5 @@
 ## Cleanup
 
 <!-- What became obsolete? Name removed code, tests and fixtures.
-For retained temporary work, give the condition for removal. -->
+Explain new dependencies and when temporary code can be removed.
+Use production paths in tests. Keep comments for non-obvious constraints. -->

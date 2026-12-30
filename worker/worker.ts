@@ -90,7 +90,6 @@ async function lessons(db: D1Database, project: string, key: string, pin?: strin
   return reply({content:row.body});
 }
 
-// Resolve decisions at their source. Only domain and check text leave this function.
 async function bank(db: D1Database, key: string, lifecycle: boolean) {
   if (!await db.prepare("SELECT 1 FROM bank_readers WHERE token_hash=?").bind(key).first())
     return invalid(403);
@@ -305,6 +304,7 @@ export default {
           || (role==="develop" && round!==1))
         return invalid();
       const reserve=rate*((bytes+16384)*2+10*output);
+      if ("expected_reserve" in body && body.expected_reserve!==reserve) return invalid(412);
       const [,result]=await DB.batch([
         DB.prepare("INSERT OR IGNORE INTO budgets(period,cap) SELECT ?,cap FROM budgets WHERE period='default'")
           .bind(period),

@@ -24,13 +24,13 @@ Coordinate before editing another computer's active branch.
 
 Trace the consumers of replaced behavior. Remove obsolete implementations,
 tests, fixtures, dependencies and instructions in the same change. Keep tests
-that protect current contracts or meaningful regressions. Move those tests
-off temporary fixtures before deleting a pilot. Record conclusions and
+that protect current contracts or meaningful regressions. Keep one-off studies
+and their tests outside the checkout. Record conclusions and
 limitations in RESEARCH.md and rely on Git history for completed experiments.
 Every temporary component needs a concrete removal condition.
 
-Follow the [pilot rules](CONTRIBUTING.md#retiring-experiments). Run the
-maintenance check before handoff. State what was removed and why any
+Follow the [cleanup rules](CONTRIBUTING.md#retiring-experiments). Run the
+[lint checks](CONTRIBUTING.md#lint-and-review) and maintenance check before handoff. State what was removed and why any
 temporary work remains. Never infer obsolescence from age alone or delete
 private records, live data or another checkout's work as part of source cleanup.
 

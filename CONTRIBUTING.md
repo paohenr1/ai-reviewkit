@@ -53,24 +53,28 @@ the repository's [agent instructions](AGENTS.md) in that local override.
 
 ## Retiring experiments
 
-Use a root-level Python file ending in `_pilot.py` for a temporary runner.
-Register it under **Active experiments** in [the plan](PROJECT_PLAN.md)
-with a specific decision that ends the experiment. Use the existing entries
-as examples. Name its tests by prefixing the runner name with `test_`.
-Keep runtime code and permanent tests independent of pilot imports.
+Keep one-off comparisons, their tests and saved outputs outside the
+checkout. When a finding changes product behavior, test the behavior
+through its normal entry point. Summarize publishable results and limits
+in [RESEARCH.md](RESEARCH.md). Remove obsolete code and fixtures together.
 
-Run `python -B -m unittest test_maintenance` locally. The existing GitHub
-test job runs it through discovery. It checks the pilot list, static Python
-imports, orphaned pilot tests and pilot filenames in Markdown. Document
-each retained JSONL replay under `examples/` in Markdown. The check flags
-missing files and unreferenced outputs without reading their data. It cannot
-decide whether a research question has been answered. Review that condition
-when changing an experiment or adopting its result.
+Run `python -B -m unittest test_maintenance` locally. CI runs the same
+check for pilot files, imports, stale instructions and saved comparison
+outputs. Review the diff for experiments under other names.
 
-When the condition is met, preserve the conclusion and its limitations,
-remove the runner, its entry and unused evidence, and update consumers.
-In the PR, identify removed work and explain any remaining temporary files.
-After merge, pull on each computer to remove tracked files there too.
+## Lint and review
+
+With Python 3.10+ and pip 25.1 or later, run these checks from the checkout.
+
+```sh
+python -m pip install --group lint
+ruff check .
+ruff check --select C901 --exit-zero .
+```
+
+CI blocks lint violations and reports complexity for review. Keyword-style
+`dict(...)` calls are allowed. The Worker runs compiler checks with its tests.
+Keep lint tools out of the installed application.
 
 ## Run the tests
 
@@ -95,8 +99,10 @@ After changing the MCP version in `pyproject.toml`, regenerate the Windows pins 
 
 ## Where to make a change
 
-- [review.py](review.py) handles commands, local history, spending approval, and verification.
-- [infertrim_router.py](infertrim_router.py) owns model selection, Jev requests and token rates. Keep rates aligned with [worker/worker.ts](worker/worker.ts) and check routing with [test_router.py](test_router.py).
+- [review.py](review.py) dispatches commands in `operate`. Start with `create_preview` for routing, `reserve_request` for holds and `complete_round` for usage and lesson capture.
+- [review_memory.py](review_memory.py) handles local case imports and collection checks. [memory_preview.py](memory_preview.py) previews documents using the cases already loaded by the caller.
+- [infertrim_router.py](infertrim_router.py) owns model selection, Jev requests and token rates. Keep rates aligned with [worker/worker.ts](worker/worker.ts). Run the [Worker tests](worker/README.md#test-locally) to check every model against the Python catalog and verify that a pricing mismatch leaves the budget unchanged.
+  When changing a model or score, verify the exact model ID and evaluation settings against the [published comparisons](RESEARCH.md#published-model-comparisons). Update the table, capability entry and `CATALOG_VERSION` together.
 - [engine.py](engine.py) selects sources, builds requests, calculates reservations and checks responses.
 - [test_review.py](test_review.py) exercises the workflow with synthetic inputs.
 

@@ -14,9 +14,9 @@ _BATCH_SIZE = 16
 def preload_before_stdio():
     from importlib.util import find_spec
     if find_spec("onnxruntime") and find_spec("tokenizers"):
-        import numpy
-        import onnxruntime
-        import tokenizers
+        from importlib import import_module
+        for module in ("numpy", "onnxruntime", "tokenizers"):
+            import_module(module)
 
 
 @cache

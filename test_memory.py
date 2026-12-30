@@ -57,24 +57,31 @@ class SemanticRuntime(unittest.TestCase):
 
         semantic._load_minilm.cache_clear()
         self.addCleanup(semantic._load_minilm.cache_clear)
-        with patch.dict(sys.modules, {"numpy": None}):
-            with self.assertRaisesRegex(ValueError, "optional"):
-                semantic.embeddings(["missing"])
+        with (
+            patch.dict(sys.modules, {'numpy': None}),
+            self.assertRaisesRegex(ValueError, 'optional'),
+        ):
+            semantic.embeddings(["missing"])
         try:
             import numpy as np
             import onnxruntime as ort
-            import tokenizers
+            from importlib import import_module
+            import_module("tokenizers")
         except ImportError:
             self.skipTest("Optional MiniLM dependencies unavailable")
-        with patch.object(Path, "read_bytes", return_value=b"corrupt"):
-            with self.assertRaisesRegex(ValueError, "Unexpected MiniLM asset"):
-                semantic.embeddings(["invalid"])
+        with (
+            patch.object(Path, 'read_bytes', return_value=b'corrupt'),
+            self.assertRaisesRegex(ValueError, 'Unexpected MiniLM asset'),
+        ):
+            semantic.embeddings(["invalid"])
         folder = Path.home() / ".cache/infertrim/minilm"
         if not all((folder / name).is_file() for name in ("tokenizer.json","model_quint8_avx2.onnx")):
             self.skipTest("Optional MiniLM assets unavailable")
-        with patch.object(ort, "InferenceSession", side_effect=RuntimeError("failed session")):
-            with self.assertRaisesRegex(RuntimeError, "failed session"):
-                semantic.embeddings(["failed"])
+        with (
+            patch.object(ort, 'InferenceSession', side_effect=RuntimeError('failed session')),
+            self.assertRaisesRegex(RuntimeError, 'failed session'),
+        ):
+            semantic.embeddings(["failed"])
         texts = ["Cancel a ticket", "Export tabular data", "Restore drafts", "Start the pump"]
         barrier = Barrier(len(texts))
         def query(text):
@@ -86,7 +93,7 @@ class SemanticRuntime(unittest.TestCase):
             expected = semantic.embeddings(texts)
             self.assertEqual(load.call_count, 1)
         self.assertFalse(np.allclose(expected[0], expected[1]))
-        for text, vector in zip(texts, actual):
+        for text, vector in zip(texts, actual, strict=True):
             np.testing.assert_allclose(vector, semantic.embeddings([text])[0], atol=1e-6)
 
 
@@ -228,6 +235,7 @@ class LocalMemory(unittest.TestCase):
             self.assertEqual(p.returncode, int(fail), p.stderr)
             if not fail:
                 return json.loads(p.stdout)
+            return None
         before = set(self.root.iterdir())
         original = run([lesson])
         self.assertEqual(original["lessons"][0]["status"], "unresolved")

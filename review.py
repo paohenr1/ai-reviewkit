@@ -205,26 +205,6 @@ def usage_summary(r):
     return dict(**tokens, cache_savings_usd=savings / UNIT)
 
 
-class BudgetExceeded(ValueError):
-    pass
-
-
-def check_limits(db, project, reserve, limits):
-    # Called under BEGIN IMMEDIATE, before saving the in-flight reservation.
-    per_task, daily, monthly = limits
-    day, month = db.execute("""
-        WITH usage AS (
-          SELECT json_extract(j.value,'$.started') AS started,
-            coalesce(json_extract(j.value,'$.cost'),json_extract(j.value,'$.reserve')) AS units
-          FROM reviews r, json_each(r.body,'$.rounds') j WHERE r.project=?
-        )
-        SELECT coalesce(sum(units) FILTER(WHERE date(started)=date('now')),0),coalesce(sum(units),0)
-        FROM usage WHERE substr(started,1,7)=strftime('%Y-%m','now')
-    """,(project,)).fetchone()
-    if reserve > min(per_task, daily-day, monthly-month):
-        raise BudgetExceeded("Reservation exceeds the remaining project budget")
-
-
 def private_note(text):
     return e.sensitive(text) or re.search(
         r"\b(?:bearer\s+\S+|(?:api[_-]?key|password|secret|token)\s*[:=]\s*\S+|gh[pousr]_[A-Za-z0-9]{20,})",
@@ -259,6 +239,7 @@ def existing_rule(db, project, text):
         (project, text, *origins)).fetchone()
     if saved:
         return dict(status="retired" if saved[1] or saved[2] == "deleted" else "duplicate", lesson=saved[0])
+    return None
 
 
 def propose(db, project, domain, text, origin=None):
@@ -524,7 +505,7 @@ def write_snapshot(report, vault):
 
 
 class LessonRoutingError(Exception):
-    """The prototype cannot safely proceed with this delegation."""
+    pass
 
 
 def lesson_ids(db, project, legacy_domain=None):
@@ -554,7 +535,7 @@ def relevant(task, pool, ranker=None, *, useful=()):
         return {word[:-1] if len(word) > 4 and word.endswith("s") and not word.endswith("ss")
                 else word for word in review_memory.terms(text)}
 
-    query = words(task) - set("please can you fix implement continue thank okay now just help".split())
+    query = words(task) - {"please", "can", "you", "fix", "implement", "continue", "thank", "okay", "now", "just", "help"}
     if len(query) < 2 or not pool:
         return []
 
@@ -603,8 +584,9 @@ def recall(db, project, task, domain, ranker=None, session=None, *, track=True, 
             scope = "all" if domain == "engineering" else "guidance"
             max_id, = db.execute("SELECT coalesce(max(id),0) FROM lessons").fetchone()
             session_hash = e.fingerprint([project, session]) if session else None
+            pool_digest = e.fingerprint(ids)
             db.executemany("""INSERT INTO recall_results(project,lookup,domain,lesson_id,max_lesson_id,session_hash,pool_digest)
-                              VALUES(?,?,?,?,?,?,?)""", [(project,lookup,scope,n,max_id,session_hash,e.fingerprint(ids))
+                              VALUES(?,?,?,?,?,?,?)""", [(project,lookup,scope,n,max_id,session_hash,pool_digest)
                                                         for n in numbers or [0]])
             receipt.update(lookup=lookup, lesson_numbers=numbers)
         if selected and track:
@@ -684,6 +666,7 @@ def matching_review(db, project, root, spec, checks):
                                  (project, old["id"])).fetchone()
             return dict(summary(old), reused=True, api_requests=0, new_cost_usd=0, candidate=pending[0] if pending else None,
                         result=item["result"], responses=latest(decision_history(old)))
+    return None
 
 
 def active_lessons(db, project, spec, checks):
@@ -695,23 +678,21 @@ def active_lessons(db, project, spec, checks):
         if e.fingerprint(pool) != spec["lesson_pool"]:
             raise LessonRoutingError("Project lessons changed. Prepare a new request.")
         selected = spec.get("selected_lesson")
-        choice = next((text for text in pool if e.fingerprint(text) == selected), None)
-        rows = [(ids[choice], choice)] if choice else []
-    else:
-        rows = db.execute("""SELECT CASE WHEN project=? THEN id END,text FROM available_lessons
-            WHERE domain IN ('engineering','finance') AND retired IS NULL AND (shared=1 OR project=?)
-            ORDER BY id DESC""", (project, project)).fetchall()
-    selected = {}
+        choice = next((text for text in pool if e.fingerprint(text) == selected), None) if selected else None
+        chosen = {choice: ids[choice]} if choice else {}
+        chosen.update(checks)
+        return list(chosen), [num for num in chosen.values() if num is not None]
+
+    rows = db.execute("""SELECT CASE WHEN project=? THEN id END,text FROM available_lessons
+        WHERE domain IN ('engineering','finance') AND retired IS NULL AND (shared=1 OR project=?)
+        ORDER BY id DESC""", (project, project))
+    ids = {}
     for num, text in rows:
-        selected.setdefault(text, num)
-    if "lesson_pool" not in spec:
-        pool = sorted(text for text in selected if text.strip() and len(text) <= 600 and not e.sensitive(text))
-        choices = relevant(spec["task"][:4000], pool)
-        selected.update(checks)
-        texts = combine_lessons(checks, choices)
-        return texts, [selected[text] for text in texts if selected[text] is not None]
-    selected.update(checks)
-    return list(selected), [num for num in selected.values() if num is not None]
+        ids.setdefault(text, num)
+    pool = sorted(text for text in ids if text.strip() and len(text) <= 600 and not e.sensitive(text))
+    texts = combine_lessons(checks, relevant(spec["task"][:4000], pool))
+    ids.update(checks)
+    return texts, [ids[text] for text in texts if ids[text] is not None]
 
 
 def summary(r):
@@ -752,7 +733,7 @@ def cleanup(db, project, days, *, apply=False):
         if project is None:
             policy = db.execute("SELECT days FROM retention WHERE last_run IS NOT date('now')").fetchone()
             if not policy:
-                return
+                return None
             days, = policy
             db.execute("UPDATE retention SET last_run=date('now')")
         if days < 7:
@@ -864,6 +845,220 @@ def recover_settlements(db, project):
         print(f"Settlement recovery deferred: {exc}", file=sys.stderr)
 
 
+def configure_retention(db, a):
+    if getattr(a, "cloud", None) or getattr(a, "mcp_project", None):
+        raise ValueError("Automatic cleanup applies to this database. Omit the project ID.")
+    if a.automatic == "off":
+        db.execute("DELETE FROM retention")
+        return dict(automatic=False)
+    if a.days < 7:
+        raise ValueError("Keep at least seven days for activity reporting")
+    db.execute("""INSERT INTO retention(id,days) VALUES(1,?)
+                  ON CONFLICT(id) DO UPDATE SET days=excluded.days,last_run=NULL
+                  WHERE days!=excluded.days""", (a.days,))
+    return dict(automatic=True, days=a.days, scope="local database")
+
+
+def cloud_command(db, project, shared, a):
+    if a.cmd == "publish-note":
+        note = json.loads(a.path.read_text(encoding="utf-8-sig"))
+        if not isinstance(note, dict) or set(note) != {"summary","domain","evidence","lessons"}:
+            raise ValueError("Expected a curated note with summary, domain, evidence and lessons")
+        if not isinstance(note["lessons"], list) or not all(isinstance(v, str) and v.strip() and len(v) <= 1200
+                for v in [note["summary"],note["evidence"],*note["lessons"]]):
+            raise ValueError("Invalid note text")
+        for lesson in note["lessons"]:
+            check_observation(db, project, lesson, note["evidence"])
+        return cloud.request(shared, "notes/" + e.fingerprint(note)[:16], note)
+    if a.cmd in ("notes", "import-note"):
+        notes = cloud.notes(shared)
+        if a.cmd == "notes":
+            return notes
+        item = next((row for row in notes if row["id"] == a.id and row["confirm"] == a.confirm), None)
+        if not item:
+            raise ValueError("Inspect notes and confirm the full fingerprint")
+        note = item["note"]
+        if cloud.sync_tag(note) or not note["lessons"]:
+            raise ValueError("Use lesson sync for internal records")
+        cloud.record(shared, "note-" + a.id, a.confirm, cloud.decisions(notes))
+        db.execute("BEGIN IMMEDIATE")
+        count = cloud.cache_note(db, project, item)
+        db.commit()
+        return dict(imported=count)
+    if a.cmd in ("history", "budget", "report"):
+        return cloud.request(shared, a.cmd)
+    if a.cmd == "export":
+        return cloud.export(shared, a.path)
+    rec = cloud.show(shared, a.id)
+    if a.cmd == "outcomes":
+        local = db.execute("SELECT body FROM reviews WHERE project=? AND id=?", (project, a.id)).fetchone()
+        if local:
+            rec["spec"] = json.loads(local[0])["spec"]
+        return outcome_report(db, project, rec)
+    trail = rec["decision_history"]
+    if a.cmd == "show":
+        return dict(rec, responses=latest(trail))
+    if len(rec["rounds"]) != 1:
+        raise ValueError("Verification already submitted")
+    if latest(trail).get(str(a.number)) != dict(status=a.status, reason=a.reason):
+        trail.append(cloud.request(shared, "respond/" + a.id, dict(
+            version=len(trail), finding=a.number, status=a.status, reason=a.reason)))
+    return latest(trail)
+
+
+def save_review(db, project, r):
+    db.execute("INSERT INTO reviews(id,project,body) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+               (r["id"], project, e.encode(r)))
+    db.commit()
+
+
+def record_lesson(db, project, shared, a, r, domain):
+    if r["rounds"][-1]["status"] != "complete" or not a.evidence.strip() or not a.text.strip():
+        raise ValueError("Record verification evidence for a completed review")
+    if project.casefold() in a.text.casefold() or "sk-proj-" in a.text:
+        raise ValueError("Remove private details")
+    if shared:
+        if a.shared:
+            raise ValueError("Cloud lessons belong to one project. Omit --shared.")
+        candidate = propose(db, project, domain, a.text)
+        if "id" not in candidate:
+            return candidate
+        db.commit()
+        return feedback(db, project, candidate["id"], "verified", a.evidence, publish=True)
+    check_observation(db, project, a.text, a.evidence)
+    number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
+                         VALUES(?,?,?,?,?,?,?)""",
+                        (project,domain,a.shared,r["id"],a.text,a.basis,a.evidence)).lastrowid
+    db.commit()
+    return {"lesson": number, "shared": a.shared, "basis": a.basis}
+
+
+def review_spec(a):
+    if not a.task.strip():
+        raise ValueError("Provide a review question")
+    if a.model is not None and a.approve_jev:
+        raise ValueError("Choose a model or Jev, not both")
+    review_type = getattr(a, "review_type", None)
+    if review_type and not a.approve_jev:
+        raise ValueError("--review-type requires --approve-jev")
+    spec = dict(role=a.cmd, model=a.model or router.DEFAULT_MODEL,
+                task=a.task, files=a.files, answer=getattr(a, "answer", None))
+    if a.cmd == "develop":
+        if a.action not in router.ACTIONS:
+            raise ValueError("Choose a development action")
+        spec["action"] = a.action
+    spec["background"] = getattr(a, "background", False)
+    spec["cache"] = getattr(a, "cache", False)
+    if spec["cache"]:
+        spec["source_prefix"] = True
+    spec["blind"] = getattr(a, "blind", False)
+    if hasattr(a, "learning"):
+        spec["learning"] = a.learning and not spec["blind"]
+        # Reconstruct pre-upgrade payloads unchanged when resuming paid requests.
+        if spec["learning"]:
+            spec["lesson_prompt"] = "decision-v2"
+    return spec, review_type
+
+
+def save_preview(db, project, root, r, checks, lessons, prior=None):
+    spec = r["spec"]
+    payload, _, reserve = e.prepare(root, spec, lessons, prior)
+    digest = e.fingerprint(payload)
+    r["rounds"].append(dict(status="pending", digest=digest, reserve=reserve))
+    save_review(db, project, r)
+    return dict(summary(r), checks=list(checks), files=spec["files"], answer=spec["answer"], lessons=len(lessons),
+                confirm=digest, api_requests=int(prior is None and "routing" in spec))
+
+
+def current_checks(db, project, spec):
+    memory, checks = review_memory.select(db, project, spec)
+    if spec.get("memory") != memory:
+        raise ValueError("Review memory changed. Prepare a new review.")
+    return checks
+
+
+def create_preview(db, project, root, a):
+    spec, review_type = review_spec(a)
+    spec["memory"], checks = review_memory.select(db, project, spec)
+    combined = (getattr(a, "lesson_ranker", None) is not None and a.cmd == "develop"
+                and a.approve_jev and spec.get("learning"))
+    candidates = []
+    if combined:
+        pool = project_lessons(db, project)
+        spec["lesson_pool"] = e.fingerprint(pool)
+        lessons = list(checks)
+    else:
+        lessons, _ = active_lessons(db, project, spec, checks)
+    fresh = spec["blind"] or getattr(a, "fresh", False)
+    if a.approve_jev:
+        if a.cmd == "finance" and not review_type:
+            review_type = "financial"
+        action = spec.get("action")
+        question = router.development_question(action) if action else router.SCOPE
+        rules = [router.JEV_MODEL, question, vars(router.DEFAULT_POLICY), review_type]
+        allowed = jev_models()
+        if allowed is not None:
+            rules.append(allowed)
+        if combined:
+            rules.extend(["minilm-top3-v1", router.LESSON_MATCH, spec["lesson_pool"]])
+        spec["policy"] = e.fingerprint(rules)
+    if not fresh:
+        match = matching_review(db, project, root, spec, checks)
+        if match:
+            db.commit()
+            return match
+    r = dict(id=uuid.uuid4().hex[:16], spec=spec, rounds=[], decision_history=[],
+             fresh=fresh)
+    if a.approve_jev:
+        e.prepare(root, spec, lessons)
+        if combined:
+            db.commit()
+            candidates, method = a.lesson_ranker.shortlist(a.task, pool, spec["lesson_pool"])
+            db.execute("BEGIN IMMEDIATE")
+            if project_lessons(db, project) != pool:
+                raise LessonRoutingError("Project lessons changed during selection.")
+        try:
+            jev_key = e.typesafe_key()
+        except (OSError, ValueError) as exc:
+            if combined:
+                raise LessonRoutingError("TypeSafe is unavailable. Continue locally.") from exc
+            raise
+        r["routing_attempt"] = dict(status="routing_in_flight", at=datetime.now(timezone.utc).isoformat())
+        save_review(db, project, r)  # Commit the attempt before releasing the DB lock for the network call.
+        try:
+            options = {"lessons": candidates} if candidates else {}
+            decision_data = router.classify(a.task, api_key=jev_key, action=action, **options)
+            if combined:
+                index = decision_data.get("lesson_index")
+                decision_data.update(retrieval=method, candidates=len(candidates))
+                if index is not None:
+                    spec["selected_lesson"] = e.fingerprint(candidates[index])
+            memory = spec["memory"] or {}
+            risks = () if memory.get("method") == "semantic" else memory.get("categories", ())
+            route = router.review_route(decision_data, review_type, action=action, history=risks,
+                                        allowed_models=allowed)
+        except router.ModelUnavailable as exc:
+            r["spec"] = dict(role=a.cmd, action=action, model=None, routing=decision_data)
+            r["routing_attempt"].update(status="routing_blocked", error=str(exc))
+            save_review(db, project, r)
+            raise
+        except Exception as exc:
+            r["routing_attempt"].update(status="routing_uncertain", error=type(exc).__name__)
+            save_review(db, project, r)
+            if combined:
+                raise LessonRoutingError("Classification failed. Check TypeSafe usage before retrying.") from exc
+            raise
+        spec["routing"] = route
+        spec["model"] = route["reviewer"]
+        r["routing_attempt"]["status"] = "routed"
+        save_review(db, project, r)
+        db.execute("BEGIN IMMEDIATE")
+        checks = current_checks(db, project, spec)
+        lessons, _ = active_lessons(db, project, spec, checks)
+    spec["max_output_tokens"] = router.MODELS[spec["model"]].max_output_tokens
+    return save_preview(db, project, root, r, checks, lessons)
+
+
 def operate(db, root, a, transport=None, *, project=None):
     project = project or str(root)
     shared = getattr(a, "cloud", None)
@@ -871,85 +1066,26 @@ def operate(db, root, a, transport=None, *, project=None):
         if shared:
             raise ValueError("Use --cloud alone for shared MCP projects")
         project = "mcp:" + a.mcp_project
+    if shared:
+        project = "cloud:" + shared
     if a.cmd == "cleanup":
         if a.automatic:
-            if shared or getattr(a, "mcp_project", None):
-                raise ValueError("Automatic cleanup applies to this database. Omit the project ID.")
-            if a.automatic == "off":
-                db.execute("DELETE FROM retention")
-                return dict(automatic=False)
-            if a.days < 7:
-                raise ValueError("Keep at least seven days for activity reporting")
-            db.execute("""INSERT INTO retention(id,days) VALUES(1,?)
-                          ON CONFLICT(id) DO UPDATE SET days=excluded.days,last_run=NULL
-                          WHERE days!=excluded.days""", (a.days,))
-            return dict(automatic=True, days=a.days, scope="local database")
-        return cleanup(db, "cloud:" + shared if shared else project, a.days, apply=a.apply)
+            return configure_retention(db, a)
+        return cleanup(db, project, a.days, apply=a.apply)
     if a.cmd == "memory":
-        return review_memory.activation(db, "cloud:" + shared if shared else project, a)
+        return review_memory.activation(db, project, a)
     if a.cmd == "activity" and getattr(a, "include_d1", False):
         if not shared:
             raise ValueError("Use --cloud PROJECT to read D1")
         catalog = cloud.catalog(shared)
         db.execute("BEGIN IMMEDIATE")
-        return dict(memory_activity(db, "cloud:" + shared), catalog=catalog)
-    if shared:
-        project = "cloud:" + shared
-        if a.cmd == "publish-note":
-            note = json.loads(a.path.read_text(encoding="utf-8-sig"))
-            if not isinstance(note, dict) or set(note) != {"summary","domain","evidence","lessons"}:
-                raise ValueError("Expected a curated note with summary, domain, evidence and lessons")
-            if not isinstance(note["lessons"], list) or not all(isinstance(v, str) and v.strip() and len(v) <= 1200
-                    for v in [note["summary"],note["evidence"],*note["lessons"]]):
-                raise ValueError("Invalid note text")
-            for lesson in note["lessons"]:
-                check_observation(db, project, lesson, note["evidence"])
-            return cloud.request(shared, "notes/" + e.fingerprint(note)[:16], note)
-        if a.cmd in ("notes", "import-note"):
-            notes = cloud.notes(shared)
-            if a.cmd == "notes":
-                return notes
-            item = next((row for row in notes if row["id"] == a.id and row["confirm"] == a.confirm), None)
-            if not item:
-                raise ValueError("Inspect notes and confirm the full fingerprint")
-            note = item["note"]
-            if cloud.sync_tag(note) or not note["lessons"]:
-                raise ValueError("Use lesson sync for internal records")
-            cloud.record(shared, "note-" + a.id, a.confirm, cloud.decisions(notes))
-            db.execute("BEGIN IMMEDIATE")
-            count = cloud.cache_note(db, project, item)
-            db.commit()
-            return dict(imported=count)
-        if a.cmd in ("history", "budget", "report"):
-            return cloud.request(shared, a.cmd)
-        if a.cmd == "export":
-            return cloud.export(shared, a.path)
-        if a.cmd == "outcomes":
-            remote = cloud.show(shared, a.id)
-            local = db.execute("SELECT body FROM reviews WHERE project=? AND id=?", (project, a.id)).fetchone()
-            if local:
-                remote["spec"] = json.loads(local[0])["spec"]
-            return outcome_report(db, project, remote)
-        if a.cmd in ("show", "respond"):
-            rec = cloud.show(shared, a.id)
-            trail = rec["decision_history"]
-            if a.cmd == "respond":
-                if len(rec["rounds"]) != 1:
-                    raise ValueError("Verification already submitted")
-                if latest(trail).get(str(a.number)) != dict(status=a.status, reason=a.reason):
-                    trail.append(cloud.request(shared, "respond/" + a.id, dict(
-                        version=len(trail), finding=a.number, status=a.status, reason=a.reason)))
-                return latest(trail)
-            return dict(rec, responses=latest(trail))
-    elif a.cmd in ("sync", "export", "budget", "report", "notes", "publish-note", "import-note"):
+        return dict(memory_activity(db, project), catalog=catalog)
+    cloud_only = ("export", "budget", "report", "notes", "publish-note", "import-note")
+    if not shared and a.cmd in (*cloud_only, "sync"):
         raise ValueError("Use --cloud PROJECT for this operation")
-    creating_review = a.cmd in e.ROLES
+    if shared and a.cmd in (*cloud_only, "history", "show", "respond", "outcomes"):
+        return cloud_command(db, project, shared, a)
     db.execute("BEGIN IMMEDIATE")
-
-    def save():
-        db.execute("INSERT INTO reviews(id,project,body) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
-                   (r["id"], project, e.encode(r)))
-        db.commit()
 
     if a.cmd == "activity":
         return memory_activity(db, project)
@@ -967,113 +1103,18 @@ def operate(db, root, a, transport=None, *, project=None):
         db.commit()
         return result
 
-    if creating_review:
-        if not a.task.strip():
-            raise ValueError("Provide a review question")
-        if a.model is not None and a.approve_jev:
-            raise ValueError("Choose a model or Jev, not both")
-        review_type = getattr(a, "review_type", None)
-        if review_type and not a.approve_jev:
-            raise ValueError("--review-type requires --approve-jev")
-        # Use the offline default for file validation before calling Jev.
-        spec = dict(role=a.cmd, model=a.model or router.DEFAULT_MODEL,
-                    task=a.task, files=a.files, answer=getattr(a, "answer", None))
-        if a.cmd == "develop":
-            if a.action not in router.ACTIONS:
-                raise ValueError("Choose a development action")
-            spec["action"] = a.action
-        spec["background"] = getattr(a, "background", False)
-        spec["cache"] = getattr(a, "cache", False)
-        if spec["cache"]:
-            spec["source_prefix"] = True
-        spec["blind"] = getattr(a, "blind", False)
-        if hasattr(a, "learning"):
-            spec["learning"] = a.learning and not spec["blind"]
-            # Reconstruct pre-upgrade payloads unchanged when resuming paid requests.
-            if spec["learning"]:
-                spec["lesson_prompt"] = "decision-v2"
-        spec["memory"], checks = review_memory.select(db, project, spec)
-        combined = (getattr(a, "lesson_ranker", None) is not None and a.cmd == "develop"
-                    and a.approve_jev and spec.get("learning"))
-        candidates = []
-        if combined:
-            pool = project_lessons(db, project)
-            spec["lesson_pool"] = e.fingerprint(pool)
-            lessons = list(checks)
-        else:
-            lessons, _ = active_lessons(db, project, spec, checks)
-        fresh = spec["blind"] or getattr(a, "fresh", False)
-        if a.approve_jev:
-            if a.cmd == "finance" and not review_type:
-                review_type = "financial"
-            action = spec.get("action")
-            question = router.development_question(action) if action else router.SCOPE
-            rules = [router.JEV_MODEL, question, vars(router.ScopePolicy()), review_type]
-            allowed = jev_models()
-            if allowed is not None:
-                rules.append(allowed)
-            if combined:
-                rules.extend(["minilm-top3-v1", router.LESSON_MATCH, spec["lesson_pool"]])
-            spec["policy"] = e.fingerprint(rules)
-        if not fresh:
-            match = matching_review(db, project, root, spec, checks)
-            if match:
-                db.commit()
-                return match
-        r = dict(id=uuid.uuid4().hex[:16], spec=spec, rounds=[], decision_history=[],
-                 fresh=fresh)
-        if a.approve_jev:
-            e.prepare(root, spec, lessons)
-            if combined:
-                db.commit()
-                candidates, method = a.lesson_ranker.shortlist(a.task, pool, spec["lesson_pool"])
-                db.execute("BEGIN IMMEDIATE")
-                if project_lessons(db, project) != pool:
-                    raise LessonRoutingError("Project lessons changed during selection.")
-            try:
-                jev_key = e.typesafe_key()
-            except (OSError, ValueError) as exc:
-                if combined:
-                    raise LessonRoutingError("TypeSafe is unavailable. Continue locally.") from exc
-                raise
-            r["routing_attempt"] = dict(status="routing_in_flight", at=datetime.now(timezone.utc).isoformat())
-            save()  # Commit the attempt before releasing the DB lock for the network call.
-            try:
-                options = {"lessons": candidates} if candidates else {}
-                decision_data = router.classify(a.task, api_key=jev_key, action=action, **options)
-                if combined:
-                    index = decision_data.get("lesson_index")
-                    decision_data.update(retrieval=method, candidates=len(candidates))
-                    if index is not None:
-                        spec["selected_lesson"] = e.fingerprint(candidates[index])
-                memory = spec["memory"] or {}
-                risks = () if memory.get("method") == "semantic" else memory.get("categories", ())
-                route = router.review_route(decision_data, review_type, action=action, history=risks,
-                                            allowed_models=allowed)
-            except router.ModelUnavailable as exc:
-                r["spec"] = dict(role=a.cmd, action=action, model=None, routing=decision_data)
-                r["routing_attempt"].update(status="routing_blocked", error=str(exc))
-                save()
-                raise
-            except Exception as exc:
-                r["routing_attempt"].update(status="routing_uncertain", error=type(exc).__name__)
-                save()
-                if combined:
-                    raise LessonRoutingError("Classification failed. Check TypeSafe usage before retrying.") from exc
-                raise
-            spec["routing"] = route
-            spec["model"] = route["reviewer"]
-            r["routing_attempt"]["status"] = "routed"
-            save()
-            db.execute("BEGIN IMMEDIATE")
-        spec["max_output_tokens"] = e.OUTPUT[spec["model"]]
-    else:
-        row = db.execute("SELECT body FROM reviews WHERE id=? AND project=?", (a.id, project)).fetchone()
-        if not row:
-            raise ValueError("Unknown review for this project")
-        r = json.loads(row[0])
-        spec = r["spec"]
-    domain = "finance" if spec["role"] == "finance" else "engineering"
+    if a.cmd in e.ROLES:
+        return create_preview(db, project, root, a)
+    return saved_review(db, project, root, a, transport)
+
+
+def saved_review(db, project, root, a, transport):
+    shared = getattr(a, "cloud", None)
+    row = db.execute("SELECT body FROM reviews WHERE id=? AND project=?", (a.id, project)).fetchone()
+    if not row:
+        raise ValueError("Unknown review for this project")
+    r = json.loads(row[0])
+    spec = r["spec"]
     if a.cmd == "sync":
         db.commit()
         return settle_review(db, shared, r)
@@ -1086,7 +1127,7 @@ def operate(db, root, a, transport=None, *, project=None):
         return dict(r, responses=latest(events))
     if r.get("compacted") and a.cmd in ("resume", "payload", "run"):
         raise ValueError("Proposal expired. Accounting history is still available.")
-    if not creating_review and not r["rounds"]:
+    if not r["rounds"]:
         raise ValueError("Routing attempt has no review preview. Check TypeSafe usage before retrying.")
     if a.cmd == "resume" and r["rounds"][-1]["status"] == "complete":
         return dict(summary(r), result=r["rounds"][-1]["result"], responses=latest(events))
@@ -1094,29 +1135,15 @@ def operate(db, root, a, transport=None, *, project=None):
         return outcome_report(db, project, r)
     if spec.get("blind") and a.cmd in ("lesson", "verify"):
         raise ValueError("Blind reviews cannot teach lessons or receive verification feedback")
-    responses = latest(events, include_resolution=False)
     if a.cmd == "lesson":
-        if r["rounds"][-1]["status"] != "complete" or not a.evidence.strip() or not a.text.strip():
-            raise ValueError("Record verification evidence for a completed review")
-        if project.casefold() in a.text.casefold() or "sk-proj-" in a.text:
-            raise ValueError("Remove private details")
-        if shared:
-            if a.shared:
-                raise ValueError("Cloud lessons belong to one project. Omit --shared.")
-            candidate = propose(db, project, domain, a.text)
-            if "id" not in candidate:
-                return candidate
-            db.commit()
-            return feedback(db, project, candidate["id"], "verified", a.evidence, publish=True)
-        check_observation(db, project, a.text, a.evidence)
-        number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
-                             VALUES(?,?,?,?,?,?,?)""",
-                            (project,domain,a.shared,r["id"],a.text,a.basis,a.evidence)).lastrowid
-        db.commit()
-        return {"lesson": number, "shared": a.shared, "basis": a.basis}
+        domain = "finance" if spec["role"] == "finance" else "engineering"
+        return record_lesson(db, project, shared, a, r, domain)
+    if a.cmd not in ("respond", "verify"):
+        return execute_review(db, project, root, a, r, transport)
+    responses = latest(events, include_resolution=False)
     # Changes are allowed until verification is submitted. Only save a replacement
     # after validation, so a failed change leaves the previous preview intact.
-    if a.cmd in ("respond", "verify") and len(r["rounds"]) == 2 and r["rounds"][1]["status"] == "pending":
+    if len(r["rounds"]) == 2 and r["rounds"][1]["status"] == "pending":
         r["rounds"].pop()
     if a.cmd == "respond":
         if len(r["rounds"]) != 1 or r["rounds"][0]["status"] != "complete":
@@ -1125,51 +1152,110 @@ def operate(db, root, a, transport=None, *, project=None):
             raise ValueError("Provide a valid finding and reason")
         if responses.get(str(a.number)) != dict(status=a.status, reason=a.reason):
             events.append(decision(a.number, a.status, a.reason, datetime.now(timezone.utc).isoformat()))
-            save()
+            save_review(db, project, r)
         else:
             db.commit()
         return latest(events)
-    creating = creating_review or a.cmd == "verify"
-    if a.cmd == "verify":
-        if len(r["rounds"]) != 1 or r["rounds"][0]["status"] != "complete":
-            raise ValueError("Only one verification round is permitted")
-        count = len(r["rounds"][0]["result"]["findings"])
-        if not count or len(responses) != count:
-            raise ValueError("Respond to all initial findings before verification")
-        if any(x["status"] == "disputed" for x in responses.values()):
-            raise ValueError("Escalate disputes to the user before verification")
-        if not any(x["status"] == "accepted" for x in responses.values()):
-            raise ValueError("No accepted fixes to verify")
-    prior = None
-    if a.cmd == "verify" or len(r["rounds"]) == 2:
-        prior = {"findings_numbered_from_one": r["rounds"][0]["result"]["findings"],
-                 "developer_responses": responses}
-    saved_input = r["rounds"][-1].get("resume_input") if a.cmd == "resume" else None
+    if len(r["rounds"]) != 1 or r["rounds"][0]["status"] != "complete":
+        raise ValueError("Only one verification round is permitted")
+    count = len(r["rounds"][0]["result"]["findings"])
+    if not count or len(responses) != count:
+        raise ValueError("Respond to all initial findings before verification")
+    if any(x["status"] == "disputed" for x in responses.values()):
+        raise ValueError("Escalate disputes to the user before verification")
+    if not any(x["status"] == "accepted" for x in responses.values()):
+        raise ValueError("No accepted fixes to verify")
+    checks = current_checks(db, project, spec)
+    lessons, _ = active_lessons(db, project, spec, checks)
+    return save_preview(db, project, root, r, checks, lessons, verification_input(r, responses))
+
+
+def verification_input(r, responses):
+    return {"findings_numbered_from_one": r["rounds"][0]["result"]["findings"],
+            "developer_responses": responses}
+
+
+def reserve_request(db, project, a, r, payload, lesson_count):
+    current = r["rounds"][-1]
+    spec = r["spec"]
+    shared = getattr(a, "cloud", None)
+    reserve = current["reserve"]
+    request_digest = e.fingerprint({k: v for k, v in payload.items() if k != "background"})
+    current["request_digest"] = request_digest
+    for previous_id, body in db.execute("SELECT id,body FROM reviews WHERE project=? AND id<>?", (project, r["id"])):
+        if any(old.get("request_digest", old["digest"]) == request_digest and old["status"] in ("in_flight", "needs_reconciliation")
+               for old in json.loads(body)["rounds"]):
+            raise ValueError("Reconcile identical unresolved request " + previous_id)
+    if shared:
+        endpoint = "reserve-output/" if "max_output_tokens" in spec else "reserve/"
+        hold = cloud.request(shared, endpoint + r["id"], dict(
+            max_output_tokens=payload["max_output_tokens"], expected_reserve=reserve,
+            round=len(r["rounds"]), digest=current["digest"], ceiling=r["limit"], role=spec["role"], model=spec["model"],
+            bytes=len(e.encode(payload).encode()), version=len(r["decision_history"])))
+        if hold["reserve"] != reserve:
+            raise ValueError("Cloud pricing changed. Review the reservation before continuing.")
+    current.update(status="in_flight", client_request_id=uuid.uuid4().hex,
+                   started=datetime.now(timezone.utc).isoformat())
+    if getattr(a, "delegation", False):
+        current["delegation"] = {"lessons": lesson_count}
+    save_review(db, project, r)
+
+
+def complete_round(db, project, r, response, sources, lesson_ids, responses):
+    current = r["rounds"][-1]
+    spec = r["spec"]
+    domain = "finance" if spec["role"] == "finance" else "engineering"
+    current.pop("resume_input", None)
+    cost = e.charge(spec["model"], response, cache=spec.get("cache", False))
+    current["cache_accounted"] = True
+    current.update(cost=cost, usage=response["usage"], model=response["model"], response_id=response.get("id"))
+    if cost > current["reserve"]:
+        raise ValueError("Reconcile charge above reservation")
+    accepted = {int(k) for k, v in responses.items() if v["status"] == "accepted"}
+    result = e.parse(response, sources, accepted, spec.get("action"), learning=spec.get("learning"))
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    candidate = None
+    if "learning" in spec:
+        text = result.pop("lesson", None)
+        if (spec["learning"] and isinstance(text, str) and text.strip() and len(text) <= 600
+                and not private_note(text) and len(r["rounds"]) == 1
+                and propose(db, project, domain, text, r["id"])["status"] == "proposed"):
+            candidate = text.strip()
+    for n in dict.fromkeys(result.get("verified", [])):
+        r["decision_history"].append(decision(n, "resolved", responses[str(n)]["reason"],
+                               datetime.now(timezone.utc).isoformat()))
+    for number in lesson_ids:
+        db.execute("INSERT INTO memory_events(project,kind,lesson_id) VALUES(?,'included',?)", (project, number))
+    current.update(status="complete", result=result)
+    if spec["role"] == "develop":
+        current["completed_at"] = datetime.now(timezone.utc).isoformat()
+    return result, candidate
+
+
+def execute_review(db, project, root, a, r, transport):
+    shared = getattr(a, "cloud", None)
+    spec = r["spec"]
+    events = r["decision_history"]
+    responses = latest(events, include_resolution=False)
+    prior = verification_input(r, responses) if len(r["rounds"]) == 2 else None
+    current = r["rounds"][-1]
+    saved_input = current.get("resume_input") if a.cmd == "resume" else None
     if saved_input:
         # Poll the existing job even when guidance has changed. Never reselect or resubmit.
-        current = r["rounds"][-1]
         payload, sources, _ = e.prepare(root, spec, [], prior)
         if source_digest(payload, sources) != saved_input["sources"]:
             raise ValueError("Restore the original sources to resume. Do not submit a new request.")
         lesson_ids = saved_input["lesson_ids"]
         digest, reserve = current["digest"], current["reserve"]
     else:
-        if not creating_review or "policy" in spec:
-            memory, checks = review_memory.select(db, project, spec)
-            if spec.get("memory") != memory:
-                raise ValueError("Review memory changed. Prepare a new review.")
-            if a.cmd == "resume" and "lesson_pool" in spec:
-                # Older submissions still have to match the exact original payload below.
-                spec = dict(spec, lesson_pool=e.fingerprint(project_lessons(db, project)))
-            lessons, lesson_ids = active_lessons(db, project, spec, checks)
+        checks = current_checks(db, project, spec)
+        if a.cmd == "resume" and "lesson_pool" in spec:
+            # Older submissions still have to match the exact original payload below.
+            spec = dict(spec, lesson_pool=e.fingerprint(project_lessons(db, project)))
+        lessons, lesson_ids = active_lessons(db, project, spec, checks)
         payload, sources, reserve = e.prepare(root, spec, lessons, prior)
         digest = e.fingerprint(payload)
-    if creating:
-        r["rounds"].append(dict(status="pending", digest=digest, reserve=reserve))
-        save()
-        return dict(summary(r), checks=list(checks), files=spec["files"], answer=spec["answer"], lessons=len(lessons),
-                    confirm=digest, api_requests=int(creating_review and "routing" in spec))
-    current = r["rounds"][-1]
     if current["digest"] != digest or current["reserve"] != reserve:
         if len(r["rounds"]) == 2 and current["status"] == "pending":
             raise ValueError("Inputs or rates changed. Run verify again and inspect the new preview.")
@@ -1189,8 +1275,6 @@ def operate(db, root, a, transport=None, *, project=None):
         if not a.approve_usd.is_finite() or a.approve_usd <= 0:
             raise ValueError("Invalid approval")
         limit = int(a.approve_usd * UNIT)
-        if getattr(a, "limits", None):
-            check_limits(db, project, reserve, a.limits)
         if limit != r.setdefault("limit", limit) or sum(x.get("cost", 0) for x in r["rounds"]) + reserve > limit:
             raise ValueError("Exceeds or changes the approved total for this review")
         if len(r["rounds"]) == 1 and not r.get("fresh"):
@@ -1199,25 +1283,7 @@ def operate(db, root, a, transport=None, *, project=None):
                 db.commit()
                 return match
         key = e.reviewer_key() if transport is None else None
-        request_digest = e.fingerprint({k: v for k, v in payload.items() if k != "background"})
-        current["request_digest"] = request_digest
-        for previous_id, body in db.execute("SELECT id,body FROM reviews WHERE project=? AND id<>?", (project, r["id"])):
-            if any(old.get("request_digest", old["digest"]) == request_digest and old["status"] in ("in_flight", "needs_reconciliation")
-                   for old in json.loads(body)["rounds"]):
-                raise ValueError("Reconcile identical unresolved request " + previous_id)
-        if shared:
-            endpoint = "reserve-output/" if "max_output_tokens" in spec else "reserve/"
-            hold = cloud.request(shared, endpoint + r["id"], dict(
-                max_output_tokens=payload["max_output_tokens"],
-                round=len(r["rounds"]), digest=digest, ceiling=limit, role=spec["role"], model=spec["model"],
-                bytes=len(e.encode(payload).encode()), version=len(events)))
-            if hold["reserve"] != reserve:
-                raise ValueError("Cloud pricing changed. Review the reservation before continuing.")
-        current.update(status="in_flight", client_request_id=uuid.uuid4().hex,
-                       started=datetime.now(timezone.utc).isoformat())
-        if getattr(a, "delegation", False):
-            current["delegation"] = {"lessons": len(lessons)}
-        save()
+        reserve_request(db, project, a, r, payload, len(lessons))
     try:
         if a.cmd != "resume":
             response = transport(payload) if transport is not None else e.send(payload, key, current["client_request_id"])
@@ -1226,7 +1292,7 @@ def operate(db, root, a, transport=None, *, project=None):
                     raise ValueError("Missing background response ID")
                 current["response_id"] = response["id"]
                 current["resume_input"] = dict(sources=source_digest(payload, sources), lesson_ids=lesson_ids)
-                save()
+                save_review(db, project, r)
         if current.get("response_id"):
             response, error = e.poll(current["response_id"], key)
             db.execute("BEGIN IMMEDIATE")
@@ -1241,38 +1307,12 @@ def operate(db, root, a, transport=None, *, project=None):
                     current["error"] = error
                 if error in ("HTTP 404", "HTTP 410"):
                     current["status"] = "needs_reconciliation"
-                    save()
-                    return summary(r)
-                save()
-                return dict(summary(r), resume=r["id"])
-        current.pop("resume_input", None)
-        cost = e.charge(spec["model"], response, cache=spec.get("cache", False))
-        current["cache_accounted"] = True
-        current.update(cost=cost, usage=response["usage"], model=response["model"], response_id=response.get("id"))
-        if cost > reserve:
-            raise ValueError("Reconcile charge above reservation")
-        accepted = {int(k) for k, v in responses.items() if v["status"] == "accepted"}
-        result = e.parse(response, sources, accepted, spec.get("action"), learning=spec.get("learning"))
-        if not db.in_transaction:
-            db.execute("BEGIN IMMEDIATE")
-        candidate = None
-        if "learning" in spec:
-            text = result.pop("lesson", None)
-            if (spec["learning"] and isinstance(text, str) and text.strip() and len(text) <= 600
-                    and not private_note(text) and not prior):
-                if propose(db, project, domain, text, r["id"])["status"] == "proposed":
-                    candidate = text.strip()
-        for n in dict.fromkeys(result.get("verified", [])):
-            events.append(decision(n, "resolved", responses[str(n)]["reason"],
-                                   datetime.now(timezone.utc).isoformat()))
-        for number in lesson_ids:
-            db.execute("INSERT INTO memory_events(project,kind,lesson_id) VALUES(?,'included',?)", (project, number))
-        current.update(status="complete", result=result)
-        if spec["role"] == "develop":
-            current["completed_at"] = datetime.now(timezone.utc).isoformat()
+                save_review(db, project, r)
+                return summary(r) if current["status"] == "needs_reconciliation" else dict(summary(r), resume=r["id"])
+        result, candidate = complete_round(db, project, r, response, sources, lesson_ids, responses)
     except Exception as exc:
         current.update(status="needs_reconciliation", error=type(exc).__name__)
-        save()
+        save_review(db, project, r)
         if shared and current.get("response_id") and 0 < current.get("cost", 0) <= reserve:
             try:
                 settle_review(db, shared, r)
@@ -1281,7 +1321,7 @@ def operate(db, root, a, transport=None, *, project=None):
             raise ValueError("Output incomplete. Usage settled. No result accepted.") from None
         raise ValueError(f"Review {r['id']} stopped ({current['error']}). "
                          "Inspect the record and reconcile usage before any new request.") from None
-    save()
+    save_review(db, project, r)
     if shared:
         try:
             settle_review(db, shared, r)

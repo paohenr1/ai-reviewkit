@@ -51,6 +51,7 @@ def check(folder):
                     assert "error" not in response, response.get("error")
                     return response["result"]
             raise RuntimeError("Codex exited during " + method)
+        return None
 
     try:
         call("initialize", clientInfo=dict(name="infertrim_test", version="1"),
