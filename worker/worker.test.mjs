@@ -177,8 +177,8 @@ test("two devices share holds across projects and honor revocation", async t => 
   assert.equal((await call(a,"one/bank")).status,403);
   assert.equal((await call(a,"one/notes")).status,200);
   await sql("INSERT INTO bank_readers VALUES (?)",hash(a));
-  const insert = (token,project,origin,domain="engineering") => {
-    const body={domain,evidence:"Observed "+origin,lessons:["Compare the signed totals."],
+  const insert = (token,project,origin) => {
+    const body={evidence:"Observed "+origin,lessons:["Compare the signed totals."],
       summary:"infertrim/verified/"+origin};
     return call(token,project+"/notes/"+hash(JSON.stringify(body)).slice(0,16),body);
   };
@@ -189,8 +189,19 @@ test("two devices share holds across projects and honor revocation", async t => 
   assert.equal(results.filter(r=>r.duplicate && r.confirmed).length,1);
   const [token,project,origin]=results[0].id?[a,"one",first]:[b,"two",second];
   assert.deepEqual(await (await insert(token,project,origin)).json(),results.find(r=>r.id));
-  assert.ok((await (await insert(a,"one",z,"finance")).json()).duplicate);
+  assert.ok((await (await insert(a,"one",z)).json()).duplicate);
   const bank=await (await call(a,"one/bank")).json();
   assert.equal(bank.filter(r=>r.text==="Compare the signed totals.").length,1);
+  const text="Verify rounding before export.",legacy=hash("old-note").slice(0,16);
+  const old={domain:"finance",evidence:"Compared export",lessons:[text],summary:"infertrim/verified/"+legacy};
+  const id=hash(JSON.stringify(old)).slice(0,16);
+  assert.equal((await call(a,"one/notes/"+id,old)).status,400);
+  await sql("INSERT INTO review_notes(project,id,body) VALUES (?,?,?)","one",id,JSON.stringify(old));
+  const matches=async()=> (await (await call(b,"two/bank")).json()).filter(r=>r.text===text);
+  assert.deepEqual(await matches(),[{text}]);
+  const retire={evidence:old.evidence,lessons:[text],summary:"infertrim/retired/"+legacy};
+  const key=hash(JSON.stringify(retire)).slice(0,16);
+  assert.equal((await call(a,"one/notes/"+key,retire)).status,200);
+  assert.deepEqual(await matches(),[]);
   console.log(stdout);
 });

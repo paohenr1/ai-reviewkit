@@ -204,23 +204,22 @@ def build_server(root: Path, project: str, shared=False, *, memory=False, allow_
     @server.tool(description=review.e.LESSON_STANDARD + " Include verification only for an independent "
                  "result already observed. This publishes confirmed guidance when sync is on. "
                  "Omit verification to propose locally. Skip guesses, private details and routine work.")
-    def learn(lesson: str, domain: Literal["engineering", "finance"] = "engineering",
-              verification: str | None = None) -> dict[str, Any]:
+    def learn(lesson: str, verification: str | None = None) -> dict[str, Any]:
         if not memory:
             return dict(status="disabled")
         with closing(review.db_open()) as db:
             if sync_lessons:
                 cloud.load_bank(db, project)
-            result = review.learn(db, namespace, domain, lesson, verification, publish=sync_lessons)
+            result = review.learn(db, namespace, lesson, verification, publish=sync_lessons)
             if result["status"] == "proposed":
-                result["related"] = review.recall(db, namespace, lesson, domain, track=False)
+                result["related"] = review.recall(db, namespace, lesson, track=False)
             if result["status"] in ("proposed", "activated", "pending") or result.get("sync") == "complete":
                 refresh(db, result)
             return result
 
     @server.tool()
-    def recall(task: str, domain: Literal["engineering", "finance"] = "engineering") -> dict[str, Any]:
-        """Search both categories. Finance skips project regression checks. lesson_numbers align
+    def recall(task: str) -> dict[str, Any]:
+        """Search shared guidance and matching project checks. lesson_numbers align
         with lessons. Rate known outcomes via feedback
         with id=lookup and lesson_number. For missed use bank_number when present, otherwise number from history(memory)."""
         if not memory:
@@ -228,7 +227,7 @@ def build_server(root: Path, project: str, shared=False, *, memory=False, allow_
         with closing(review.db_open()) as db:
             pooled = sync_lessons and cloud.load_bank(db, project)
             receipt = {"scope": "bank" if pooled else "offline" if sync_lessons else "local"}
-            lessons = review.recall(db, namespace, task, domain, ranker, receipt=receipt)
+            lessons = review.recall(db, namespace, task, ranker, receipt=receipt)
             return dict(lessons=lessons, **receipt)
 
     @server.tool()

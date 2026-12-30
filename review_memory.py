@@ -275,8 +275,8 @@ def index_collection(db, project, pin, cases):
             if text != case["check"]:
                 raise ValueError("Collection text changed under the same digest")
         else:
-            number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
-                VALUES(?,'project',0,?,?,'collection',?)""",
+            number = db.execute("""INSERT INTO lessons(project,shared,origin,text,basis,evidence)
+                VALUES(?,0,?,?,'collection',?)""",
                 (project, origin, case["check"], case["title"])).lastrowid
         entry = dict(case, number=number)
         entry["text_digest"] = digest(entry.pop("check").encode())
@@ -298,15 +298,15 @@ def save_index(db, project, pin, index):
 def change_lesson(db, project, args):
     guidance(db, project)
     key = (project, args.number)
-    row = db.execute("SELECT domain,text,basis,retired FROM project_lessons WHERE project=? AND id=?", key).fetchone()
+    row = db.execute("SELECT text,basis,retired FROM project_lessons WHERE project=? AND id=?", key).fetchone()
     if not row:
         raise ValueError("Unknown lesson in this project")
-    domain, text, basis, retired = row
+    text, basis, retired = row
     changing_status = (retired and args.cmd == "restore") or (not retired and args.cmd in ("retire", "supersede"))
     if args.cmd == "supersede" and (retired or args.number == args.replacement or not db.execute(
-                "SELECT 1 FROM project_lessons WHERE project=? AND id=? AND domain=? AND retired IS NULL",
-                (project, args.replacement, domain)).fetchone()):
-        raise ValueError("Choose two distinct active lessons in this project and domain")
+                "SELECT 1 FROM project_lessons WHERE project=? AND id=? AND (basis='collection')=? AND retired IS NULL",
+                (project, args.replacement, basis == "collection")).fetchone()):
+        raise ValueError("Choose two distinct active lessons of the same kind in this project")
     if changing_status and project.startswith("cloud:"):
         import cloud
         cloud.change_status(db, project, args.number, args.cmd != "restore")

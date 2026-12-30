@@ -17,6 +17,10 @@ function object(v: unknown): v is Input {
 function amount(v: unknown): v is number {
   return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 }
+// Include every original field when verifying immutable notes signed by older clients.
+function noteDigest(note:Input) {
+  return sha256(new TextEncoder().encode(JSON.stringify(note,Object.keys(note).sort())));
+}
 function invalid(status = 400) {
   return new Response(null, {status});
 }
@@ -96,20 +100,21 @@ async function bank(db: D1Database, key: string, lifecycle: boolean) {
   const {results}=await db.prepare("SELECT rowid AS seq,project,id,body FROM review_notes ORDER BY rowid DESC")
     .all<{seq:number;project:string;id:string;body:string}>();
   const states=new Map<string,{value:string;seq:number}>();
-  const feedback=new Map<string,{revision:number;domain:string;text:string;seq:number}>();
+  const feedback=new Map<string,{revision:number;text:string;seq:number}>();
   const curated=[];
   const digest=(value:unknown)=>sha256(new TextEncoder().encode(JSON.stringify(value)));
   for (const {seq,project,id,body} of results) {
-    const {domain,evidence,lessons,summary}: {
-      domain:string;evidence:string;lessons:string[];summary:string
-    }=JSON.parse(body);
+    const note=JSON.parse(body);
+    const {evidence,lessons,summary}: {
+      evidence:string;lessons:string[];summary:string
+    }=note;
     const prefix=project+"/";
     if (!lessons.length) {
       const state=/^infertrim\/state\/([a-z0-9-]+)\/\d+$/.exec(summary);
       if (state && !states.has(prefix+state[1])) states.set(prefix+state[1],{value:evidence,seq});
       continue;
     }
-    const confirm=await digest({domain,evidence,lessons,summary});
+    const confirm=await noteDigest(note);
     if (confirm.slice(0,16)!==id) return invalid(503);
     const tag=/^infertrim\/(verified|retired)\/([a-f0-9]{16})(?:\/(\d{1,12}))?$/.exec(summary);
     if (tag && lessons.length===1 && lessons[0]) {
@@ -117,26 +122,25 @@ async function bank(db: D1Database, key: string, lifecycle: boolean) {
       const origin=prefix+tag[2];
       if (revision%2!==Number(tag[1]==="retired")) return invalid(503);
       if ((feedback.get(origin)?.revision ?? -1)<revision)
-        feedback.set(origin,{revision,domain,text:lessons[0],seq});
-    } else curated.push({prefix,id,domain,lessons,confirm});
+        feedback.set(origin,{revision,text:lessons[0],seq});
+    } else curated.push({prefix,id,lessons,confirm});
   }
   // A second source is not an explicit restore. Only the latest decision can revive a rule.
-  const rules=new Map<string,{domain:string;text:string;seq:number;retired:boolean}>();
-  function include(domain:string,text:string,seq:number,retired:boolean) {
-    const identity=domain+"/"+text;
-    if ((rules.get(identity)?.seq ?? -1)<seq) rules.set(identity,{domain,text,seq,retired});
+  const rules=new Map<string,{text:string;seq:number;retired:boolean}>();
+  function include(text:string,seq:number,retired:boolean) {
+    if ((rules.get(text)?.seq ?? -1)<seq) rules.set(text,{text,seq,retired});
   }
-  for (const {revision,domain,text,seq} of feedback.values())
-    include(domain,text,revision ? seq : 0,revision%2===1);
-  for (const {prefix,id,domain,lessons,confirm} of curated) {
+  for (const {revision,text,seq} of feedback.values())
+    include(text,revision ? seq : 0,revision%2===1);
+  for (const {prefix,id,lessons,confirm} of curated) {
     if (states.get(prefix+"note-"+id)?.value!==JSON.stringify(confirm)) continue;
     for (const text of lessons) {
       const state=states.get(prefix+"lesson-"+await digest(["note:"+id,text]));
-      include(domain,text,state?.seq ?? 0,!!state && state.value!=="false");
+      include(text,state?.seq ?? 0,!!state && state.value!=="false");
     }
   }
-  return reply([...rules.values()].filter(r=>!r.retired).map(({domain,text,seq})=>
-    lifecycle && seq ? {domain,text,restored:true} : {domain,text}));
+  return reply([...rules.values()].filter(r=>!r.retired).map(({text,seq})=>
+    lifecycle && seq ? {text,restored:true} : {text}));
 }
 
 export default {
@@ -239,13 +243,13 @@ export default {
     const body: unknown = await new Response(bytes).json().catch(()=>null);
     if (!object(body)) return invalid();
     if (action === "notes") {
-      const {domain,summary,evidence,lessons} = body;
+      const {summary,evidence,lessons} = body;
       const valid = (x: unknown) => typeof x === "string" && x.trim() && x.length <= 1200;
-      if ((domain !== "finance" && domain !== "engineering") || !valid(summary) || !valid(evidence)
+      if (!valid(summary) || !valid(evidence)
           || !Array.isArray(lessons) || lessons.length > 10 || !lessons.every(valid)
-          || Object.keys(body).length !== 4) return invalid();
-      const note = JSON.stringify({domain,summary,evidence,lessons});
-      const fingerprint=await sha256(new TextEncoder().encode(JSON.stringify({domain,evidence,lessons,summary})));
+          || Object.keys(body).length !== 3) return invalid();
+      const note = JSON.stringify({summary,evidence,lessons});
+      const fingerprint=await noteDigest(body);
       if (fingerprint.slice(0,16)!==id) return invalid();
       // Serialize first publication across devices. Later revisions and curated
       // notes have their own identities and must still be accepted.
