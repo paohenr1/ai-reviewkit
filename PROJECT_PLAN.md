@@ -91,11 +91,11 @@ Production D1 retention remains separate from this local policy.
   cannot force the host to delegate or read unrelated sessions.
 - Learning is optional. Use existing outcomes for feedback. Avoid extra tests,
   user prompts and a second model call for routine lesson production.
-- Use one private D1 bank across projects. Rank verified guidance across
-  engineering and finance. Keep raw work, evidence, proposals and checks at the source.
+- Use one private D1 bank across projects. Rank all verified guidance by
+  relevance to the task. Keep raw work, evidence, proposals and checks at the source.
   Give devices access once. New projects need no bank membership.
 - Capture one decision per lesson. Keep the trigger, action, failure and
-  necessary exceptions. Consolidate new identical feedback across categories.
+  necessary exceptions. Match duplicate feedback by exact text.
   Review changed wording against the original evidence before replacing a rule.
 
 ## Delivery status
@@ -113,7 +113,7 @@ an installed runtime between computers remain outside this build.
 | Memory | Local SQLite by default when enabled. Unverified candidates expire after seven days. With D1 sync enabled, verified candidates remain queued until confirmed. |
 | Memory reporting | Activity reports and Markdown exports include retired lessons. Optional project notes and read-only D1 catalogs support Obsidian. Inclusion counts measure exposure only. |
 | Lesson lifecycle | D1 records project collection selections, note approvals and individual retirement or restore decisions. Local numbers, replacement links and recall ratings stay on each device. Approving a source preserves legacy retirements until an explicit restore. |
-| Retrieval | Ordinary MCP requests, CLI reviews, prompt hooks and local recall prioritize the first two matching project checks and include relevant guidance from either category, up to three items. Direct embeddings remain experimental. |
+| Retrieval | Ordinary MCP requests, CLI reviews, prompt hooks and local recall prioritize the first two matching project checks and include relevant guidance from the same pool, up to three items. Direct embeddings remain experimental. |
 
 ## Evaluation and publication
 

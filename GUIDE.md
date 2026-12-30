@@ -287,8 +287,8 @@ only for projects whose lesson text you can share. The usual OpenAI
 limits still apply separately. No existing connection is upgraded automatically.
 
 Install the optional MiniLM assets under “Find similar excerpts offline”
-and configure the TypeSafe key first. The prototype ranks active engineering
-lessons locally on each new request. It skips other projects, retired entries,
+and configure the TypeSafe key first. The selector ranks available lessons
+locally on each new request. It skips retired entries,
 empty text, entries over 600 characters and detected sensitive patterns.
 These checks cannot guarantee that a lesson is safe to share.
 
@@ -349,15 +349,13 @@ learn(
 ```
 
 Omit `verification` to keep a proposal local. Use `feedback` with its ID once
-the result is known. The default domain is `engineering`. Use `domain="finance"`
-for financial guidance. Repeating a pending suggestion returns its ID. A
+the result is known. Repeating a pending suggestion returns its ID. A
 verified submission waits locally if D1 is unavailable. Startup and
 `history(view="sync")` retry it. Neither path needs another model call.
 
 Use `recall(task="Investigate collector cache invalidation")` for up to three
-matches. Hooks and recall search engineering and finance guidance together.
-The default includes matching checks from the current project. Passing
-`domain="finance"` skips those checks while searching the same guidance.
+matches. Hooks and recall search one pool of verified lessons and include
+matching regression checks from the current project.
 Recall tries topic words first, then local MiniLM if available. The query stays local.
 
 Save a rule when it changes a future decision. Name the trigger, action
@@ -457,7 +455,7 @@ No hook event is sent to a provider or stored as a transcript. The listener
 requires a connected MCP server. If unavailable, Codex can continue without
 reminders.
 
-- Prompt submission reads available guidance, ranks engineering lessons locally and can
+- Prompt submission reads available guidance, ranks lessons locally and can
   suggest checking a correction. Treat recalled text as reference material.
 - After a delegation or history lookup, the hook can flag pending feedback.
   For a repeated test command in the same session, a failure followed by a
@@ -618,7 +616,7 @@ Ordinary memory-enabled MCP requests, CLI reviews, hooks and explicit recall inc
 to three matches. The first two matching archive checks take priority, then
 relevant guidance fills the remaining slots. A third check can appear when
 no guidance matches. File context can affect check ranking during delegation.
-All roles can retrieve relevant guidance from either category. Identical
+All roles can retrieve relevant guidance from the same pool. Identical
 text appears once. The opt-in Jev selector has its own ranking policy.
 Use `--shared` only for lessons safe to include in other projects' requests.
 Inspect lessons with `python review.py lessons` and retire one from its
@@ -723,7 +721,7 @@ Keep annotations in separate notes. Markdown is never read into model prompts.
 
 Run `lessons` in the original project to find local lesson numbers. Use the
 same project flag and `INFERTRIM_HOME` for all commands. For example, with
-two verified lessons in the same domain on this device, 19 can replace 12.
+two verified lessons in the same project on this device, 19 can replace 12.
 
 ```sh
 python review.py --mcp-project billing retire 12
@@ -742,7 +740,7 @@ Sync a shared retirement before forgetting it locally.
 Imported notes belong to their original project. Opening the database clears
 legacy cross-project sharing on these imports. Explicitly shared manual lessons
 remain shared. When converting an import to synced feedback, verify the source
-project, origin, domain, text and evidence first. Matching words alone cannot
+project, origin, text and evidence first. Matching words alone cannot
 prove that two projects share a decision.
 
 The first open upgrades existing collection indexes in a SQLite transaction.
@@ -1085,8 +1083,8 @@ Start MCP with `--cloud --project-id sample` to use the matching shared project.
 Use `--cloud --memory --sync-lessons` with the same authorized project ID on
 each device. A device with bank access reads active verified lessons and
 approved notes across all projects automatically. Recall and delegation
-match the task locally by relevance across both categories. The bank request sends no
-task or files. Only lesson text and domain travel across projects. Write
+match the task locally by relevance. The bank request sends no
+task or files. Only verified lesson text and restore status travel across projects. Write
 lessons without private details because selected text can reach another
 project's configured model. Reviews, evidence, proposals, regression checks
 and Obsidian snapshots stay with their source. Manage retirements there.
@@ -1096,13 +1094,13 @@ local regression checks. The recall response reports `scope` as `bank`,
 A bank entry has a stable `bank_number` for ratings. Edit the original
 lesson using its local number from the source project's CLI.
 
-Verification sends the lesson, domain, origin and evidence summary to D1.
+Verification sends the lesson, origin and evidence summary to D1.
 Only confirmed lessons enter recall. If the network is down, verified
 candidates remain queued beyond the ordinary seven-day expiry. Startup and
 `history(view="sync")` retry them. Retirement and restoration require a
 current D1 revision and an online write. Refresh before retrying a stale edit.
 A refresh never uploads a cached lesson merely because it exists locally.
-If two bank projects verify identical feedback, even under different categories,
+If two bank projects verify identical feedback,
 the first saved rule keeps its evidence and retirement status. Reconnecting
 with another copy cannot restore it. Use an explicit restore to reactivate
 the rule. Pending proposals with identical text in one project reuse the
@@ -1134,7 +1132,7 @@ Importing a note approves it for the cloud project. Other authorized devices cac
 
 Apply the updated Worker schema and deploy the matching Worker first. Notes are separate from paid reviews, budgets and review exports. Run these commands independently of answer generation. Manual notes upload only on explicit publication.
 
-Create a UTF-8 JSON file with exactly four fields. Use `finance` or `engineering` for `domain`, a short `summary`, an `evidence` reference and a `lessons` array of up to ten verified statements. Limit each text field to 1,200 characters. Anyone with access to the shared project can read these fields. Exclude transcripts, credentials and private paths.
+Create a UTF-8 JSON file with exactly three fields. Use a short `summary`, an `evidence` reference and a `lessons` array of up to ten verified statements. Limit each text field to 1,200 characters. Anyone with access to the shared project can read these fields. Exclude transcripts, credentials and private paths.
 
 ```sh
 python review.py --cloud sample publish-note note.json
@@ -1142,4 +1140,4 @@ python review.py --cloud sample notes
 python review.py --cloud sample import-note ID --confirm FULL_FINGERPRINT
 ```
 
-Inspect the text returned by `notes` before approving a note for the project. Publishing identical content is safe to retry. Import records approval in D1 and caches lessons for the selected project and domain. New previews can use them without fetching notes again. Bank readers can retrieve the approved text across projects. Reimport skips duplicates and retired lessons. Publishing revised text creates a separate note. Retire outdated lessons for the project with `python review.py --cloud sample retire NUMBER`.
+Inspect the text returned by `notes` before approving a note for the project. Publishing identical content is safe to retry. Import records approval in D1 and caches lessons for the selected project. New previews can use them without fetching notes again. Bank readers can retrieve the approved text across projects. Reimport skips duplicates and retired lessons. Publishing revised text creates a separate note. Retire outdated lessons for the project with `python review.py --cloud sample retire NUMBER`.

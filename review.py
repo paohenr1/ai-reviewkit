@@ -113,10 +113,10 @@ def db_open(home=None, *, maintain=True):
         CREATE TABLE IF NOT EXISTS guidance(
           project TEXT PRIMARY KEY, pin TEXT NOT NULL, body TEXT NOT NULL, checksum TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS candidates(
-          project TEXT, origin TEXT PRIMARY KEY, domain TEXT, lesson TEXT,
+          project TEXT, origin TEXT PRIMARY KEY, lesson TEXT,
           expires TEXT DEFAULT (datetime('now','+7 days')));
         CREATE TABLE IF NOT EXISTS lessons(
-          id INTEGER PRIMARY KEY, project TEXT, domain TEXT, shared INTEGER, origin TEXT,
+          id INTEGER PRIMARY KEY, project TEXT, shared INTEGER, origin TEXT,
           text TEXT, basis TEXT, evidence TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP, retired TEXT);
         CREATE TABLE IF NOT EXISTS replacements(
           original INTEGER PRIMARY KEY, replacement INTEGER NOT NULL);
@@ -127,20 +127,23 @@ def db_open(home=None, *, maintain=True):
             SELECT 1 FROM guidance g, json_each(g.body) item
             WHERE g.project=l.project AND json_extract(item.value,'$.number')=l.id));
         CREATE TEMP VIEW available_lessons AS
-          SELECT id,project,domain,text,retired,shared FROM project_lessons;
+          SELECT id,project,text,retired,shared FROM project_lessons WHERE basis!='collection';
         CREATE TABLE IF NOT EXISTS recall_seen(
           token TEXT PRIMARY KEY, project TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS memory_events(
           project TEXT, kind TEXT, lesson_id INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP);
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS recall_results(
-          project TEXT, lookup TEXT, domain TEXT, lesson_id INTEGER, outcome TEXT,
+          project TEXT, lookup TEXT, lesson_id INTEGER, outcome TEXT,
           created TEXT DEFAULT CURRENT_TIMESTAMP, max_lesson_id INTEGER, session_hash TEXT,
           PRIMARY KEY(project,lookup,lesson_id));
         DELETE FROM recall_results WHERE created < datetime('now','-7 days');
         DELETE FROM memory_events WHERE created < datetime('now','-7 days');
     """)
     with db:
+        for table in ("lessons", "candidates", "recall_results"):
+            if db.execute(f"SELECT 1 FROM pragma_table_info('{table}') WHERE name='domain'").fetchone():
+                db.execute(f"ALTER TABLE {table} DROP COLUMN domain")
         # Seed only once. An existing empty table can mean an explicit opt-out.
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention'").fetchone():
             db.execute("""CREATE TABLE retention(
@@ -232,17 +235,18 @@ def existing_rule(db, project, text):
                           AND id>=4503599627370496""", (project, text)).fetchone()[0]
     if banked:
         return dict(status="duplicate", lesson=banked)
-    # Forgotten rules keep only their original category-specific identity.
+    # Forgotten pre-upgrade rules retain only the original hash.
     origins = [e.fingerprint(["ordinary", project, label, text])[:16] for label in ("engineering", "finance")]
     saved = db.execute("""SELECT id,retired,basis FROM lessons
-        WHERE project=? AND (text=? OR origin IN (?,?)) ORDER BY retired IS NULL DESC, id DESC LIMIT 1""",
-        (project, text, *origins)).fetchone()
+        WHERE project=? AND (text=? OR (basis='deleted' AND origin IN (?,?,?)))
+        ORDER BY retired IS NULL DESC, id DESC LIMIT 1""",
+        (project, text, e.fingerprint(["ordinary", project, text])[:16], *origins)).fetchone()
     if saved:
         return dict(status="retired" if saved[1] or saved[2] == "deleted" else "duplicate", lesson=saved[0])
     return None
 
 
-def propose(db, project, domain, text, origin=None):
+def propose(db, project, text, origin=None):
     text = " ".join(text.split())
     if not text or len(text) > 600 or private_note(text):
         raise ValueError("Supply a short lesson without private data")
@@ -253,18 +257,18 @@ def propose(db, project, domain, text, origin=None):
                          (project, text)).fetchone()
     if pending:
         return dict(status="pending", id=pending[0])
-    key = origin or e.fingerprint(["ordinary", project, domain, text])[:16]
-    db.execute("""INSERT INTO candidates(project,origin,domain,lesson,expires)
-                  VALUES(?,?,?,?,datetime('now','+7 days'))""", (project, key, domain, text))
+    key = origin or e.fingerprint(["ordinary", project, text])[:16]
+    db.execute("""INSERT INTO candidates(project,origin,lesson,expires)
+                  VALUES(?,?,?,datetime('now','+7 days'))""", (project, key, text))
     db.execute("INSERT INTO memory_events(project,kind) VALUES(?,'proposed')", (project,))
     return dict(status="proposed", id=key)
 
 
-def learn(db, project, domain, lesson, verification, *, publish=False):
+def learn(db, project, lesson, verification, *, publish=False):
     """Save an observed rule and its proof together, or leave an unverified proposal."""
     db.execute("BEGIN IMMEDIATE")
     with db:
-        result = propose(db, project, domain, lesson)
+        result = propose(db, project, lesson)
         if verification is None or "id" not in result:
             return result
         origin = result["id"]
@@ -304,7 +308,7 @@ def _apply_feedback(db, project, origin, outcome, verification, publish):
     if prior:
         db.execute("DELETE FROM candidates WHERE project=? AND origin=?", (project, origin))
         return dict(status="retired" if prior[1] else "unchanged", lesson=prior[0])
-    row = db.execute("""SELECT domain,lesson,verification FROM candidates
+    row = db.execute("""SELECT lesson,verification FROM candidates
                      WHERE project=? AND origin=? AND (expires>CURRENT_TIMESTAMP OR verification IS NOT NULL)""",
                      (project,origin)).fetchone()
     if not row:
@@ -313,7 +317,7 @@ def _apply_feedback(db, project, origin, outcome, verification, publish):
     if outcome == "verified":
         if not verification.strip() or len(verification) > 600 or private_note(verification):
             raise ValueError("Supply a short verification summary without private data")
-        domain, lesson, queued = row
+        lesson, queued = row
         check_observation(db, project, lesson, verification)
         existing = existing_rule(db, project, lesson)
         if existing:
@@ -323,8 +327,8 @@ def _apply_feedback(db, project, origin, outcome, verification, publish):
                        (verification, project, origin))
             return dict(status="pending", sync="pending")
         else:
-            number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
-                VALUES(?,?,0,?,?,'feedback',?)""",(project,domain,origin,lesson,verification)).lastrowid
+            number = db.execute("""INSERT INTO lessons(project,shared,origin,text,basis,evidence)
+                VALUES(?,0,?,?,'feedback',?)""",(project,origin,lesson,verification)).lastrowid
             result = dict(status="activated", lesson=number)
     else:
         db.execute("INSERT INTO memory_events(project,kind) VALUES(?,'rejected')", (project,))
@@ -350,10 +354,10 @@ def memory_activity(db, project):
         ratings.setdefault(number, {})[outcome] = count
         totals[outcome] += count
     active, inactive = [], []
-    for num, domain, text, basis, origin, evidence, created, stamp, replacement in db.execute("""
-            SELECT id,domain,text,basis,origin,evidence,created,retired,replacement FROM project_lessons
+    for num, text, basis, origin, evidence, created, stamp, replacement in db.execute("""
+            SELECT id,text,basis,origin,evidence,created,retired,replacement FROM project_lessons
             LEFT JOIN replacements ON original=id WHERE project=? ORDER BY id DESC""", (project,)):
-        item = dict(number=num, domain=domain, text=text, basis=basis, origin=origin, evidence=evidence,
+        item = dict(number=num, text=text, basis=basis, origin=origin, evidence=evidence,
                     created=created, inclusions=uses.get(num, 0), ratings=ratings.get(num, {}), kind="guidance")
         if basis == "collection":
             item.update(kind="check", title=evidence, component=components.get(num))
@@ -367,14 +371,14 @@ def memory_activity(db, project):
         (project, now))]
     if db.execute("SELECT 1 FROM sqlite_temp_master WHERE name='bank'").fetchone():
         # A bank lookup uses a stable number, while edits still use the source's local number.
-        indexed = {(item["domain"], item["text"]): item for item in active if item["kind"] == "guidance"}
+        indexed = {item["text"]: item for item in active if item["kind"] == "guidance"}
         visible = set()
-        for number, domain, text in db.execute("""SELECT id,domain,text FROM available_lessons
-                WHERE project=? AND id>=4503599627370496 ORDER BY domain,text""", (project,)):
-            visible.add((domain, text))
-            item = indexed.get((domain, text))
+        for number, text in db.execute("""SELECT id,text FROM available_lessons
+                WHERE project=? AND id>=4503599627370496 ORDER BY text""", (project,)):
+            visible.add(text)
+            item = indexed.get(text)
             if item is None:
-                item = dict(number=number, domain=domain, text=text, basis="bank", origin="", evidence="",
+                item = dict(number=number, text=text, basis="bank", origin="", evidence="",
                             created="", inclusions=0, ratings={}, kind="guidance")
                 active.append(item)
             item["bank_number"] = number
@@ -382,7 +386,7 @@ def memory_activity(db, project):
             for outcome, count in ratings.get(number, {}).items():
                 item["ratings"][outcome] = item["ratings"].get(outcome, 0) + count
         active = [item for item in active if item["basis"] not in ("synced","feedback","reviewed_note")
-                  or (item["domain"], item["text"]) in visible]
+                  or item["text"] in visible]
     useful_rules = sum(1 for item in active + inactive
                        if item["basis"] in ("feedback", "synced", "bank", "reviewed_note") and item["ratings"].get("useful"))
     completed = dict(db.execute("""SELECT json_extract(body,'$.spec.role'),
@@ -438,13 +442,12 @@ def activity_markdown(report, wording=None):
         for index, item in enumerate(items, 1):
             text = item["text"]
             if item["basis"] == "bank":
-                lines.extend(["", f"{index}. **{plain(item['domain'].capitalize())}**", f"    {plain(wording.get(text, text))}"])
+                lines.extend(["", f"{index}. {plain(wording.get(text, text))}"])
                 if item["ratings"]:
                     lines.append("    " + ", ".join(f"{n} {k}" for k,n in item["ratings"].items()))
                 continue
-            name = (f"{plain(item['component'])} · {plain(item['title'])}" if check
-                    else plain(item["domain"].capitalize()))
-            lines.extend(["", f"**{name} · Lesson {item['number']}**", "", plain(wording.get(text, text)), "",
+            name = f"{plain(item['component'])} · {plain(item['title'])} · " if check else ""
+            lines.extend(["", f"**{name}Lesson {item['number']}**", "", plain(wording.get(text, text)), "",
                           "> [!example]- Source" if check else "> [!example]- Evidence and source"])
             if text in wording:
                 lines.extend([f"> **Original wording** · {plain(text)}", ">"])
@@ -508,11 +511,11 @@ class LessonRoutingError(Exception):
     pass
 
 
-def lesson_ids(db, project, legacy_domain=None):
+def lesson_ids(db, project):
     rows = db.execute("""SELECT text,max(id) FROM available_lessons
-                         WHERE project=? AND domain IN ('engineering','finance') AND retired IS NULL
-                         AND (? IS NULL OR domain=?) AND length(text) BETWEEN 1 AND 600
-                         GROUP BY text ORDER BY text""", (project, legacy_domain, legacy_domain))
+                         WHERE project=? AND retired IS NULL
+                         AND length(text) BETWEEN 1 AND 600
+                         GROUP BY text ORDER BY text""", (project,))
     return {text: number for text, number in rows if text.strip() and not e.sensitive(text)}
 
 
@@ -554,7 +557,7 @@ def relevant(task, pool, ranker=None, *, useful=()):
     return ranker.shortlist(task, pool, e.fingerprint(pool), min_score=.45)[0]
 
 
-def recall(db, project, task, domain, ranker=None, session=None, *, track=True, receipt=None):
+def recall(db, project, task, ranker=None, session=None, *, track=True, receipt=None):
     task = task.strip()[:4000]
     ids = lesson_ids(db, project)
     pool = list(ids)
@@ -563,9 +566,7 @@ def recall(db, project, task, domain, ranker=None, session=None, *, track=True, 
         WHERE r.project=? AND l.retired IS NULL AND r.outcome='useful'
         AND r.created>=datetime('now','-7 days')""", (project,))}
     chosen = relevant(task, pool, ranker, useful=useful)
-    checks = {}
-    if domain == "engineering":
-        _, checks = review_memory.select(db, project, dict(task=task, files=[]))
+    _, checks = review_memory.select(db, project, dict(task=task, files=[]))
     if not checks and not chosen and (session or receipt is None):
         return []
     db.execute("BEGIN IMMEDIATE")
@@ -581,12 +582,11 @@ def recall(db, project, task, domain, ranker=None, session=None, *, track=True, 
         if receipt is not None and (selected or not session):
             lookup = uuid.uuid4().hex[:16]
             numbers = [checks.get(text) or active[text] for text in selected]
-            scope = "all" if domain == "engineering" else "guidance"
             max_id, = db.execute("SELECT coalesce(max(id),0) FROM lessons").fetchone()
             session_hash = e.fingerprint([project, session]) if session else None
             pool_digest = e.fingerprint(ids)
-            db.executemany("""INSERT INTO recall_results(project,lookup,domain,lesson_id,max_lesson_id,session_hash,pool_digest)
-                              VALUES(?,?,?,?,?,?,?)""", [(project,lookup,scope,n,max_id,session_hash,pool_digest)
+            db.executemany("""INSERT INTO recall_results(project,lookup,lesson_id,max_lesson_id,session_hash,pool_digest)
+                              VALUES(?,?,?,?,?,?)""", [(project,lookup,n,max_id,session_hash,pool_digest)
                                                         for n in numbers or [0]])
             receipt.update(lookup=lookup, lesson_numbers=numbers)
         if selected and track:
@@ -599,30 +599,27 @@ def rate_recall(db, project, lookup, number, outcome):
         raise ValueError("Supply the lookup ID and a positive lesson_number")
     db.execute("BEGIN IMMEDIATE")
     with db:
-        rows = db.execute("""SELECT domain,lesson_id,outcome,created,max_lesson_id,pool_digest FROM recall_results
+        rows = db.execute("""SELECT lesson_id,outcome,created,max_lesson_id,pool_digest FROM recall_results
             WHERE project=? AND lookup=? AND created>=datetime('now','-7 days')""", (project, lookup)).fetchall()
         if not rows:
             raise ValueError("Unknown or expired lookup in this project")
-        domain, _, _, created, max_id, digest = rows[0]
-        shown = {n: verdict for _,n,verdict,_,_,_ in rows}
+        _, _, created, max_id, digest = rows[0]
+        shown = {n: verdict for n,verdict,_,_,_ in rows}
         if number in shown and shown[number] == outcome:
             return dict(status=outcome)
         if outcome == "missed":
-            # Pre-pooling receipts fingerprinted a single domain's ordered texts.
-            legacy = domain if domain in ("engineering", "finance") else None
-            ids = lesson_ids(db, project, legacy)
+            ids = lesson_ids(db, project)
             if number >= 2**52:
-                eligible = number in ids.values() and digest == e.fingerprint(list(ids) if legacy else ids)
+                eligible = number in ids.values() and digest == e.fingerprint(ids)
             else:
                 eligible = db.execute("""SELECT 1 FROM project_lessons WHERE project=? AND id=?
                     AND retired IS NULL AND created<=? AND (id<=? OR (? IS NULL AND created<?))
-                    AND (? OR (? AND basis='collection'))""",
-                    (project, number, created, max_id, max_id, created, number in ids.values(),
-                     domain in ("engineering", "all"))).fetchone()
+                    AND (? OR basis='collection')""",
+                    (project, number, created, max_id, max_id, created, number in ids.values())).fetchone()
             if number in shown or not eligible:
                 raise ValueError("Choose an omitted active lesson from this lookup's scope")
-            db.execute("""INSERT INTO recall_results(project,lookup,domain,lesson_id,outcome,created,max_lesson_id)
-                          VALUES(?,?,?,?,?,?,?)""", (project,lookup,domain,number,outcome,created,max_id))
+            db.execute("""INSERT INTO recall_results(project,lookup,lesson_id,outcome,created,max_lesson_id)
+                          VALUES(?,?,?,?,?,?)""", (project,lookup,number,outcome,created,max_id))
         elif number not in shown or shown[number] is not None:
             raise ValueError("Choose an unrated lesson returned by this lookup")
         else:
@@ -684,7 +681,7 @@ def active_lessons(db, project, spec, checks):
         return list(chosen), [num for num in chosen.values() if num is not None]
 
     rows = db.execute("""SELECT CASE WHEN project=? THEN id END,text FROM available_lessons
-        WHERE domain IN ('engineering','finance') AND retired IS NULL AND (shared=1 OR project=?)
+        WHERE retired IS NULL AND (shared=1 OR project=?)
         ORDER BY id DESC""", (project, project))
     ids = {}
     for num, text in rows:
@@ -862,8 +859,8 @@ def configure_retention(db, a):
 def cloud_command(db, project, shared, a):
     if a.cmd == "publish-note":
         note = json.loads(a.path.read_text(encoding="utf-8-sig"))
-        if not isinstance(note, dict) or set(note) != {"summary","domain","evidence","lessons"}:
-            raise ValueError("Expected a curated note with summary, domain, evidence and lessons")
+        if not isinstance(note, dict) or set(note) != {"summary","evidence","lessons"}:
+            raise ValueError("Expected a curated note with summary, evidence and lessons")
         if not isinstance(note["lessons"], list) or not all(isinstance(v, str) and v.strip() and len(v) <= 1200
                 for v in [note["summary"],note["evidence"],*note["lessons"]]):
             raise ValueError("Invalid note text")
@@ -912,7 +909,7 @@ def save_review(db, project, r):
     db.commit()
 
 
-def record_lesson(db, project, shared, a, r, domain):
+def record_lesson(db, project, shared, a, r):
     if r["rounds"][-1]["status"] != "complete" or not a.evidence.strip() or not a.text.strip():
         raise ValueError("Record verification evidence for a completed review")
     if project.casefold() in a.text.casefold() or "sk-proj-" in a.text:
@@ -920,15 +917,15 @@ def record_lesson(db, project, shared, a, r, domain):
     if shared:
         if a.shared:
             raise ValueError("Cloud lessons belong to one project. Omit --shared.")
-        candidate = propose(db, project, domain, a.text)
+        candidate = propose(db, project, a.text)
         if "id" not in candidate:
             return candidate
         db.commit()
         return feedback(db, project, candidate["id"], "verified", a.evidence, publish=True)
     check_observation(db, project, a.text, a.evidence)
-    number = db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence)
-                         VALUES(?,?,?,?,?,?,?)""",
-                        (project,domain,a.shared,r["id"],a.text,a.basis,a.evidence)).lastrowid
+    number = db.execute("""INSERT INTO lessons(project,shared,origin,text,basis,evidence)
+                         VALUES(?,?,?,?,?,?)""",
+                        (project,a.shared,r["id"],a.text,a.basis,a.evidence)).lastrowid
     db.commit()
     return {"lesson": number, "shared": a.shared, "basis": a.basis}
 
@@ -1094,9 +1091,9 @@ def operate(db, root, a, transport=None, *, project=None):
             "SELECT body,created FROM reviews WHERE project=? ORDER BY rowid DESC", (project,))]
     if a.cmd == "lessons":
         review_memory.guidance(db, project)
-        return [dict(number=num, domain=domain, shared=bool(shared), text=text, basis=basis,
-                     created=created, retired=retired) for num, domain, shared, text, basis, created, retired
-                in db.execute("SELECT id,domain,shared,text,basis,created,retired FROM project_lessons "
+        return [dict(number=num, shared=bool(shared), text=text, basis=basis,
+                     created=created, retired=retired) for num, shared, text, basis, created, retired
+                in db.execute("SELECT id,shared,text,basis,created,retired FROM project_lessons "
                               "WHERE project=? OR (shared=1 AND retired IS NULL) ORDER BY id DESC", (project,))]
     if a.cmd in ("retire", "restore", "supersede", "forget"):
         result = review_memory.change_lesson(db, project, a)
@@ -1136,8 +1133,7 @@ def saved_review(db, project, root, a, transport):
     if spec.get("blind") and a.cmd in ("lesson", "verify"):
         raise ValueError("Blind reviews cannot teach lessons or receive verification feedback")
     if a.cmd == "lesson":
-        domain = "finance" if spec["role"] == "finance" else "engineering"
-        return record_lesson(db, project, shared, a, r, domain)
+        return record_lesson(db, project, shared, a, r)
     if a.cmd not in ("respond", "verify"):
         return execute_review(db, project, root, a, r, transport)
     responses = latest(events, include_resolution=False)
@@ -1204,7 +1200,6 @@ def reserve_request(db, project, a, r, payload, lesson_count):
 def complete_round(db, project, r, response, sources, lesson_ids, responses):
     current = r["rounds"][-1]
     spec = r["spec"]
-    domain = "finance" if spec["role"] == "finance" else "engineering"
     current.pop("resume_input", None)
     cost = e.charge(spec["model"], response, cache=spec.get("cache", False))
     current["cache_accounted"] = True
@@ -1220,7 +1215,7 @@ def complete_round(db, project, r, response, sources, lesson_ids, responses):
         text = result.pop("lesson", None)
         if (spec["learning"] and isinstance(text, str) and text.strip() and len(text) <= 600
                 and not private_note(text) and len(r["rounds"]) == 1
-                and propose(db, project, domain, text, r["id"])["status"] == "proposed"):
+                and propose(db, project, text, r["id"])["status"] == "proposed"):
             candidate = text.strip()
     for n in dict.fromkeys(result.get("verified", [])):
         r["decision_history"].append(decision(n, "resolved", responses[str(n)]["reason"],

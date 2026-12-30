@@ -120,8 +120,8 @@ async def check_jev_lessons(root, state):
             for project,text,retired in [("selection","A",None), ("selection","B",None), ("selection","C",None),
                                          ("other","other project",None), ("selection","obsolete","today"),
                                          ("selection","sk-proj-"+"x"*28,None)]:
-                db.execute("""INSERT INTO lessons(project,domain,shared,origin,text,basis,evidence,retired)
-                              VALUES(?,'engineering',0,'fixture',?,'test','example',?)""",
+                db.execute("""INSERT INTO lessons(project,shared,origin,text,basis,evidence,retired)
+                              VALUES(?,0,'fixture',?,'test','example',?)""",
                            ("cloud:"+project,text,retired))
 
         def respond(*answers):
@@ -313,7 +313,7 @@ async def check_sync(root, state):
             patch("cloud.request", side_effect=OSError("offline")) as send:
         server = review_mcp.build_server(root, "publish", shared=True, memory=True, sync_lessons=True,
                                          vault=state / "vault")
-        proposal = (await server.call_tool("learn", dict(lesson=text, domain="finance")))[1]
+        proposal = (await server.call_tool("learn", dict(lesson=text)))[1]
         assert all(len(c.args) == 2 for c in send.call_args_list)
         proof = dict(id=proposal["id"], outcome="verified", verification="Crossed quarter was withheld.")
         result = (await server.call_tool("feedback", proof))[1]
@@ -325,15 +325,15 @@ async def check_sync(root, state):
 
         def confirm(project, path, note=None):
             if path == "bank?state=1":
-                return [dict(domain="engineering", text="Check unit rounding."),
-                        *(dict(domain=n["domain"], text=n["lessons"][0]) for _, n in remote.values())]
+                return [dict(text="Check unit rounding."),
+                        *(dict(text=n["lessons"][0]) for _, n in remote.values())]
             remote[note["summary"].split("/")[2]] = (0, note)
             return {"id": path.split("/")[1]}
 
         send.side_effect = confirm
         assert (await server.call_tool("history", dict(view="sync")))[1]["status"] == "synced"
         assert send.call_count == 2
-        assert send.call_args_list[0].args[2] == dict(domain="finance", lessons=[text], evidence=proof["verification"],
+        assert send.call_args_list[0].args[2] == dict(lessons=[text], evidence=proof["verification"],
                                               summary="infertrim/verified/" + proposal["id"])
         assert text in (state / "vault" / "InferTrim-cloud-publish-memory.md").read_text(encoding="utf8")
         with patch("memory_semantic.embeddings", side_effect=FileNotFoundError):
@@ -353,7 +353,6 @@ async def check_sync(root, state):
             assert not omitted["lessons"]
             missed = dict(id=omitted["lookup"], lesson_number=found["lesson_numbers"][0], outcome="missed")
             assert (await server.call_tool("feedback", missed))[1]["status"] == "missed"
-            assert (await server.call_tool("recall", dict(args, domain="finance")))[1]["lessons"] == [text]
         observed = dict(lesson="Reopen a database after switching its path because open handles keep the old file.",
                         verification="The original handle returned the previous row. Reopening returned the replacement.")
         result = (await server.call_tool("learn", observed))[1]
@@ -399,13 +398,13 @@ async def check_ordinary(a, b, state):
         assert week["useful"] == 2 and week["useful_learned_rules"] == 1
         assert (await client.call_tool("history", {"view": "usage"})).structuredContent["groups"] == []
         observed = dict(lesson="When importing a ledger, keep decimal units until the final rounding step.",
-                        verification="Two half-cent entries summed to one cent before rounding.", domain="finance")
+                        verification="Two half-cent entries summed to one cent before rounding.")
         invalid = dict(observed, verification=observed["lesson"])
         assert (await client.call_tool("learn", invalid)).isError
         assert not (await client.call_tool("history", {"view":"memory"})).structuredContent["pending"]
         assert (await client.call_tool("learn", observed)).structuredContent["status"] == "activated"
         assert (await client.call_tool("learn", observed)).structuredContent["status"] == "duplicate"
-        found = await client.call_tool("recall", dict(task="ledger decimal rounding", domain="finance"))
+        found = await client.call_tool("recall", dict(task="ledger decimal rounding"))
         assert found.structuredContent["lessons"] == [observed["lesson"]]
     async with connect(b, "elsewhere", state, "--memory") as client:
         assert (await client.call_tool("feedback", rating)).isError
@@ -424,7 +423,10 @@ async def check(base):
     await check_execution(a, state)
     await check_jev_lessons(a, state)
     async with connect(a, "sample", state) as first:
-        assert {t.name for t in (await first.list_tools()).tools} == {"delegate", "inspect", "history", "route", "feedback", "learn", "recall"}
+        tools = {t.name: set(t.inputSchema["properties"]) for t in (await first.list_tools()).tools}
+        assert tools["learn"] == {"lesson", "verification"}
+        assert tools["recall"] == {"task"}
+        assert set(tools) == {"delegate", "inspect", "history", "route", "feedback", "learn", "recall"}
         quote = await first.call_tool("route", {"task":"Estimate", "model":"terra",
                                                  "input_tokens":1000,"output_tokens":100})
         assert quote.structuredContent["estimated_usd"] == .0015

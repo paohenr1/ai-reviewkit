@@ -32,9 +32,9 @@ existing history and settlement endpoints.
 ## Concurrent lesson submissions
 
 The Worker checks for an existing initial feedback record in the same
-insert that claims a rule. It compares exact lesson text across categories
+insert that claims a rule. It compares exact lesson text
 within the project, or across the bank for enrolled readers. The first
-submission keeps its category and retirement history. The client confirms
+submission keeps its evidence and retirement history. The client confirms
 the winner from its project records or checks the Worker's confirmation
 against the submitted ID for a duplicate elsewhere in the bank. An exact
 retry of the original request still returns its saved ID.
@@ -121,10 +121,10 @@ the provider issued a new grant.
 
 For a private single-operator database, apply `schema.sql` and enroll each
 device once with `INSERT OR IGNORE INTO bank_readers VALUES ('DEVICE_HASH');`.
-The authenticated project's `GET /projects/PROJECT/bank` returns only domain
-and active verified text across the database. With `?state=1`, an explicit
+The authenticated project's `GET /projects/PROJECT/bank` returns only active
+verified text across the database. With `?state=1`, an explicit
 restore adds `restored: true` so old caches can distinguish it from initial
-approval. The latest explicit decision governs identical domain and text.
+approval. The latest explicit decision governs identical text.
 The Worker serializes exact initial feedback duplicates across bank projects.
 An enrolled device receives a confirmation for its own submission hash when
 another source already owns the text. No foreign evidence is returned. Project grants still control

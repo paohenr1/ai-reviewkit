@@ -61,7 +61,7 @@ class ReviewTest(unittest.TestCase):
     def test_feedback_expiry_rejection_and_project_isolation(self):
         from contextlib import closing
         with closing(review.db_open()) as db:
-            db.executemany("INSERT INTO candidates(project,origin,domain,lesson) VALUES('a',?,'engineering','Check sum')",
+            db.executemany("INSERT INTO candidates(project,origin,lesson) VALUES('a',?,'Check sum')",
                            [("expires",), ("rejected",), ("valid",)])
             db.execute("UPDATE candidates SET expires='2001-01-01' WHERE origin='expires'")
         with closing(review.db_open()) as db:
@@ -885,8 +885,8 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(self.command("cleanup")["proposals"], 0)
         db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[0].started','2000-01-01',
                       '$.rounds[0].completed_at','2000-01-02') WHERE id=?""", (key,))
-        db.execute("INSERT INTO candidates(project,origin,domain,lesson) VALUES(?,?,?,?)",
-                   (str(self.root.resolve()),key,"engineering","Check the sum"))
+        db.execute("INSERT INTO candidates(project,origin,lesson) VALUES(?,?,?)",
+                   (str(self.root.resolve()),key,"Check the sum"))
         self.assertEqual(self.command("cleanup")["proposals"], 0)
         db.execute("DELETE FROM candidates WHERE origin=?", (key,))
         db.execute("UPDATE reviews SET project='cloud:books' WHERE id=?", (key,))

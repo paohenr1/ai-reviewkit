@@ -48,6 +48,13 @@ Check all three user hooks in Codex after moving from project-level hooks.
 Refresh any Obsidian export from its own client. Never copy SQLite files
 between active clients.
 
+When upgrading from 0.3.0 or earlier, stop clients that share a local
+database. Upgrade the Worker and both clients together before resuming sync.
+The first open removes the old label columns in a transaction. Historical
+D1 notes retain their original signatures. Local edit numbers stay the same.
+Bank numbers now depend only on text. Run a fresh lookup before rating
+guidance from an older session.
+
 If a checkout has an ignored `AGENTS.override.md`, include a pointer to
 the repository's [agent instructions](AGENTS.md) in that local override.
 
