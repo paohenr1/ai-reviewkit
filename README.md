@@ -1,46 +1,68 @@
 # InferTrim
 
-[![Awesome MCP Servers](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/paohenr1/infertrim)
+Compare what a coding task could cost on four OpenAI models before sending
+any code. InferTrim runs as a Python CLI or an MCP server for coding agents.
+Choose the model yourself or enable Jev, a separately billed TypeSafe service
+that picks a model for each delegated task.
 
-Estimate API costs before your coding agent sends a request. InferTrim is an
-open-source MCP server and Python CLI. Pick a model yourself or let Jev choose
-one for each task. Shared spending limits and lesson memory are optional.
+## Try it offline
 
-On [20 Python repairs](RESEARCH.md#twenty-python-repairs), Jev routing cut
-estimated API spend by **80%** compared with always using Astra.
-**One fewer repair passed.**
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed,
+try [the published package](https://pypi.org/project/infertrim/) without an API
+key or Git checkout.
+
+```sh
+uvx infertrim route --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
+```
+
+Expect Sol and $0.003 in estimated API costs. The command spends nothing.
+Run `uv tool install infertrim` to keep the CLI and [connect Codex](#connect-codex).
+
+### Compare your own files
+
+File estimates and local delegation are newer than PyPI 0.4.0. From the
+root of this checkout, run the following commands.
+
+```sh
+uv tool install .
+infertrim estimate "Check the revenue calculation" examples/earnings.txt
+```
+
+You get four prices in USD, an approximate input size and the assumed output
+size. The command reads the selected file locally, makes **zero API calls**
+and saves no history. Try your own files with `infertrim estimate "Review the change" app.py`.
+
+## What did routing save?
+
+On [20 Python repairs](RESEARCH.md#twenty-python-repairs), Jev routing cost
+**80% less than always using Astra** and passed one fewer repair.
+Against Sol, the default, it cost **30% less** and passed two more.
 
 | Model selection | Estimated API total | Repairs passed |
 | --- | ---: | ---: |
 | Always Astra | $1.46 | 15/20 |
+| Always Sol | $0.41 | 12/20 |
 | Jev routing | $0.29 | 14/20 |
 
-[![Illustrative routing between Luna and Sol as the coding task changes](examples/routing.gif)](examples/routing.mp4)
+These estimates cover one attempt per repair. Results depend on your tasks
+and baseline. InferTrim only handles work you send through it. The comparison
+doesn't measure savings on Codex or Claude subscriptions.
 
-[Watch the 24-second demo with sound](examples/routing.mp4) · [Compare all four models and test conditions](RESEARCH.md#twenty-python-repairs)
+<details>
+<summary>Watch the 24-second demo (silent animation)</summary>
 
-[PyPI](https://pypi.org/project/infertrim/) · [User guide](GUIDE.md) · [Codex plugin](PLUGIN.md) · [Measured costs](RESEARCH.md) · [Data handling](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+![Example tasks move between models before a comparison of costs and passing repairs](examples/routing.gif)
 
-## Install
+</details>
 
-Use [uv](https://docs.astral.sh/uv/getting-started/installation/) to install
-the CLI and MCP server from PyPI. No Git checkout or API key is required.
+[Download the video with sound (MP4, 4.2 MB)](https://github.com/paohenr1/infertrim/raw/refs/heads/main/examples/routing.mp4) · [All four models and test conditions](RESEARCH.md#twenty-python-repairs)
 
-```sh
-uv tool install infertrim
-```
-
-## Try it offline
-
-```sh
-infertrim route --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
-```
-
-Expect `"alias": "sol"` and `"estimated_usd": 0.003`. This estimate uses the
-[bundled rates](infertrim_router.py). It reads no project files, creates no
-history and spends nothing. [Watch the offline demo](examples/offline-demo.gif).
+[User guide](GUIDE.md) · [Codex plugin](PLUGIN.md) · [Data handling](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 ## Choose who picks the model
+
+The default is Sol. The offline quote uses the token counts you supply.
+It does not analyze the task. [Watch the offline demo](examples/offline-demo.gif).
 
 Use `--model` to compare estimates offline.
 
@@ -55,11 +77,6 @@ When you ask an agent to delegate, name a model to bypass Jev. If you leave
 the model out, a server with `--allow-jev` sends the task to TypeSafe for
 paid selection. Other servers use Sol. See [model selection](GUIDE.md#choose-a-model-or-jev).
 
-## Upgrade shared memory
-
-InferTrim 0.4.0 removes lesson categories. If you sync lessons, [upgrade the
-Worker and all clients together](GUIDE.md#upgrade-shared-memory) before resuming sync.
-
 ## Connect Codex
 
 Run this command inside a trusted project folder with the Codex CLI installed.
@@ -71,7 +88,11 @@ infertrim setup
 This registers a global Codex MCP server that can read files in that folder.
 Start a new Codex session and ask it to use InferTrim to estimate a task.
 Paid delegation, memory, hooks and cloud sync stay off by default.
-See [one-command setup, upgrades and removal](GUIDE.md#install-with-uv).
+Ask the agent to call `route` with a task and a list of relative file paths
+for an offline price comparison. On 0.4.0 supply token counts instead.
+
+To delegate with a local cap, see [local setup and spending](GUIDE.md#local-delegation-and-spending).
+For multiple devices, see [shared setup](worker/README.md).
 
 ## Connect another MCP client
 
@@ -122,13 +143,18 @@ what would be sent, replace `ID` with the returned `id` in `python review.py pay
 ## Before spending or sharing data
 
 - **CLI.** Inspect the payload and the model ID before [approving a paid request](GUIDE.md#send-a-paid-request). Check model access and rates with your provider.
-- **MCP.** A local connection can preview requests. Enabling cloud delegation allows the agent to spend under the shared budget. Optional TypeSafe routing is billed separately.
+- **MCP.** A local connection can preview requests. Paid delegation requires a local MCP budget or a shared D1 budget. Optional TypeSafe routing is billed separately.
 - **Memory.** Memory is off by default. In a shared bank, a verified lesson from one project can reach another project's model. Keep sensitive details out of lessons. Read [what leaves your device](SECURITY.md) before connecting projects.
 
 ## Evaluate the results
 
 See [how we evaluate InferTrim](RESEARCH.md) for first-pass success,
 cost per successful task and cases where memory increased spending.
+
+## Upgrade shared memory
+
+InferTrim 0.4.0 removes lesson categories. If you sync lessons, [upgrade the
+Worker and all clients together](GUIDE.md#upgrade-shared-memory) before resuming sync.
 
 ## Get help
 
@@ -138,3 +164,5 @@ Use a fictional example and leave out keys, project files and logs.
 Report sensitive issues [privately](SECURITY.md).
 
 [MIT License](LICENSE) · Henry Pao
+
+[![Awesome MCP Servers](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/paohenr1/infertrim)

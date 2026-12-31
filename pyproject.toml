@@ -25,12 +25,12 @@ provides a command-line tool and an MCP server for coding agents.
 ## Try an offline estimate
 
 ```sh
-uv tool install infertrim
-infertrim route --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
+infertrim estimate "Check the calculation" app.py
 ```
 
-The estimate uses bundled rates. It requires no API key, reads no project
-files and makes no model request.
+After installation, replace `app.py` with a file in your project. Compare
+four models using the bundled rates and an assumed 1,000 output tokens.
+The estimate reads the file locally and makes no model request.
 
 ## Connect Codex
 

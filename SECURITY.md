@@ -12,11 +12,21 @@ If a credential was exposed, revoke it at its issuer before cleaning up files.
 For a compromised device, remove its project grants and bank access in the [Worker database](worker/README.md#operations).
 Removing a file from a branch leaves earlier copies in Git history.
 
+## Provider keys
+
+Use `infertrim key openai` or `infertrim key typesafe` in a private terminal.
+These commands store plaintext credentials under your InferTrim home. Protect
+that folder and exclude it from repositories and shared drives. See [key
+precedence](GUIDE.md#keys-and-reports). Restart existing clients after changing
+their configuration. Paid delegation grants an agent access to the configured
+budget and selected files inside the registered project.
+
 ## What leaves your device
 
 | Feature | Data boundary |
 | --- | --- |
-| Offline route estimate | Uses local rates and token counts. No network request. |
+| Offline pricing | Uses token counts or reads explicitly selected files for a local estimate. Neither path sends data or writes history. |
+| Local MCP budget | Tracks estimated OpenAI charges and outstanding holds in the local history database. Paid requests still send data to OpenAI. |
 | Local preview | Saves the request locally. Use `payload ID` or MCP `inspect` to review the contents before submission. |
 | OpenAI submission | Sends the selected context, task, instructions and any included lessons or checks. MCP development tasks default to background processing with temporary provider storage. Set `background=false` to opt out of background processing. |
 | TypeSafe routing | Sends your task and a routing question to TypeSafe. For development, the question includes the action and model rates. Optional lesson selection also sends candidate guidance. Avoid pasting sensitive code into the task. |
