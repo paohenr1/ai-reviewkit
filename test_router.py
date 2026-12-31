@@ -46,6 +46,9 @@ class RouterTests(unittest.TestCase):
         self.assertEqual((result["alias"], result["model"], result["estimated_usd"]),
                          ("sol", "gpt-6.2-sol", 0.003))
         self.assertIsNone(route("No counts")["estimated_usd"])
+        self.assertEqual(result["selection"], "default")
+        self.assertIn("No task analysis", result["reason"])
+        self.assertEqual(route("Manual", model="sol")["selection"], "manual")
         classify_task = lambda task: dict(recommendation="luna", confidence=.4)
         quote = route("Add a test for an empty sum", classifier=classify_task,
                       action="implement", tokens=(1000, 100))

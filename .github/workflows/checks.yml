@@ -36,6 +36,9 @@ jobs:
           cd "$RUNNER_TEMP"
           infertrim route --task "Estimate a refactor"
           infertrim-mcp --help
+      - name: Check local and shared MCP delegation with simulated providers
+        if: matrix.python == '3.14'
+        run: python -B check_mcp.py
 
   windows:
     runs-on: windows-latest

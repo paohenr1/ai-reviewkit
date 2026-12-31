@@ -161,8 +161,12 @@ def route(task: str, *, model: str | None = None, tokens: tuple[int, int] | None
         alias = DEFAULT_MODEL if model is None else model
         if not isinstance(alias, str) or alias not in MODELS:
             raise ValueError("Unknown model")
+    selection = "jev" if routing is not None else "manual" if model is not None else "default"
     model = MODELS[alias]
-    return dict(alias=alias, model=model.name, routing=routing,
+    return dict(alias=alias, model=model.name, routing=routing, selection=selection,
+                reason={"default": "Default model. No task analysis. Select a model or opt in to paid Jev routing.",
+                        "manual": "Explicit model selection.", "jev": "Paid TypeSafe routing."}[selection],
+                estimate_basis="Uncached model tokens only" if tokens else "Supply input and output tokens or estimate from files",
                 estimated_usd=None if tokens is None else model.cost_units(*tokens) / UNIT)
 
 

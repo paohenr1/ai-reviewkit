@@ -1,5 +1,7 @@
 """Source selection, structured review requests and standard-tier accounting."""
 import hashlib
+import os
+import sys
 from http.client import HTTPException
 import time
 import json
@@ -161,31 +163,65 @@ def prepare(root, spec, lessons, prior=None):
     return payload, sources, model.cost_units(upper, output, long_context=True)
 
 
-KEY_FILE = Path(__file__).resolve().with_name(".env.local")
+def review_home():
+    return Path(os.environ["INFERTRIM_HOME"]) if "INFERTRIM_HOME" in os.environ else Path.home() / ".infertrim"
 
 
-TYPESAFE_KEY_FILE = Path(__file__).resolve().with_name(".env.typesafe.local")
+KEYS = {"openai": ("OPENAI_API_KEY", ".env.local", r"sk-[a-zA-Z0-9_-]{24,}"),
+        "typesafe": ("TYPESAFE_API_KEY", ".env.typesafe.local", r"""[^\s#'"]+""")}
 
 
-def _key_from_file(path, pattern, error):
+def validate_key(provider, value):
+    name, filename, pattern = KEYS[provider]
+    if not re.fullmatch(pattern, value) or value == "your_actual_key_here":
+        raise ValueError(f"Run infertrim key {provider} or set INFERTRIM_{name}. "
+                         f"Expected one unquoted {name} in {review_home() / filename}")
+    return value
+
+
+def store_key(provider):
+    import getpass
+    import tempfile
+    name, filename, _ = KEYS[provider]
+    if not sys.stdin.isatty():
+        raise ValueError("Enter the key in an interactive terminal")
+    if "INFERTRIM_" + name in os.environ:
+        raise ValueError(f"Unset INFERTRIM_{name} before storing a file key")
+    value = validate_key(provider, getpass.getpass(f"{name} (hidden): "))
+    home = review_home()
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = home / filename
+    with tempfile.TemporaryDirectory(dir=home) as folder:
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+            tmp.write(f"{name}={value}\n".encode())
+        os.replace(tmp.name, path)
+    print(f"Saved {name} in {path}")
+
+
+def provider_key(provider):
+    name, filename, _ = KEYS[provider]
+    env = "INFERTRIM_" + name
+    if env in os.environ:
+        return validate_key(provider, os.environ[env])
+    path = review_home() / filename
+    if not path.exists() and not path.is_symlink() and "INFERTRIM_HOME" not in os.environ:
+        path = Path(__file__).resolve().with_name(filename)
     if path.is_file() and not path.is_symlink():
         lines = path.read_text(encoding="utf-8-sig").splitlines()
         entries = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
         if len(entries) == 1:
-            match = re.fullmatch(pattern, entries[0])
-            if match and match[1] != "your_actual_key_here":
-                return match[1]
-    raise ValueError(error)
+            field, sep, value = entries[0].partition("=")
+            if sep and field.strip() == name:
+                return validate_key(provider, value.strip())
+    return validate_key(provider, "")
 
 
 def typesafe_key():
-    return _key_from_file(TYPESAFE_KEY_FILE, r"TYPESAFE_API_KEY[ \t]*=[ \t]*([^\s#'\"]+)",
-                          "Expected one unquoted TYPESAFE_API_KEY in .env.typesafe.local")
+    return provider_key("typesafe")
 
 
 def reviewer_key():
-    return _key_from_file(KEY_FILE, r"OPENAI_API_KEY[ \t]*=[ \t]*(sk-[a-zA-Z0-9_-]{24,})",
-                          "Set the dedicated OPENAI_API_KEY in the reviewer's .env.local before a paid run.")
+    return provider_key("openai")
 
 
 def send(payload, key, client_request_id):

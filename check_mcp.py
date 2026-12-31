@@ -239,6 +239,18 @@ async def check_execution(root, state):
         assert (await plain.call_tool("inspect", args))[1]["lessons"] == 0
         assert (await plain.call_tool("delegate", args))[1]["status"] == "handoff"
         assert send.call_count == 1
+        local = review_mcp.build_server(root, "local-demo", local=True, memory=True)
+        assert (await local.call_tool("delegate", args))[1]["status"] == "handoff"
+        with closing(review.db_open()) as db:
+            review.budget_report(db, review.Decimal("2"))
+        with patch.object(review.cloud, "request", side_effect=AssertionError("Unexpected cloud call")), patch.object(
+                review.e, "send", return_value=completed) as local_send:
+            local_result = (await local.call_tool("delegate", args))[1]
+            assert local_result["spent_usd"] == .003
+            budget = (await local.call_tool("history", {"view":"budget"}))[1]
+            assert budget["remaining_usd"] == 1.997 and not budget["reserved_usd"]
+            assert (await local.call_tool("delegate", args))[1]["reused"]
+            assert local_send.call_count == 1
         shared = review_mcp.build_server(root, "billing", shared=True)
         with patch.object(review.cloud, "request", return_value={"limit_usd": 0}) as remote:
             assert (await shared.call_tool("delegate", args))[1]["status"] == "handoff"
@@ -432,6 +444,8 @@ async def check(base):
         assert quote.structuredContent["estimated_usd"] == .0015
         assert quote.structuredContent["alias"] == "terra"
         args = dict(task="Find a bug", files=["example.py"])
+        estimate = (await first.call_tool("route", args)).structuredContent
+        assert estimate["models"]["sol"] > estimate["models"]["luna"] and estimate["api_requests"] == 0
         refused = await first.call_tool("delegate", args)
         assert refused.structuredContent["status"] == "handoff"
         assert (await first.call_tool("inspect", dict(args, files=["../bad.py"]))).isError

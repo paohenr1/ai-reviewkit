@@ -29,6 +29,63 @@ class ReviewTest(unittest.TestCase):
         finally:
             db.close()
 
+    def test_local_delegation_holds_and_settlement(self):
+        self.command("budget", "--monthly-usd", "1", "--task-usd", "0.01")
+        def submit(project, task, send):
+            import argparse
+            from contextlib import closing
+            with closing(review.db_open()) as db:
+                preview = self.command("--mcp-project", project, "code", "example.py", "--task", task)
+                args = argparse.Namespace(cmd="run", id=preview["id"], confirm=preview["confirm"],
+                                          delegation=True, approve_usd=review.Decimal("1"))
+                return review.operate(db, self.root, args, send, project="mcp:" + project)
+        with self.assertRaises(review.LocalLimit):
+            submit("a", "Too big", self.reply)
+        self.command("budget", "--monthly-usd", "1")
+        def check_pending(payload):
+            hold = self.command("budget")["reserved_usd"]
+            self.assertGreater(hold, 0)
+            self.command("budget", "--monthly-usd", str(hold))
+            with self.assertRaises(review.LocalLimit):
+                submit("b", "Other project", self.reply)
+            return self.reply(payload)
+        done = submit("a", "First", check_pending)
+        actual = self.command("budget")
+        self.assertEqual(actual["spent_usd"], done["spent_usd"])
+        self.assertEqual(actual["reserved_usd"], 0)
+        self.command("budget", "--monthly-usd", "1")
+        with self.assertRaisesRegex(ValueError, "reconcile"):
+            submit("b", "Unknown", lambda p: 1/0)
+        held = self.command("budget")["reserved_usd"]
+        self.assertGreater(held, 0)
+        from contextlib import closing
+        with closing(review.db_open()) as db:
+            db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[0].started','2000-01-01')""")
+        renewed = self.command("budget")
+        self.assertEqual(renewed["spent_usd"], 0)
+        self.assertEqual(renewed["reserved_usd"], held)
+
+    def test_invalid_caps_preserve_prior_budget(self):
+        initial = self.command("budget", "--monthly-usd", "3", "--task-usd", "2")
+        for args in (["--task-usd", "2"], ["--monthly-usd", "nan"], ["--monthly-usd", "-3"],
+                     ["--monthly-usd", "2", "--task-usd", "3"], ["--monthly-usd", "0.000000001"]):
+            with self.assertRaises(ValueError):
+                self.command("budget", *args)
+        self.assertEqual(self.command("budget"), initial)
+        self.assertEqual(self.command("budget", "--monthly-usd", "0")["remaining_usd"], 0)
+
+    def test_file_estimate(self):
+        quote = review.estimate(self.root, "Fix total", ["example.py"], 100)
+        self.assertGreater(quote["input_tokens"], 0)
+        self.assertEqual(quote["models"]["sol"], (quote["input_tokens"] + 500)*2/1e6)
+        self.assertFalse((self.root / "state").exists())
+        for path in ("../example.py", str(self.file), ".env.local"):
+            with self.assertRaises((ValueError, FileNotFoundError)):
+                review.estimate(self.root, "Fix total", [path])
+        self.file.write_text("sk-" + "a"*40)
+        with self.assertRaises(ValueError):
+            review.estimate(self.root, "Fix total", ["example.py"], 100)
+
     def preview(self):
         return self.command("code", "example.py", "--task", "Check addition")
 
@@ -412,7 +469,7 @@ class ReviewTest(unittest.TestCase):
 
     def test_typesafe_comments(self):
         path = self.root / ".env.typesafe.local"
-        with patch.object(review.e, "TYPESAFE_KEY_FILE", path):
+        with patch.dict(os.environ, {"INFERTRIM_HOME": str(self.root)}, clear=True):
             line = "TYPESAFE_API_KEY=example-only"
             path.write_text("  # label\n\n" + line + "\n# reviewer\n", encoding="utf-8-sig")
             self.assertEqual(review.e.typesafe_key(), "example-only")
@@ -425,8 +482,7 @@ class ReviewTest(unittest.TestCase):
 
     def test_dedicated_key_only(self):
         local = self.root / ".env.local"
-        with patch.object(review.e, "KEY_FILE", local), patch.object(
-                os, "environ", dict(os.environ, OPENAI_API_KEY="unrelated")):
+        with patch.dict(os.environ, {"INFERTRIM_HOME": str(self.root), "OPENAI_API_KEY": "unrelated"}, clear=True):
             for text in ["", "OPENAI_API_KEY="]:
                 local.write_text(text, encoding="utf8")
                 with self.assertRaises(ValueError):
@@ -441,6 +497,14 @@ class ReviewTest(unittest.TestCase):
                 local.write_text(invalid, encoding="utf8")
                 with self.assertRaises(ValueError):
                     review.e.reviewer_key()
+
+    def test_key_survives_install_and_dedicated_override(self):
+        with patch.dict(os.environ, {"INFERTRIM_HOME": str(self.root)}, clear=True), patch(
+                "sys.stdin.isatty", return_value=True), patch("getpass.getpass", return_value="synthetic"):
+            review.e.store_key("typesafe")
+            self.assertEqual(review.e.typesafe_key(), "synthetic")
+            os.environ["INFERTRIM_TYPESAFE_API_KEY"] = "override"
+            self.assertEqual(review.e.typesafe_key(), "override")
 
     def test_decision_trail(self):
         preview = self.preview()

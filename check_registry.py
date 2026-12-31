@@ -31,6 +31,12 @@ async def check(root):
         result = await client.call_tool("route", {"task": "Estimate a refactor",
                                                 "input_tokens": 1000, "output_tokens": 100})
         assert result.structuredContent["estimated_usd"] == 0.003
+        assert result.structuredContent["selection"] == "default"
+        (project / "sample.py").write_text("total = 5")
+        estimate = await client.call_tool("route", {"task": "Check totals", "files": ["sample.py"]})
+        assert estimate.structuredContent["spent_usd"] == 0
+        assert estimate.structuredContent["models"]["sol"] < estimate.structuredContent["models"]["astra"]
+        assert not (root / "state" / "history.sqlite3").exists()
 
 
 if __name__ == "__main__":

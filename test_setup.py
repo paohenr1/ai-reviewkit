@@ -29,7 +29,6 @@ class SetupTest(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, json.dumps(list(self.servers.values())))
         _, _, action, name, separator, python, *args = command
         self.assertEqual((action, separator), ("add", "--"))
-        self.assertNotIn(name, self.servers)
         self.servers[name] = dict(name=name, enabled=True, transport=dict(command=python, args=args))
         return subprocess.CompletedProcess(command, 0)
 
@@ -51,6 +50,22 @@ class SetupTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 setup_codex.connect(self.root, project, False)
         self.assertEqual(json.dumps(self.servers), original)
+
+    def test_update_existing_setup(self):
+        setup_codex.connect(self.root, None, False)
+        setup_codex.connect(self.root, None, True, update=True, local=True, allow_jev=True)
+        args = self.servers["infertrim-sample-app"]["transport"]["args"]
+        self.assertTrue({"--memory", "--local", "--allow-jev"}.issubset(args))
+        with self.assertRaises(ValueError):
+            setup_codex.connect(self.root, None, False, local=True, cloud=True)
+
+    def test_update_preserves_custom_registration(self):
+        setup_codex.connect(self.root, None, False)
+        server = self.servers["infertrim-sample-app"]
+        server["transport"]["env"] = {"INFERTRIM_HOME": "other"}
+        with self.assertRaisesRegex(ValueError, "Preserving custom"):
+            setup_codex.connect(self.root, None, True, update=True)
+        self.assertEqual(self.servers["infertrim-sample-app"], server)
 
     def test_reject_unsafe_project(self):
         for root, project in ((Path.home(), "demo"), (self.root, "../other")):

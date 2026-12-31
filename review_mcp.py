@@ -1,6 +1,5 @@
-"""InferTrim MCP. Cloud delegates use the D1 budget."""
+"""InferTrim MCP. Offline by default. Choose one budget for paid delegation."""
 import argparse
-import json
 import os
 import sqlite3
 import sys
@@ -29,58 +28,16 @@ class InferTrimServer(FastMCP):
         return await super().call_tool(name, arguments)
 
 
-def usage(db, project):
-    """Count each new submission once, including requests awaiting reconciliation."""
-    groups = {}
-    development = dict(submitted=0, accepted=0, reworked=0, discarded=0, unknown=0, unpriced=0,
-                       units=0, jev_tokens=0, sol_units=0, incomparable=0)
-    for role, model, lessons, status, cost, tokens, outcome, usage_json in db.execute("""
-        SELECT json_extract(body,'$.spec.role'), json_extract(body,'$.spec.model'),
-               json_extract(body,'$.rounds[0].delegation.lessons'),
-               json_extract(body,'$.rounds[0].status'), json_extract(body,'$.rounds[0].cost'),
-               coalesce(json_extract(body,'$.spec.routing.input_tokens'),0),
-               json_extract(body,'$.rounds[0].delegation.outcome'), json_extract(body,'$.rounds[0].usage')
-        FROM reviews WHERE project=? AND json_type(body,'$.rounds[0].delegation')='object'
-        AND datetime(json_extract(body,'$.rounds[0].started'))>=datetime('now','-7 days')""", (project,)):
-        key = role, model, bool(lessons)
-        group = groups.setdefault(key, dict(role=role, model=model, lessons_included=bool(lessons), submitted=0,
-            completed=0, accepted=0, reworked=0, discarded=0, unknown=0, unpriced=0, units=0, jev_tokens=0))
-        for row in (group, development) if role == "develop" else (group,):
-            row["submitted"] += 1
-            row["units"] += cost or 0
-            row["unpriced"] += cost is None
-            row["jev_tokens"] += tokens
-            if status == "complete":
-                row[outcome or "unknown"] += 1
-        if status == "complete":
-            group["completed"] += 1
-        if role == "develop":
-            usage = json.loads(usage_json) if usage_json else None
-            if not usage or usage["output_tokens"] > router.MODELS["sol"].max_output_tokens:
-                development["incomparable"] += 1
-            else:
-                development["sol_units"] += review.e.usage_cost("sol", usage, cache=True)
-    for group in groups.values():
-        group["openai_usd"] = group.pop("units") / router.UNIT
-    openai = Decimal(development.pop("units")) / router.UNIT
-    jev = development["jev_tokens"] * router.JEV_INPUT_USD
-    total = openai + jev
-    baseline = Decimal(development.pop("sol_units")) / router.UNIT
-    priced = development["submitted"] and not development["unpriced"]
-    comparable = priced and not development["incomparable"]
-    accepted = development["accepted"]
-    development.update(openai_usd=float(openai), estimated_jev_usd=float(jev),
-                       estimated_total_usd=float(total) if priced else None,
-                       estimated_sol_usd=float(baseline) if comparable else None,
-                       estimated_net_savings_usd=float(baseline - total) if comparable else None,
-                       estimated_usd_per_accepted=float(total / accepted) if priced and accepted else None)
-    return dict(days=7, development=development, groups=list(groups.values()))
-
-
-def build_server(root: Path, project: str, shared=False, *, memory=False, allow_jev=False,
+def build_server(root: Path, project: str, shared=False, *, local=False, memory=False, allow_jev=False,
                  sync_lessons=False, jev_lessons=False, vault=None):
+    if local and shared:
+        raise ValueError("Choose --local or --cloud")
     if jev_lessons and not (memory and allow_jev):
         raise ValueError("--jev-lessons requires --memory and --allow-jev")
+
+    def memory_off():
+        return dict(status="disabled", reason="Enable --memory on the MCP server to use lessons")
+
     server = InferTrimServer("InferTrim")
     ranker = LessonRanker() if memory else None
     namespace = ("cloud:" if shared else "mcp:") + project
@@ -132,11 +89,16 @@ def build_server(root: Path, project: str, shared=False, *, memory=False, allow_
     @server.tool()
     def route(task: str, model: str | None = None, action: Action | None = None,
               review_type: ReviewType | None = None, approve_jev: bool = False,
-              input_tokens: int | None = None, output_tokens: int | None = None) -> dict[str, Any]:
-        """Recommend a model without files, memory or execution. Optional uncached estimate
-        needs both token counts. Intelligent routing incurs a separate TypeSafe charge."""
+              input_tokens: int | None = None, output_tokens: int | None = None, files: list[str] | None = None) -> dict[str, Any]:
+        """Compare prices offline with explicit relative files, or quote a model with token counts.
+        No OpenAI calls. Defaults to Sol. approve_jev bills TypeSafe separately for task selection."""
+        if files is not None:
+            if model or approve_jev or review_type or input_tokens is not None:
+                raise ValueError("File comparisons are offline. Omit model, approve_jev, review_type and input_tokens")
+            return review.estimate(root, task, files, 1000 if output_tokens is None else output_tokens,
+                                   action or "investigate")
         if approve_jev and not allow_jev:
-            raise ValueError("Jev disabled on this server")
+            raise ValueError("Jev disabled. Enable --allow-jev on the MCP server for separately billed routing")
         return review.route_task(task, model, action, review_type, approve_jev, input_tokens, output_tokens)
 
     def prepare(task, files, role, action, answer, model, approve_jev, review_type, cache, fresh, blind, background):
@@ -153,7 +115,7 @@ def build_server(root: Path, project: str, shared=False, *, memory=False, allow_
         if model is not None and model not in router.MODELS:
             raise ValueError("Choose a model from " + ", ".join(router.MODELS))
         if approve_jev and not allow_jev:
-            raise ValueError("Jev disabled on this server")
+            raise ValueError("Jev disabled. Enable --allow-jev on the MCP server for separately billed routing")
         return execute(role, action=action, task=task, files=files, answer=answer, model=model,
                        review_type=review_type, approve_jev=approve_jev, cache=cache,
                        background=role == "develop" if background is None else background,
@@ -171,19 +133,24 @@ def build_server(root: Path, project: str, shared=False, *, memory=False, allow_
         Development defaults to temporary OpenAI background storage. Set background=false to opt out.
         If resume is returned, use history(view="resume", id=resume) instead of resubmitting.
         Only use feedback for evidence already observed. Omit model for Jev when enabled or Sol otherwise."""
-        if not shared:
-            return dict(status="handoff", reason="Paid delegation disabled")
+        if not (shared or local):
+            return dict(status="handoff", reason="Paid delegation disabled. Use inspect for a free preview "
+                        "or configure --local and infertrim budget, or --cloud for D1.")
+        if local:
+            with closing(review.db_open()) as db:
+                if not review.budget_report(db)["remaining_usd"]:
+                    return dict(status="handoff", reason="No local funds available. Check infertrim budget")
         try:
             draft = prepare(task, files, role, action, answer, model, allow_jev and model is None,
                             review_type, cache, False, False, background)
             if draft.get("reused"):
                 return draft
-            approval = Decimal(str(cloud.request(project, "budget")["limit_usd"]))
+            approval = Decimal(str(draft["pending_reserve_usd"] if local else cloud.request(project, "budget")["limit_usd"]))
             if approval <= 0:
                 return dict(status="handoff", reason="D1 budget disabled")
             return execute("run", id=draft["id"], confirm=draft["confirm"],
-                           delegation=True, approve_usd=approval, cloud=project)
-        except (review.LessonRoutingError, router.ModelUnavailable) as exc:
+                           delegation=True, approve_usd=approval, cloud=project if shared else None)
+        except (review.LocalLimit, review.LessonRoutingError, router.ModelUnavailable) as exc:
             return dict(status="handoff", reason=str(exc))
         except cloud.ReservationConflict as exc:
             return dict(status="handoff", reason=str(exc), id=draft["id"])
@@ -206,7 +173,7 @@ def build_server(root: Path, project: str, shared=False, *, memory=False, allow_
                  "Omit verification to propose locally. Skip guesses, private details and routine work.")
     def learn(lesson: str, verification: str | None = None) -> dict[str, Any]:
         if not memory:
-            return dict(status="disabled")
+            return memory_off()
         with closing(review.db_open()) as db:
             if sync_lessons:
                 cloud.load_bank(db, project)
@@ -223,7 +190,7 @@ def build_server(root: Path, project: str, shared=False, *, memory=False, allow_
         with lessons. Rate known outcomes via feedback
         with id=lookup and lesson_number. For missed use bank_number when present, otherwise number from history(memory)."""
         if not memory:
-            return dict(status="disabled")
+            return memory_off()
         with closing(review.db_open()) as db:
             pooled = sync_lessons and cloud.load_bank(db, project)
             receipt = {"scope": "bank" if pooled else "offline" if sync_lessons else "local"}
@@ -250,7 +217,7 @@ def build_server(root: Path, project: str, shared=False, *, memory=False, allow_
                     raise ValueError("No completed delegation in this project or outcome already recorded")
                 return dict(status=outcome)
         if not memory:
-            return dict(status="disabled")
+            return memory_off()
         with closing(review.db_open()) as db:
             if outcome in ("useful", "ignored", "missed"):
                 if outcome == "missed" and sync_lessons:
@@ -267,14 +234,14 @@ def build_server(root: Path, project: str, shared=False, *, memory=False, allow_
     @server.tool()
     def history(view: Literal["local", "shared", "budget", "show", "resume", "memory", "usage", "sync"] = "local",
                 id: str | None = None) -> dict[str, Any]:
-        """List records, resume a response, or read shared history or budget.
-        Budget separates recent holds from unresolved holds aged at least 24 hours. Both reduce availability.
+        """List records, resume a response, or read the current budget.
+        Local MCP limits cover this device. D1 limits cover connected cloud projects.
         Use usage for seven days of local costs, outcomes and estimated development savings versus Sol.
         Use memory for active lessons, unverified candidates and seven days of local activity.
         Use sync to retry queued verifications and refresh the cache from D1."""
         if view == "sync":
             if not sync_lessons:
-                return dict(status="disabled")
+                return dict(status="disabled", reason="Lesson sync requires --cloud --memory --sync-lessons")
             with closing(review.db_open()) as db:
                 cloud.sync_lessons(db, project)
                 result = dict(status="synced")
@@ -282,17 +249,20 @@ def build_server(root: Path, project: str, shared=False, *, memory=False, allow_
                 return result
         if view == "usage":
             with closing(review.db_open()) as db:
-                return usage(db, namespace)
+                return review.usage(db, namespace)
         if view == "memory":
-            return execute("activity") if memory else dict(status="disabled")
+            return execute("activity") if memory else memory_off()
+        if view == "budget" and not shared:
+            with closing(review.db_open()) as db:
+                return dict(review.budget_report(db), delegation_enabled=local)
         if view == "resume":
-            if not id or not shared:
+            if not id or not (local or shared):
                 raise ValueError("Resume requires a review ID and delegation enabled")
-            return execute("resume", id=id, cloud=project)
+            return execute("resume", id=id, cloud=project if shared else None)
         if view == "local":
             return dict(records=execute("history"))
         if not shared:
-            raise ValueError("Shared history disabled")
+            raise ValueError("Use view=local for this device. Shared history requires --cloud")
         if view == "show":
             return cloud.show(project, id or "")
         if view == "budget":
@@ -303,10 +273,12 @@ def build_server(root: Path, project: str, shared=False, *, memory=False, allow_
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(prog="infertrim mcp", description=__doc__, allow_abbrev=False)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--project-id", required=True)
-    parser.add_argument("--cloud", action="store_true", help="Enable delegation under the D1 budget and share project history")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--local", action="store_true", help="Allow paid delegation under the local MCP budget")
+    mode.add_argument("--cloud", action="store_true", help="Enable delegation under the D1 budget and share project history")
     parser.add_argument("--memory", action="store_true", help="Use project lessons and collect local candidates")
     parser.add_argument("--sync-lessons", action="store_true", help="Use D1 as the verified lesson store for this project")
     parser.add_argument("--allow-jev", action="store_true",
@@ -320,7 +292,7 @@ if __name__ == "__main__":
         from memory_semantic import preload_before_stdio
         preload_before_stdio()
     vault = os.getenv("INFERTRIM_VAULT")
-    build_server(args.root.resolve(), args.project_id, args.cloud,
+    build_server(args.root.resolve(), args.project_id, args.cloud, local=args.local,
                  vault=Path(vault) if vault else None,
                  memory=args.memory, allow_jev=args.allow_jev, sync_lessons=args.sync_lessons,
                  jev_lessons=args.jev_lessons).run(transport="stdio")
