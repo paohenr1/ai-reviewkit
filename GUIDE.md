@@ -61,8 +61,8 @@ connection with `codex mcp remove SERVER_NAME`, then run
 
 ## Local delegation and spending
 
-For the development checkout run `uv tool install .` at the repository root.
-PyPI 0.4.0 supports offline previews and shared delegation only.
+Local delegation requires InferTrim 0.5.0 or later. If you installed an
+earlier version with uv, run `uv tool upgrade infertrim`.
 
 1. Save a dedicated OpenAI key with `infertrim key openai`. Enter it at the
    hidden prompt. Check your access to the [configured models](infertrim_router.py).

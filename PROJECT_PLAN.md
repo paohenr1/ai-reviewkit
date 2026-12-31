@@ -6,13 +6,11 @@ Reduce the premium agent capacity and API spend needed to finish equivalent
 work at acceptable quality. Report these outcomes separately. A subscription
 token saved is only a financial saving when it changes the developer's bill.
 
-## Next release
+## Local delegation in 0.5.0
 
-Verify the checkout-only file estimator, updatable Codex registration and
-local MCP budget on a clean install. Keep paid submission opt-in. The local
-cap applies to one InferTrim home. D1 remains authoritative for shared
-connections. Verify the public package before switching the quick start
-from checkout installation back to PyPI.
+File estimates run offline. Codex registrations can be updated in place.
+Paid submission stays opt-in. The local MCP cap applies to one InferTrim
+home. D1 remains authoritative for shared connections.
 
 ## Release scope
 

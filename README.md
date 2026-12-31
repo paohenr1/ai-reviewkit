@@ -20,17 +20,16 @@ Run `uv tool install infertrim` to keep the CLI and [connect Codex](#connect-cod
 
 ### Compare your own files
 
-File estimates and local delegation are newer than PyPI 0.4.0. From the
-root of this checkout, run the following commands.
+With InferTrim 0.5.0 or later, open your project and replace `app.py` with
+a file you want to check.
 
 ```sh
-uv tool install .
-infertrim estimate "Check the revenue calculation" examples/earnings.txt
+infertrim estimate "Review the change" app.py
 ```
 
 You get four prices in USD, an approximate input size and the assumed output
 size. The command reads the selected file locally, makes **zero API calls**
-and saves no history. Try your own files with `infertrim estimate "Review the change" app.py`.
+and saves no history.
 
 ## What did routing save?
 
@@ -89,7 +88,7 @@ This registers a global Codex MCP server that can read files in that folder.
 Start a new Codex session and ask it to use InferTrim to estimate a task.
 Paid delegation, memory, hooks and cloud sync stay off by default.
 Ask the agent to call `route` with a task and a list of relative file paths
-for an offline price comparison. On 0.4.0 supply token counts instead.
+for an offline price comparison.
 
 To delegate with a local cap, see [local setup and spending](GUIDE.md#local-delegation-and-spending).
 For multiple devices, see [shared setup](worker/README.md).
