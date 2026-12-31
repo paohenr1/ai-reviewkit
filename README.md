@@ -3,9 +3,21 @@
 [![Awesome MCP Servers](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/paohenr1/infertrim)
 
 Estimate API costs before your coding agent sends a request. InferTrim is an
-open-source MCP server and Python CLI that routes tasks to models, enforces
-shared spending limits when connected to Cloudflare and recalls verified
-lessons when you enable memory.
+open-source MCP server and Python CLI. Pick a model yourself or let Jev choose
+one for each task. Shared spending limits and lesson memory are optional.
+
+On [20 Python repairs](RESEARCH.md#twenty-python-repairs), Jev routing cut
+estimated API spend by **80%** compared with always using Astra.
+**One fewer repair passed.**
+
+| Model selection | Estimated API total | Repairs passed |
+| --- | ---: | ---: |
+| Always Astra | $1.46 | 15/20 |
+| Jev routing | $0.29 | 14/20 |
+
+[![Illustrative routing between Luna and Sol as the coding task changes](examples/routing.gif)](examples/routing.mp4)
+
+[Watch the 24-second demo with sound](examples/routing.mp4) · [Compare all four models and test conditions](RESEARCH.md#twenty-python-repairs)
 
 [PyPI](https://pypi.org/project/infertrim/) · [User guide](GUIDE.md) · [Codex plugin](PLUGIN.md) · [Measured costs](RESEARCH.md) · [Data handling](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
@@ -27,17 +39,6 @@ infertrim route --task "Estimate a refactor" --input-tokens 1000 --output-tokens
 Expect `"alias": "sol"` and `"estimated_usd": 0.003`. This estimate uses the
 [bundled rates](infertrim_router.py). It reads no project files, creates no
 history and spends nothing. [Watch the offline demo](examples/offline-demo.gif).
-
-## What did routing save?
-
-On 20 historical Python repairs, Jev's choices passed **14 of 20** tasks
-at an estimated **$0.29** in API costs. Using Astra every time passed
-**15 of 20** at **$1.46**. The cheaper route missed one additional repair.
-Your results will depend on the tasks and the model you usually use.
-
-[![24-second demo comparing API spend and passing repairs](examples/repair-cost.gif)](RESEARCH.md#twenty-python-repairs)
-
-[See all four models, test criteria and limitations](RESEARCH.md#twenty-python-repairs).
 
 ## Choose who picks the model
 
