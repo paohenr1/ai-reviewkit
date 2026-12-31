@@ -14,7 +14,7 @@ class ReviewTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve(strict=True)
         home = patch.object(review, "review_home", return_value=self.root / "state")
         home.start()
         self.addCleanup(home.stop)
@@ -25,7 +25,7 @@ class ReviewTest(unittest.TestCase):
         db = review.db_open()
         try:
             with patch("sys.argv", ["review.py", *args]):
-                return review.operate(db, self.root.resolve(), review.cli(), transport)
+                return review.operate(db, self.root, review.cli(), transport)
         finally:
             db.close()
 
@@ -275,7 +275,7 @@ class ReviewTest(unittest.TestCase):
         case = dict(id="old", archive="a"*64, title="Closing price", keywords=[], component="ledger",
                     category="scope", check="Compare prior quotes")
         with closing(review.db_open()) as db:
-            review_memory.save_index(db, str(self.root.resolve()), "a"*64, [case])
+            review_memory.save_index(db, str(self.root), "a"*64, [case])
         first, = self.command("lessons")
         self.assertEqual(first["text"], case["check"])
         self.assertEqual(self.command("lessons"), [first])
@@ -885,7 +885,7 @@ class ReviewTest(unittest.TestCase):
         try:
             record = json.loads(db.execute("SELECT body FROM reviews WHERE id=?", (p["id"],)).fetchone()[0])
             record["spec"].pop("source_prefix", None)
-            payload, _, reserve = review.e.prepare(self.root.resolve(), record["spec"], [])
+            payload, _, reserve = review.e.prepare(self.root, record["spec"], [])
             self.assertEqual(json.loads(payload["input"][1]["content"][0]["text"]),
                              {"lessons": [], "sources": {"example.py": "total = 5"}})
             p["confirm"] = review.e.fingerprint(payload)
@@ -950,7 +950,7 @@ class ReviewTest(unittest.TestCase):
         db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[0].started','2000-01-01',
                       '$.rounds[0].completed_at','2000-01-02') WHERE id=?""", (key,))
         db.execute("INSERT INTO candidates(project,origin,lesson) VALUES(?,?,?)",
-                   (str(self.root.resolve()),key,"Check the sum"))
+                   (str(self.root),key,"Check the sum"))
         self.assertEqual(self.command("cleanup")["proposals"], 0)
         db.execute("DELETE FROM candidates WHERE origin=?", (key,))
         db.execute("UPDATE reviews SET project='cloud:books' WHERE id=?", (key,))
