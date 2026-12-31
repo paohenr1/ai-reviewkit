@@ -10,7 +10,7 @@ Replace uppercase placeholders with values from your own setup.
 | Preview a request | [Offline review](#try-a-review-offline) · [Routing](#choose-a-model-without-a-review) · [Model selection](#choose-a-model-or-jev) |
 | Connect a coding agent | [One-command setup](#install-with-uv) · [Windows setup](#install-on-windows) · [MCP tools](#delegate-through-mcp) · [Permissions](#permissions-and-upgrades) |
 | Use memory | [Learning](#optional-learning) · [Hooks](#optional-codex-reminders) · [Export](#read-memory-activity-or-export-a-note) · [Retirement](#manage-lesson-status) |
-| Control spending | [Reuse](#reuse-and-prompt-costs) · [Paid CLI requests](#send-a-paid-request) · [Recovery](#recover-a-disconnected-request) |
+| Control spending | [Local delegation](#local-delegation-and-spending) · [Reuse](#reuse-and-prompt-costs) · [Paid CLI requests](#send-a-paid-request) · [Recovery](#recover-a-disconnected-request) |
 | Review a change | [Check a fix](#check-a-fix) · [Decisions](#decision-history) · [Verified checks](#use-verified-checks-in-a-review) |
 | Customize routing | [Jev](#optional-intelligent-routing) · [Python API](#reuse-the-router-in-python) |
 | Manage shared data | [Local cases](#search-local-review-cases) · [Shared history](#share-history-through-cloudflare) · [Lesson bank](#share-verified-lessons-across-projects) |
@@ -38,7 +38,9 @@ stay off. Append `--memory` during setup to enable local memory.
 For a folder called `Sample App`, the server name is `infertrim-sample-app`.
 Check it with `codex mcp list`. Rerunning setup preserves an identical connection.
 Use `--project-id another-app` for a different folder with the same name.
-To change a connection, inspect its settings first and remove it explicitly.
+To change an existing setup registration, use `infertrim setup --update`
+with all desired flags. Omitted flags turn off. Inspect custom registrations
+with `codex mcp get SERVER_NAME` before changing them manually.
 
 For the CLI and stdio server alone, run the following instead.
 
@@ -56,6 +58,64 @@ follow the checkout instructions below.
 See [upgrade instructions](#upgrade-shared-memory). To uninstall, remove each
 connection with `codex mcp remove SERVER_NAME`, then run
 `uv tool uninstall infertrim`. Your local history stays on disk.
+
+## Local delegation and spending
+
+Local delegation requires InferTrim 0.5.0 or later. If you installed an
+earlier version with uv, run `uv tool upgrade infertrim`.
+
+1. Save a dedicated OpenAI key with `infertrim key openai`. Enter it at the
+   hidden prompt. Check your access to the [configured models](infertrim_router.py).
+2. Set a local budget. For example, `infertrim budget --monthly-usd 10 --task-usd 2`
+   allows up to $10 in estimated OpenAI charges per UTC calendar month, with
+   a $2 reservation ceiling per delegation. Pick limits you can afford.
+3. In a trusted folder, run `infertrim setup --local`. For a project already
+   registered by setup, run `infertrim setup --update --local` instead.
+   For another MCP client, add `--local` to its server arguments.
+4. Start a new session. Ask the agent to use InferTrim to inspect a task first.
+   Review the selected files. A request to delegate can send them to OpenAI.
+   The agent remains responsible for applying and testing edits.
+
+Local MCP projects using the same InferTrim home share one SQLite budget.
+`infertrim budget` shows estimated spending, active holds and remaining funds.
+A preview reserves nothing. At submission the client checks a conservative
+upper bound, including the maximum output, under a database write lock.
+When usage arrives, the token charge replaces the hold. Unknown charges keep
+their holds across month boundaries. Resume a saved response by ID and avoid
+resubmitting uncertain work. The local cap does not cover manual CLI approvals,
+other devices, D1 connections, TypeSafe charges or provider price changes.
+
+Setting the monthly limit replaces both caps. Omit `--task-usd` to clear the
+task cap. Set `infertrim budget --monthly-usd 0` to stop new local MCP submissions.
+Use `infertrim setup --update` and restart the client to return a connection
+to offline defaults. Existing sessions retain their flags until restarted.
+
+For paid automatic selection, run `infertrim key typesafe` and add
+`--allow-jev` to the setup options. For example,
+`infertrim setup --update --local --allow-jev --memory` enables local
+delegation, paid routing and local lessons. TypeSafe receives the task
+and can charge for routing even if the OpenAI reservation fails.
+An explicit model bypasses Jev. Without Jev or a model, Sol is the default.
+Use `--cloud` instead of `--local` for an existing [D1 budget](worker/README.md).
+
+### Keys and reports
+
+`infertrim key openai` and `infertrim key typesafe` replace the respective
+plaintext file in your private InferTrim home (`~/.infertrim` by default,
+overridden by `INFERTRIM_HOME`). Protect that folder and keep it out of Git.
+Dedicated `INFERTRIM_OPENAI_API_KEY` and `INFERTRIM_TYPESAFE_API_KEY`
+environment variables take precedence. Ordinary provider variables are ignored.
+An existing installation without a custom home can still read legacy key files
+beside the package when the corresponding home file is absent. Move those keys
+before reinstalling.
+
+`infertrim usage` reports seven days of local MCP development delegation on this device.
+Use `infertrim --mcp-project sample usage` or `infertrim --cloud sample usage`
+for one project's local records. The development comparison prices the same
+recorded tokens at Sol rates. It includes recorded Jev input charges on those
+submissions and cannot predict how many tokens Sol would actually use.
+Missing usage suppresses the savings estimate. Check provider invoices for
+actual charges.
 
 ## Try a review offline
 
@@ -114,7 +174,7 @@ Configure credentials on each device. Git does not synchronize API keys, device 
 
 ## Choose a model without a review
 
-Use `route` for a recommendation without source files, memory, history or
+Use `route` with token counts for a quote without source files, memory, history or
 OpenAI execution. The offline default returns Sol and an uncached
 estimate of $0.003. Omit both counts for a null estimate.
 
@@ -122,7 +182,13 @@ estimate of $0.003. Omit both counts for a null estimate.
 python review.py route --task "Estimate a refactor" --input-tokens 1000 --output-tokens 100
 ```
 
-The MCP tool `route` takes the same arguments with underscores. Choose an
+For a file comparison, run `infertrim estimate "Check totals" app.py --output-tokens 500`.
+This uses the serialized development request size divided by four, rounded up.
+Non-English text or dense code may need many more tokens. The MCP `route`
+tool accepts `files` for this offline estimate. Omit model selection and
+input counts when passing files.
+
+For a token quote the MCP tool takes the same arguments with underscores. Choose an
 alias with `--model` or use `--approve-jev` for one paid TypeSafe request.
 Supply `--action implement` for development or `--review-type financial` for
 a financial check. Estimates exclude Jev. Each intelligent route call is
@@ -210,7 +276,7 @@ python -m pip check
 ```
 
 Start with a trusted project root and a stable, unique project ID. A server
-started without `--cloud` can inspect and route offline. It returns
+started without `--cloud` or `--local` can inspect and route offline. It returns
 `handoff` for delegation. This example starts a stdio server. It waits for messages from an MCP client. Use the same arguments in your client configuration with absolute paths to the interpreter, script and project root.
 
 ```sh
@@ -220,12 +286,12 @@ python -B review_mcp.py --root examples --project-id demo
 | Tool | Purpose |
 | --- | --- |
 | `delegate` | Prepare, reuse or submit a task within configured limits. |
-| `route` | Recommend a model without loading history, evidence or project memory. |
+| `route` | Compare prices for explicit files offline, or select a model and quote token counts. |
 | `inspect` | Preview a task or pass just its `id` to inspect the outgoing request. |
 | `learn` | Save a rule with an observed result, or propose it locally without verification. |
 | `recall` | Rank relevant lessons locally, including shared guidance when enabled. |
 | `feedback` | Record the outcome of a delegation or verify a candidate lesson independently. |
-| `history` | List local summaries, inspect project learning with `view="memory"` or retrieve a pending response with `view="resume"` and its ID. Cloud clients can select `view` of `shared`, `budget` or `show` with an ID. |
+| `history` | List local summaries, inspect project learning with `view="memory"` or retrieve a pending response with `view="resume"` and its ID. Read the current budget with `view="budget"`. Cloud clients also support `shared` and `show`. |
 
 Example arguments for `inspect` or `delegate` on the example project
 
@@ -254,10 +320,7 @@ proposals. The calling agent applies edits and runs tests. Use `role` of
   optional D1 task cap covers the initial request and verification together.
   TypeSafe is billed separately. Findings in cloud history may include
   quotations. On budget handoff, continue locally without retrying.
-- When upgrading, remove `--shared-budget` and `--limits-usd` with its three
-  amounts from existing server arguments before restarting Codex. All cloud
-  connections can now delegate. Local-only connections support offline
-  inspection without paid OpenAI submissions.
+- `--local` enables [local MCP spending](#local-delegation-and-spending). It cannot be combined with `--cloud`.
 - `--memory` enables project guidance and optional lesson candidates in the same
   model response. It is off by default. Normal task history and result reuse
   are separate. The memory-free `route` tool opens no database.
@@ -265,7 +328,7 @@ proposals. The calling agent applies edits and runs tests. Use `role` of
   to TypeSafe for paid routing. TypeSafe bills separately from OpenAI.
   Without that flag, omitted models default to Sol, including for finance,
   design and larger changes. Choose Astra explicitly when needed.
-  OpenAI submission requires a shared budget.
+  OpenAI delegation requires a local or shared budget.
 - Existing clients must replace `preview` and `payload` with `inspect`,
   `run_development` with `delegate` and `resume_development` with
   `history(view="resume", id=ID)`. Remove `--allow-development` and
@@ -502,7 +565,7 @@ data and anything you lack permission to share. File filters cannot detect
 every sensitive value. MCP `delegate` uses the same provider key.
 
 1. Check the model ID in the payload against your account's available models. To switch, create a new preview with `--model luna`, `--model terra`, `--model sol`, or `--model astra`. Check the configured rates in [infertrim_router.py](infertrim_router.py) against [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
-2. Create a private `.env.local` next to `review.py` containing one unquoted assignment, `OPENAI_API_KEY=your-key-here`. Replace the placeholder with your key. Blank lines and full lines starting with `#` are allowed. The CLI ignores shell credentials.
+2. Run `infertrim key openai` and enter the key at the hidden prompt. See [key storage](#keys-and-reports).
 3. Replace `ID`, `FINGERPRINT`, and `LIMIT` below with the preview ID, its `confirm` value, and the total USD amount you approve for this review, including verification.
 
 ```sh
@@ -840,7 +903,7 @@ Jev estimates the reasoning a task needs from its description. You can require a
 
 MCP uses `review_type` with the same three values. For development, compare `routing.recommendation` with `routing.reviewer`, the model selected after safeguards. Independent reviews retain `routing.scope` and `routing.effective_scope`. Both paths report `confidence` and `reason`. A new review type or routing policy invalidates completed-result reuse. Older pending requests and verification rounds keep their original model.
 
-Run `python review.py check-jev` to validate the format of `.env.typesafe.local` beside `review.py`. Use one unquoted `TYPESAFE_API_KEY` assignment. Blank lines and full lines starting with `#` are allowed. The check runs offline and cannot confirm account access. To enable routing for one preview, use `--approve-jev` on the CLI.
+Run `infertrim key typesafe` to save the key. `infertrim check-jev` validates its format offline without confirming account access. Use `--approve-jev` to authorize one paid CLI selection.
 
 Read the task before approving. The CLI sends the task and routing question
 to TypeSafe. Files, paths and lessons stay private unless you put them in

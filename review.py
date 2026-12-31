@@ -1,4 +1,4 @@
-"""Local review CLI. OpenAI runs and optional Jev routing require explicit approval."""
+"""Estimate costs, route coding tasks and manage spending. Paid requests require approval."""
 import argparse
 import json
 import os
@@ -15,17 +15,33 @@ import review_memory
 import engine as e
 import infertrim_router as router
 from infertrim_router import UNIT
+from engine import review_home
 
 
 def cli():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(prog="infertrim", description=__doc__,
+        epilog="Start free: infertrim estimate 'Check totals' app.py. "
+               "Use infertrim COMMAND --help for details. Start an MCP server with infertrim mcp --help.")
     p.add_argument("--project", type=Path, default=Path.cwd(), help="Project root, defaults to current directory")
     p.add_argument("--cloud", metavar="PROJECT", help="Use a stable shared project slug")
     p.add_argument("--mcp-project", help="Local MCP project ID for follow-up commands")
-    sub = p.add_subparsers(dest="cmd", required=True)
-    setup = sub.add_parser("setup", help="Connect this project to Codex for offline previews")
+    sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
+    estimate_cmd = sub.add_parser("estimate", help="Compare model prices for local files for free")
+    estimate_cmd.add_argument("task")
+    estimate_cmd.add_argument("files", nargs="+", help="Explicit project-relative files")
+    estimate_cmd.add_argument("--output-tokens", type=int, default=1000, help="Assumed output (default 1000)")
+    estimate_cmd.add_argument("--action", choices=router.ACTIONS, default="investigate")
+    setup = sub.add_parser("setup", allow_abbrev=False, help="Connect this project to Codex (offline by default)")
     setup.add_argument("--project-id")
     setup.add_argument("--memory", action="store_true", help="Enable local lesson memory")
+    mode = setup.add_mutually_exclusive_group()
+    mode.add_argument("--local", action="store_true", help="Allow paid delegation against the local MCP budget")
+    mode.add_argument("--cloud", dest="use_d1", action="store_true", help="Allow paid delegation with the configured D1 budget")
+    setup.add_argument("--allow-jev", action="store_true", help="Enable separately billed TypeSafe routing")
+    setup.add_argument("--update", action="store_true", help="Replace this setup registration with the supplied options")
+    sub.add_parser("usage", help="Seven days of development delegation costs and estimated savings versus Sol")
+    sub.add_parser("key", help="Save or replace a provider key in your private InferTrim folder").add_argument(
+        "provider", choices=e.KEYS)
     review_memory.commands(sub)
     for role in ("route", *e.ROLES):
         about = "Recommend a model without files or execution" if role == "route" else f"Prepare a local {role} review"
@@ -60,7 +76,9 @@ def cli():
     mode.add_argument("--apply", action="store_true", help="Remove eligible local evidence in this project")
     mode.add_argument("--automatic", choices=("on", "off"), help="Configure daily cleanup for this local database")
     sub.add_parser("report", help="Summarize shared costs and finding outcomes by role and model")
-    sub.add_parser("budget")
+    budget = sub.add_parser("budget", allow_abbrev=False, help="Show local MCP spending or set limits in USD")
+    budget.add_argument("--monthly-usd", type=Decimal, help="Set local monthly cap. Zero disables spending")
+    budget.add_argument("--task-usd", type=Decimal, help="Optional per-task cap. Omit when setting monthly to clear")
     sub.add_parser("connect").add_argument("origin", help="Create a device credential for this Worker")
     sub.add_parser("export").add_argument("path", type=Path)
     sub.add_parser("sync").add_argument("id")
@@ -96,11 +114,73 @@ def cli():
             s.add_argument("replacement", type=int, help="An already verified active lesson number")
         if name == "forget":
             s.add_argument("--confirm", required=True, help="Exact retired lesson text")
+    if sys.argv[1:] in ([], ["--help"], ["-h"]):
+        print("""InferTrim - Estimate costs and route coding tasks
+
+  infertrim estimate "Check totals" app.py   Compare model costs offline
+  infertrim route --task "Check totals"     Show the default or selected model
+  infertrim setup                           Connect Codex in this directory
+  infertrim key openai                      Save a dedicated key
+  infertrim budget                          Show local MCP limits and spending
+  infertrim usage                           Compare development spending with Sol
+
+Paid OpenAI delegation and Jev routing are off by default.
+Use infertrim COMMAND --help, infertrim mcp --help or infertrim --help-all.""")
+        p.exit()
+    if sys.argv[1:] == ["--help-all"]:
+        p.print_help()
+        print("Commands:", ", ".join(sub.choices))
+        p.exit()
     return p.parse_args()
 
 
-def review_home():
-    return Path(os.environ.get("INFERTRIM_HOME", Path.home() / ".infertrim"))
+def usage(db, project):
+    """Count each new submission once, including requests awaiting reconciliation."""
+    groups = {}
+    development = dict(submitted=0, accepted=0, reworked=0, discarded=0, unknown=0, unpriced=0,
+                       units=0, jev_tokens=0, sol_units=0, incomparable=0)
+    for role, model, lessons, status, cost, tokens, outcome, usage_json in db.execute("""
+        SELECT json_extract(body,'$.spec.role'), json_extract(body,'$.spec.model'),
+               json_extract(body,'$.rounds[0].delegation.lessons'),
+               json_extract(body,'$.rounds[0].status'), json_extract(body,'$.rounds[0].cost'),
+               coalesce(json_extract(body,'$.spec.routing.input_tokens'),0),
+               json_extract(body,'$.rounds[0].delegation.outcome'), json_extract(body,'$.rounds[0].usage')
+        FROM reviews WHERE (project=?1 OR (?1 IS NULL AND project LIKE 'mcp:%')) AND json_type(body,'$.rounds[0].delegation')='object'
+        AND datetime(json_extract(body,'$.rounds[0].started'))>=datetime('now','-7 days')""", (project,)):
+        key = role, model, bool(lessons)
+        group = groups.setdefault(key, dict(role=role, model=model, lessons_included=bool(lessons), submitted=0,
+            completed=0, accepted=0, reworked=0, discarded=0, unknown=0, unpriced=0, units=0, jev_tokens=0))
+        for row in (group, development) if role == "develop" else (group,):
+            row["submitted"] += 1
+            row["units"] += cost or 0
+            row["unpriced"] += cost is None
+            row["jev_tokens"] += tokens
+            if status == "complete":
+                row[outcome or "unknown"] += 1
+        if status == "complete":
+            group["completed"] += 1
+        if role == "develop":
+            usage = json.loads(usage_json) if usage_json else None
+            if not usage or usage["output_tokens"] > router.MODELS["sol"].max_output_tokens:
+                development["incomparable"] += 1
+            else:
+                development["sol_units"] += e.usage_cost("sol", usage, cache=True)
+    for group in groups.values():
+        group["openai_usd"] = group.pop("units") / router.UNIT
+    openai = Decimal(development.pop("units")) / router.UNIT
+    jev = development["jev_tokens"] * router.JEV_INPUT_USD
+    total = openai + jev
+    baseline = Decimal(development.pop("sol_units")) / router.UNIT
+    priced = development["submitted"] and not development["unpriced"]
+    comparable = priced and not development["incomparable"]
+    accepted = development["accepted"]
+    development.update(openai_usd=float(openai), estimated_jev_usd=float(jev),
+                       estimated_total_usd=float(total) if priced else None,
+                       estimated_sol_usd=float(baseline) if comparable else None,
+                       estimated_net_savings_usd=float(baseline - total) if comparable else None,
+                       estimated_usd_per_accepted=float(total / accepted) if priced and accepted else None)
+    return dict(days=7, scope=project or "local_mcp", baseline="Sol at the same recorded token counts",
+                development=development, groups=list(groups.values()))
 
 
 def db_open(home=None, *, maintain=True):
@@ -108,6 +188,9 @@ def db_open(home=None, *, maintain=True):
     home.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(home / "history.sqlite3", isolation_level=None)
     db.executescript("""
+        CREATE TABLE IF NOT EXISTS local_budget(
+          id INTEGER PRIMARY KEY CHECK(id=1), monthly INTEGER NOT NULL, task INTEGER);
+        INSERT OR IGNORE INTO local_budget(id,monthly) VALUES(1,0);
         CREATE TABLE IF NOT EXISTS reviews(
           id TEXT PRIMARY KEY, project TEXT, body TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS guidance(
@@ -963,7 +1046,8 @@ def save_preview(db, project, root, r, checks, lessons, prior=None):
     digest = e.fingerprint(payload)
     r["rounds"].append(dict(status="pending", digest=digest, reserve=reserve))
     save_review(db, project, r)
-    return dict(summary(r), checks=list(checks), files=spec["files"], answer=spec["answer"], lessons=len(lessons),
+    return dict(summary(r), reservation_note="No OpenAI charge or hold yet. Submission checks this upper bound.",
+                checks=list(checks), files=spec["files"], answer=spec["answer"], lessons=len(lessons),
                 confirm=digest, api_requests=int(prior is None and "routing" in spec))
 
 
@@ -1056,6 +1140,45 @@ def create_preview(db, project, root, a):
     return save_preview(db, project, root, r, checks, lessons)
 
 
+class LocalLimit(ValueError):
+    pass
+
+
+def local_budget(db):
+    monthly, task = db.execute("SELECT monthly, task FROM local_budget").fetchone()
+    spent, reserved = db.execute("""
+        SELECT coalesce(sum(CASE WHEN json_extract(r.value,'$.started') >= date('now','start of month')
+            THEN json_extract(r.value,'$.cost') END),0),
+            coalesce(sum(CASE WHEN json_extract(r.value,'$.cost') IS NULL
+            AND json_extract(r.value,'$.status') IN ('in_flight','needs_reconciliation')
+            THEN json_extract(r.value,'$.reserve') END),0)
+        FROM reviews, json_each(body,'$.rounds') r
+        WHERE project LIKE 'mcp:%' AND json_type(r.value,'$.delegation')='object'
+    """).fetchone()
+    return monthly, task, spent, reserved
+
+
+def budget_report(db, monthly=None, task=None):
+    if monthly is not None:
+        for cap in (monthly, task):
+            if cap is not None and (not cap.is_finite() or not 0 <= cap <= 1_000_000
+                                    or cap.as_tuple().exponent < -8):
+                raise ValueError("Use 0 to 1000000 USD with up to eight decimal places")
+        if task is not None and not 0 < task <= monthly:
+            raise ValueError("Set a positive task cap within the monthly budget")
+        db.execute("UPDATE local_budget SET monthly=?,task=?",
+                   (int(monthly * UNIT), None if task is None else int(task * UNIT)))
+        db.commit()
+    elif task is not None:
+        raise ValueError("Specify --monthly-usd with --task-usd")
+    cap, per_task, spent, held = local_budget(db)
+    return dict(scope="local_mcp_openai", month_utc=datetime.now(timezone.utc).strftime("%Y-%m"),
+                monthly_usd=cap / UNIT,
+                task_usd=per_task / UNIT if per_task else None,
+                spent_usd=spent / UNIT, reserved_usd=held / UNIT,
+                remaining_usd=max(0, cap - spent - held) / UNIT)
+
+
 def operate(db, root, a, transport=None, *, project=None):
     project = project or str(root)
     shared = getattr(a, "cloud", None)
@@ -1065,6 +1188,9 @@ def operate(db, root, a, transport=None, *, project=None):
         project = "mcp:" + a.mcp_project
     if shared:
         project = "cloud:" + shared
+    if a.cmd == "usage":
+        report = usage(db, project if shared or a.mcp_project else None)
+        return dict(days=report["days"], scope=report["scope"], baseline=report["baseline"], **report["development"])
     if a.cmd == "cleanup":
         if a.automatic:
             return configure_retention(db, a)
@@ -1077,6 +1203,11 @@ def operate(db, root, a, transport=None, *, project=None):
         catalog = cloud.catalog(shared)
         db.execute("BEGIN IMMEDIATE")
         return dict(memory_activity(db, project), catalog=catalog)
+    if a.cmd == "budget":
+        if not shared:
+            return budget_report(db, a.monthly_usd, a.task_usd)
+        if a.monthly_usd is not None or a.task_usd is not None:
+            raise ValueError("Configure the shared budget in D1")
     cloud_only = ("export", "budget", "report", "notes", "publish-note", "import-note")
     if not shared and a.cmd in (*cloud_only, "sync"):
         raise ValueError("Use --cloud PROJECT for this operation")
@@ -1182,6 +1313,12 @@ def reserve_request(db, project, a, r, payload, lesson_count):
         if any(old.get("request_digest", old["digest"]) == request_digest and old["status"] in ("in_flight", "needs_reconciliation")
                for old in json.loads(body)["rounds"]):
             raise ValueError("Reconcile identical unresolved request " + previous_id)
+    if getattr(a, "delegation", False) and not shared:
+        monthly, task, spent, held = local_budget(db)
+        if task and reserve > task:
+            raise LocalLimit("Reservation exceeds the local per-task cap")
+        if spent + held + reserve > monthly:
+            raise LocalLimit("Insufficient local MCP budget. Check infertrim budget")
     if shared:
         endpoint = "reserve-output/" if "max_output_tokens" in spec else "reserve/"
         hold = cloud.request(shared, endpoint + r["id"], dict(
@@ -1335,6 +1472,26 @@ def jev_models():
     return sorted(aliases)
 
 
+def estimate(root, task, files, output_tokens=1000, action="investigate"):
+    if not task.strip() or not files or action not in router.ACTIONS:
+        raise ValueError("Provide a task, development action and explicit project files")
+    maximum = min(m.max_output_tokens for m in router.MODELS.values())
+    if not 1 <= output_tokens <= maximum:
+        raise ValueError(f"Choose 1 to {maximum} output tokens to compare all models")
+    if any(Path(name).anchor or ".." in Path(name).parts for name in files):
+        raise ValueError("Use paths relative to the project")
+    spec = dict(role="develop", files=files, task=task, action=action, model=router.DEFAULT_MODEL,
+                max_output_tokens=output_tokens, background=True, learning=False)
+    payload, _, _ = e.prepare(root, spec, [])
+    inputs = (len(e.encode(payload).encode()) + 3) // 4
+    return dict(input_tokens=inputs, output_tokens=output_tokens,
+                assumptions="Approximate uncached development prompt at 4 UTF-8 bytes per token. "
+                            "Output is assumed. Excludes memory and Jev. Not a reservation.",
+                models={alias: model.cost_units(inputs, output_tokens) / UNIT
+                        for alias, model in router.MODELS.items()}, currency="USD",
+                default_model=router.DEFAULT_MODEL, spent_usd=0, api_requests=0)
+
+
 def route_task(task, model, action, review_type, approve_jev, input_tokens, output_tokens):
     tokens = None if input_tokens is None and output_tokens is None else (input_tokens, output_tokens)
 
@@ -1348,9 +1505,18 @@ def route_task(task, model, action, review_type, approve_jev, input_tokens, outp
 
 def main():
     a = cli()
+    if a.cmd == "key":
+        e.store_key(a.provider)
+        return
     if a.cmd == "setup":
         from setup_codex import connect
-        connect(a.project.resolve(strict=True), a.project_id, a.memory)
+        if a.cloud or a.mcp_project:
+            raise ValueError("Use infertrim setup --project-id NAME and add --cloud only for D1")
+        connect(a.project.resolve(strict=True), a.project_id, a.memory, local=a.local,
+                cloud=a.use_d1, allow_jev=a.allow_jev, update=a.update)
+        return
+    if a.cmd == "estimate":
+        print(json.dumps(estimate(a.project.resolve(strict=True), a.task, a.files, a.output_tokens, a.action), indent=2))
         return
     if a.cmd == "route":
         print(json.dumps(route_task(a.task, a.model, a.action, a.review_type, a.approve_jev,

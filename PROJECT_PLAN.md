@@ -6,6 +6,12 @@ Reduce the premium agent capacity and API spend needed to finish equivalent
 work at acceptable quality. Report these outcomes separately. A subscription
 token saved is only a financial saving when it changes the developer's bill.
 
+## Local delegation in 0.5.0
+
+File estimates run offline. Codex registrations can be updated in place.
+Paid submission stays opt-in. The local MCP cap applies to one InferTrim
+home. D1 remains authoritative for shared connections.
+
 ## Release scope
 
 Developers can use the router offline, preview selected files and connect a
