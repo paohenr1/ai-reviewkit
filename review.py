@@ -200,7 +200,7 @@ def db_open(home=None, *, maintain=True):
           project TEXT PRIMARY KEY, pin TEXT NOT NULL, body TEXT NOT NULL, checksum TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS candidates(
           project TEXT, origin TEXT PRIMARY KEY, lesson TEXT,
-          expires TEXT DEFAULT (datetime('now','+7 days')));
+          expires TEXT DEFAULT (datetime('now','+7 days')), verification TEXT);
         CREATE TABLE IF NOT EXISTS lessons(
           id INTEGER PRIMARY KEY, project TEXT, shared INTEGER, origin TEXT,
           text TEXT, basis TEXT, evidence TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP, retired TEXT);
@@ -221,29 +221,28 @@ def db_open(home=None, *, maintain=True):
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS recall_results(
           project TEXT, lookup TEXT, lesson_id INTEGER, outcome TEXT,
-          created TEXT DEFAULT CURRENT_TIMESTAMP, max_lesson_id INTEGER, session_hash TEXT,
+          created TEXT DEFAULT CURRENT_TIMESTAMP, max_lesson_id INTEGER, session_hash TEXT, pool_digest TEXT,
           PRIMARY KEY(project,lookup,lesson_id));
         DELETE FROM recall_results WHERE created < datetime('now','-7 days');
         DELETE FROM memory_events WHERE created < datetime('now','-7 days');
     """)
     with db:
-        for table in ("lessons", "candidates", "recall_results"):
-            if db.execute(f"SELECT 1 FROM pragma_table_info('{table}') WHERE name='domain'").fetchone():
+        for table, additions in {
+            "lessons": {},
+            "candidates": {"verification": "TEXT"},
+            "recall_results": {"max_lesson_id": "INTEGER", "session_hash": "TEXT", "pool_digest": "TEXT"},
+            "recall_seen": {"project": "TEXT NOT NULL DEFAULT ''"},
+        }.items():
+            columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+            if table != "recall_seen" and "domain" in columns:
                 db.execute(f"ALTER TABLE {table} DROP COLUMN domain")
+            for name, definition in additions.items():
+                if name not in columns:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention'").fetchone():
             db.execute("""CREATE TABLE retention(
                 id INTEGER PRIMARY KEY CHECK(id=1), days INTEGER NOT NULL CHECK(days>=7), last_run TEXT)""")
             db.execute("INSERT INTO retention(id,days) VALUES(1,7)")
-        if not db.execute("SELECT 1 FROM pragma_table_info('candidates') WHERE name='verification'").fetchone():
-            db.execute("ALTER TABLE candidates ADD COLUMN verification TEXT")
-        if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='max_lesson_id'").fetchone():
-            db.execute("ALTER TABLE recall_results ADD COLUMN max_lesson_id INTEGER")
-        if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='session_hash'").fetchone():
-            db.execute("ALTER TABLE recall_results ADD COLUMN session_hash TEXT")
-        if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='pool_digest'").fetchone():
-            db.execute("ALTER TABLE recall_results ADD COLUMN pool_digest TEXT")
-        if not db.execute("SELECT 1 FROM pragma_table_info('recall_seen') WHERE name='project'").fetchone():
-            db.execute("ALTER TABLE recall_seen ADD COLUMN project TEXT NOT NULL DEFAULT ''")
     db.execute("DELETE FROM recall_seen WHERE created < datetime('now','-7 days')")
     review_memory.migrate_inline(db)
     db.execute("UPDATE lessons SET shared=0 WHERE basis='reviewed_note' AND shared=1")
@@ -1082,13 +1081,9 @@ def create_preview(db, project, root, a):
     spec["memory"], checks = review_memory.select(db, project, spec)
     combined = (getattr(a, "lesson_ranker", None) is not None and a.cmd == "develop"
                 and a.approve_jev and spec.get("learning"))
-    candidates = []
     if combined:
         pool = project_lessons(db, project)
         spec["lesson_pool"] = e.fingerprint(pool)
-        lessons = list(checks)
-    else:
-        lessons, _ = active_lessons(db, project, spec, checks)
     fresh = spec["blind"] or getattr(a, "fresh", False)
     if a.approve_jev:
         if a.cmd == "finance" and not review_type:
@@ -1107,10 +1102,12 @@ def create_preview(db, project, root, a):
         if match:
             db.commit()
             return match
+    lessons = list(checks) if combined else active_lessons(db, project, spec, checks)[0]
     r = dict(id=uuid.uuid4().hex[:16], spec=spec, rounds=[], decision_history=[],
              fresh=fresh)
     if a.approve_jev:
         e.prepare(root, spec, lessons)
+        candidates = []
         if combined:
             db.commit()
             candidates, method = a.lesson_ranker.shortlist(a.task, pool, spec["lesson_pool"])
@@ -1126,8 +1123,7 @@ def create_preview(db, project, root, a):
         r["routing_attempt"] = dict(status="routing_in_flight", at=datetime.now(timezone.utc).isoformat())
         save_review(db, project, r)
         try:
-            options = {"lessons": candidates} if candidates else {}
-            decision_data = router.classify(a.task, api_key=jev_key, action=action, **options)
+            decision_data = router.classify(a.task, api_key=jev_key, action=action, lessons=candidates)
             if combined:
                 index = decision_data.get("lesson_index")
                 decision_data.update(retrieval=method, candidates=len(candidates))
@@ -1371,10 +1367,10 @@ def complete_round(db, project, r, response, sources, lesson_ids, responses):
     if cost > current["reserve"]:
         raise ValueError("Reconcile charge above reservation")
     accepted = {int(k) for k, v in responses.items() if v["status"] == "accepted"}
-    result = e.parse(response, sources, accepted, spec.get("action"), learning=spec.get("learning"))
+    result, lesson = e.parse(response, sources, accepted, spec.get("action"), learning=spec.get("learning"))
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
-    candidate = suggest_lesson(db, project, r, result.pop("lesson", None)) if spec.get("learning") else None
+    candidate = suggest_lesson(db, project, r, lesson)
     for n in dict.fromkeys(result.get("verified", [])):
         r["decision_history"].append(decision(n, "resolved", responses[str(n)]["reason"],
                                datetime.now(timezone.utc).isoformat()))

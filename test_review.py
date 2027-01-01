@@ -334,7 +334,7 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(p["routing"]["reason"], "historical_scope")
             self.execute(p, "5")
             self.assertTrue(self.command(*args)["reused"])
-            route.assert_called_once_with(task, api_key="fake", action=None)
+            route.assert_called_once_with(task, api_key="fake", action=None, lessons=[])
             pending = self.command(*args, "--fresh")
             self.enable_cases("numeric")
             with self.assertRaisesRegex(ValueError, "memory"):
@@ -908,7 +908,7 @@ class ReviewTest(unittest.TestCase):
             intelligent = (*args, "--approve-jev")
             p = self.command(*intelligent)
             self.assertEqual(p["model"], "luna")
-            route.assert_called_once_with("Check addition", api_key="fake", action="implement")
+            route.assert_called_once_with("Check addition", api_key="fake", action="implement", lessons=[])
             response = self.reply(self.command("payload", p["id"]))
             response["output"][0]["content"][0]["text"] = encode(dict(
                 summary="Already correct", assumptions=[], limitations="No changes needed",

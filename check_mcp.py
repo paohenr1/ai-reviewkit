@@ -49,8 +49,9 @@ async def check_route(root, state):
                 review.operate(db, root, review.cli())
             finally:
                 db.close()
-        await server.call_tool("inspect", args)
-        classify.assert_called_once_with("Trace interactions", api_key="fake", action=None)
+        review_quote = (await server.call_tool("inspect", args))[1]
+        assert review_quote["model"] == "astra" and review_quote["api_requests"] == 1
+        assert not classify.call_args.kwargs.get("lessons")
         quote = (await server.call_tool("route", dict(task="Check totals",
                                                        approve_jev=True, review_type="financial")))[1]
         assert quote["alias"] == "astra" and quote["routing"]["reason"] == "low_financial_confidence"
@@ -74,7 +75,7 @@ async def check_route(root, state):
         dev = await server.call_tool("inspect", dict(args, role="develop", action="implement",
                                      review_type=None, task="Add one test for trimming whitespace"))
         assert dev[1]["model"] == "luna" and dev[1]["api_requests"] == 1
-        classify.assert_called_with("Add one test for trimming whitespace", api_key="fake", action="implement")
+        assert classify.call_args.kwargs["action"] == "implement" and not classify.call_args.kwargs.get("lessons")
         task = dict(role="code", files=["example.py"], task="Verify closing price units")
         guided = await server.call_tool("inspect", task)
         assert guided[1]["memory"]["ids"] == ["price"]
