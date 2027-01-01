@@ -34,6 +34,20 @@ CREATE TABLE IF NOT EXISTS review_notes (
   created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY(project,id)
 );
+CREATE TABLE IF NOT EXISTS bank_version (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  version TEXT NOT NULL
+);
+INSERT OR IGNORE INTO bank_version VALUES (1, hex(randomblob(16)));
+CREATE TRIGGER IF NOT EXISTS bank_insert AFTER INSERT ON review_notes BEGIN
+  UPDATE bank_version SET version=hex(randomblob(16));
+END;
+CREATE TRIGGER IF NOT EXISTS bank_update AFTER UPDATE ON review_notes BEGIN
+  UPDATE bank_version SET version=hex(randomblob(16));
+END;
+CREATE TRIGGER IF NOT EXISTS bank_delete AFTER DELETE ON review_notes BEGIN
+  UPDATE bank_version SET version=hex(randomblob(16));
+END;
 CREATE INDEX IF NOT EXISTS period_index ON rounds(period);
 CREATE INDEX IF NOT EXISTS unresolved ON rounds(project,digest) WHERE actual IS NULL;
 
