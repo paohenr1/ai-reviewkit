@@ -423,7 +423,7 @@ matches. Hooks and recall search one pool of verified lessons and include
 matching regression checks from the current project.
 Recall tries topic words first, then local MiniLM if available. The query stays local.
 
-The development version replaces the free-form `learn` string in 0.5.0
+InferTrim 0.6.0 replaces the free-form `learn` string in 0.5.0
 with an object. Supply distinct phrases for `when`, `action` and `prevents`.
 Omit `exception` in MCP or set it to null when no exception applies.
 InferTrim joins the phrases into a single sentence and appends any exception.

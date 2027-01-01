@@ -6,7 +6,7 @@ Reduce the premium agent capacity and API spend needed to finish equivalent
 work at acceptable quality. Report these outcomes separately. A subscription
 token saved is only a financial saving when it changes the developer's bill.
 
-## Next release
+## Structured lessons in 0.6.0
 
 New lessons require a trigger, action and failure prevented. Preserve
 applicable exceptions and verify the rule separately. Update callers

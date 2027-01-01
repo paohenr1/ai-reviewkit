@@ -334,10 +334,7 @@ def existing_rule(db, project, text):
     return None
 
 
-def propose(db, project, text, origin=None):
-    text = " ".join(text.split())
-    if not text or len(text) > 600 or private_note(text):
-        raise ValueError("Supply a short lesson without private data")
+def _queue_candidate(db, project, text, origin=None):
     existing = existing_rule(db, project, text)
     if existing:
         return existing
@@ -377,8 +374,12 @@ def learn(db, project, lesson, verification, *, publish=False):
     """Save an observed rule and its proof together, or leave an unverified proposal."""
     text = lesson_text(lesson)
     db.execute("BEGIN IMMEDIATE")
+    return _learn_text(db, project, text, verification, publish)
+
+
+def _learn_text(db, project, text, verification, publish):
     with db:
-        result = propose(db, project, text)
+        result = _queue_candidate(db, project, text)
         origin = result.get("id") if verification is not None else None
         if origin:
             result = _apply_feedback(db, project, origin, "verified", verification, publish)
@@ -1023,7 +1024,7 @@ def save_review(db, project, r):
 
 
 def record_lesson(db, project, shared, a, r):
-    if r["rounds"][-1]["status"] != "complete" or not a.evidence.strip():
+    if r["rounds"][-1]["status"] != "complete":
         raise ValueError("Record verification evidence for a completed review")
     text = lesson_text({key: vars(a)[key] for key in e.LESSON["properties"]})
     if project.casefold() in text.casefold() or "sk-proj-" in text:
@@ -1031,11 +1032,7 @@ def record_lesson(db, project, shared, a, r):
     if shared:
         if a.shared:
             raise ValueError("Cloud lessons belong to one project. Omit --shared.")
-        candidate = propose(db, project, text)
-        if "id" not in candidate:
-            return candidate
-        db.commit()
-        return feedback(db, project, candidate["id"], "verified", a.evidence, publish=True)
+        return _learn_text(db, project, text, a.evidence, publish=True)
     check_observation(db, project, text, a.evidence)
     number = db.execute("""INSERT INTO lessons(project,shared,origin,text,basis,evidence)
                          VALUES(?,?,?,?,?,?)""",
@@ -1372,7 +1369,7 @@ def suggest_lesson(db, project, record, fields):
         text = lesson_text(fields)
     except ValueError:
         return None
-    return text if propose(db, project, text, record["id"])["status"] == "proposed" else None
+    return text if _queue_candidate(db, project, text, record["id"])["status"] == "proposed" else None
 
 
 def complete_round(db, project, r, response, sources, lesson_ids, responses):

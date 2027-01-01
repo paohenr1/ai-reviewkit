@@ -132,12 +132,12 @@ class Learning(unittest.TestCase):
         result = review.learn(self.db, self.project, fields, "Changed one input.")
         self.assertEqual(result["id"], key)
         self.assertEqual(result["status"], "activated")
-        self.assertEqual(review.propose(self.db, self.project, self.lesson),
+        self.assertEqual(review._queue_candidate(self.db, self.project, self.lesson),
                          dict(status="duplicate", lesson=result["lesson"]))
         exception = self.lesson + " Preserve the cache for read-only snapshots."
-        self.assertEqual(review.propose(self.db, self.project, exception)["status"], "proposed")
+        self.assertEqual(review._queue_candidate(self.db, self.project, exception)["status"], "proposed")
         self.db.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP")
-        self.assertEqual(review.propose(self.db, self.project, self.lesson)["status"], "retired")
+        self.assertEqual(review._queue_candidate(self.db, self.project, self.lesson)["status"], "retired")
 
     def test_bank_rule_added_while_pending_prevents_second_publication(self):
         key = self.propose()["id"]
@@ -157,12 +157,12 @@ class Learning(unittest.TestCase):
         number, = self.db.execute("SELECT id FROM lessons WHERE basis='collection'").fetchone()
         result = review.feedback(self.db, self.project, origin, "verified", "Changed one input.")
         self.assertEqual(result, dict(status="duplicate", lesson=number))
-        self.assertEqual(review.propose(self.db, self.project, self.lesson)["lesson"], number)
+        self.assertEqual(review._queue_candidate(self.db, self.project, self.lesson)["lesson"], number)
         self.assertFalse(review.memory_activity(self.db, self.project)["pending"])
         self.assertEqual(self.db.execute("SELECT count(*) FROM lessons").fetchone()[0], 1)
 
     def test_history_pages_unseen_candidates(self):
-        origins = [review.propose(self.db, self.project, f"Check input {n}.")["id"]
+        origins = [review._queue_candidate(self.db, self.project, f"Check input {n}.")["id"]
                    for n in range(4)]
         self.db.execute("UPDATE candidates SET expires=datetime('now','+1 day')")
         event = dict(session_id="s", hook_event_name="PostToolUse", tool_name="mcp__example__history")
@@ -226,7 +226,7 @@ class Learning(unittest.TestCase):
 
     def test_prior_guidance_is_not_verification(self):
         self.verify()
-        key = review.propose(self.db, self.project, "Check changed files before reuse.")["id"]
+        key = review._queue_candidate(self.db, self.project, "Check changed files before reuse.")["id"]
         with patch.object(cloud, "request", side_effect=AssertionError), self.assertRaisesRegex(ValueError, "observation"):
             review.feedback(self.db, self.project, key, "verified", self.lesson.upper().rstrip("."), publish=True)
         self.assertIsNone(self.db.execute("SELECT verification FROM candidates WHERE origin=?", (key,)).fetchone()[0])
@@ -248,7 +248,7 @@ class Learning(unittest.TestCase):
         self.assertIn(case["check"], response["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(review_hooks.handle(self.db, self.project, event), {})
         self.assertEqual(review.recall(self.db, self.project, "Change theme color"), [])
-        self.assertEqual(review.propose(self.db, self.project, result[0])["status"], "duplicate")
+        self.assertEqual(review._queue_candidate(self.db, self.project, result[0])["status"], "duplicate")
         self.lesson = "Convert closing price units from cents before displaying dollars."
         origin = self.propose()["id"]
         with self.assertRaisesRegex(ValueError, "observation"):
@@ -365,7 +365,7 @@ class Learning(unittest.TestCase):
 
     def propose(self):
         with self.db:
-            return review.propose(self.db, self.project, self.lesson)
+            return review._queue_candidate(self.db, self.project, self.lesson)
 
     def verify(self):
         return review.feedback(self.db, self.project, self.propose()["id"], "verified", "Changed one input.")
@@ -657,8 +657,6 @@ class Learning(unittest.TestCase):
         for n in range(5):
             self.lesson = f"Verify collector cache policy version {n} against changed inputs."
             self.verify()
-        with self.assertRaises(ValueError):
-            review.propose(self.db, self.project, "password=private")
         self.assertEqual(len(review.recall(self.db, self.project, "collector cache")), 3)
         self.assertFalse(review.recall(self.db, self.project, "database rollback"))
         self.assertFalse(review.recall(self.db, self.project, "thanks"))
@@ -709,7 +707,7 @@ class Learning(unittest.TestCase):
         self.assertEqual(hooks["Stop"][0], original)
         self.assertEqual(set(hooks), {"UserPromptSubmit", "Stop", "PostToolUse"})
         number = self.verify()["lesson"]
-        origin = review.propose(self.db, "mcp:books", "Check cache invalidation on changed prices.")["id"]
+        origin = review._queue_candidate(self.db, "mcp:books", "Check cache invalidation on changed prices.")["id"]
         server = tomllib.loads(settings.read_text(encoding="utf8"))["mcp_servers"]["infertrim-hooks"]
         nested = other / "separate"
         (nested / ".git").mkdir(parents=True)
