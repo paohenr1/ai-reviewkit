@@ -131,9 +131,9 @@ REVIEW_CHECK = "independent-review"
 
 def capture_message(event):
     learn_tool = event.get("feedback_tool", "feedback").removesuffix("feedback") + "learn"
-    return (f"If a reusable fix is established, call {learn_tool}(lesson=rule, verification=observed_result) "
-               f"once. {review.e.LESSON_STANDARD} Use independent evidence already seen. "
-               "Skip guesses, private details and routine passes.")
+    return (f"If a reusable fix is established, call {learn_tool} once with a lesson object "
+            "(when, action, prevents, optional exception) and verification describing an independent result "
+            f"already seen. {review.e.LESSON_STANDARD} Skip guesses, private details and routine passes.")
 
 
 def prompt_messages(db, project, event):

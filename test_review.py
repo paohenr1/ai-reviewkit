@@ -223,7 +223,7 @@ class ReviewTest(unittest.TestCase):
         self.enable_cases()
         draft = self.preview()
         self.execute(draft)
-        self.command("lesson", draft["id"], "For invoice totals, round only after summing.",
+        self.command("lesson", draft["id"], "round only after summing", "--when", "computing invoice totals", "--prevents", "rounding drift",
                      "--basis", "test", "--evidence", "Two half cents produced one cent.")
         report = self.command("activity")
         rule, check = report["active"]
@@ -307,7 +307,7 @@ class ReviewTest(unittest.TestCase):
         self.assertNotIn("The feed returns", payload)
         self.execute(p)
         self.assertTrue(self.command(*args)["reused"])
-        self.command("lesson", p["id"], "private lesson", "--basis", "test", "--evidence", "verified")
+        self.command("lesson", p["id"], "private lesson", "--when", "checking totals", "--prevents", "errors", "--basis", "test", "--evidence", "verified")
         blind = self.command(*args, "--blind")
         self.assertTrue(blind["blind"])
         content = encode(self.command("payload", blind["id"]))
@@ -315,7 +315,7 @@ class ReviewTest(unittest.TestCase):
         self.assertNotIn("Compare price", content)
         self.execute(blind)
         with self.assertRaisesRegex(ValueError, "Blind"):
-            self.command("lesson", blind["id"], "No", "--basis", "test", "--evidence", "No")
+            self.command("lesson", blind["id"], "No", "--when", "checking totals", "--prevents", "errors", "--basis", "test", "--evidence", "No")
         with self.assertRaisesRegex(ValueError, "Blind"):
             self.command("verify", blind["id"])
         self.assertEqual(self.command(*args, "--blind")["status"], "pending")
@@ -357,7 +357,7 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(outcome["decisions"]["1"]["status"], "resolved")
         self.assertEqual(outcome["history"][0]["reason"], "confirmed in test")
         self.assertNotIn("total = 5", encode(outcome))
-        self.command("lesson", p["id"], "Recheck totals", "--basis", "test", "--evidence", "sum rerun")
+        self.command("lesson", p["id"], "Recheck totals", "--when", "updating prices", "--prevents", "drift", "--basis", "test", "--evidence", "sum rerun")
         self.assertEqual(self.command("outcomes", p["id"])["lessons"][0]["basis"], "test")
         preview = self.command("code", "example.py", "--task", "Recheck totals after updating prices")
         self.assertIn("Recheck totals", encode(self.command("payload", preview["id"])))
@@ -789,7 +789,7 @@ class ReviewTest(unittest.TestCase):
     def test_activity_counts_completed_inclusions_only(self):
         p = self.preview()
         self.execute(p)
-        number = self.command("lesson", p["id"], "Check addition [[totals]]", "--basis", "test",
+        number = self.command("lesson", p["id"], "Check addition [[totals]]", "--when", "summing", "--prevents", "drift", "--basis", "test",
                               "--evidence", "Fixture passed")["lesson"]
         args = ("code", "example.py", "--task", "Compare addition totals")
         second = self.command(*args)
@@ -813,7 +813,7 @@ class ReviewTest(unittest.TestCase):
         p = self.preview()
         self.execute(p)
         for text, flags in [("local lesson on addition totals", []), ("shared lesson on addition totals", ["--shared"])]:
-            self.command("lesson", p["id"], text, "--basis", "test", "--evidence", "check passed", *flags)
+            self.command("lesson", p["id"], text, "--when", "summing", "--prevents", "drift", "--basis", "test", "--evidence", "check passed", *flags)
         unrelated = self.command("code", "example.py", "--task", "Rename the dashboard heading")
         self.assertEqual(unrelated["lessons"], 0)
         args = ("code", "example.py", "--task", "Compare addition totals")
@@ -868,11 +868,11 @@ class ReviewTest(unittest.TestCase):
         first = self.command(*args)
         initial = self.command("payload", first["id"])
         self.execute(first)
-        self.command("lesson", first["id"], "Compare both totals", "--basis", "test", "--evidence", "matched")
+        self.command("lesson", first["id"], "Compare both totals", "--when", "summing", "--prevents", "drift", "--basis", "test", "--evidence", "matched")
         changed = self.command(*args)
         second = self.command("payload", changed["id"])
         self.assertEqual(initial["input"][:-1], second["input"][:-1])
-        self.assertEqual(json.loads(second["input"][-1]["content"])["lessons"], ["Compare both totals"])
+        self.assertEqual(json.loads(second["input"][-1]["content"])["lessons"], ["When summing, Compare both totals to prevent drift."])
         self.assertNotEqual(first["confirm"], changed["confirm"])
         self.file.write_text("total = 6")
         third = self.command("payload", self.command(*args)["id"])

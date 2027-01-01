@@ -6,6 +6,13 @@ Reduce the premium agent capacity and API spend needed to finish equivalent
 work at acceptable quality. Report these outcomes separately. A subscription
 token saved is only a financial saving when it changes the developer's bill.
 
+## Next release
+
+New lessons require a trigger, action and failure prevented. Preserve
+applicable exceptions and verify the rule separately. Update callers
+of `learn`, `lesson` and `publish-note` together. Existing storage stays
+text-based. Evaluate retrieval on unseen tasks before changing the default.
+
 ## Local delegation in 0.5.0
 
 File estimates run offline. Codex registrations can be updated in place.

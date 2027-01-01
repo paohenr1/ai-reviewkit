@@ -9,8 +9,8 @@ server or receiving a hook reminder alone does not authorize delegation.
 
 When memory is enabled, use `recall` for prior project guidance if the current
 task needs it. For a reusable discovery made without delegation, use `learn`
-once. State when the rule applies, what to do and why if known. Preserve
-exceptions. Verify it through `feedback` with the observed result. A test
+once. Supply a lesson object with `when`, `action`, `prevents` and any
+`exception`. Verify it through `feedback` with the observed result. A test
 instruction alone cannot establish the result. Omit private details and
 routine successes.
 

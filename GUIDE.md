@@ -403,7 +403,12 @@ a rule. A passing command alone cannot establish the cause.
 
 ```python
 learn(
-    lesson="For collector reuse, invalidate on source changes because unrelated edits leave the cached result valid.",
+    lesson={
+        "when": "reusing collector output",
+        "action": "invalidate the cache on source changes",
+        "prevents": "reuse of stale results",
+        "exception": "unrelated edits leave the result valid"
+    },
     verification="An unrelated edit preserved the cache. A changed source triggered a new read."
 )
 ```
@@ -418,17 +423,16 @@ matches. Hooks and recall search one pool of verified lessons and include
 matching regression checks from the current project.
 Recall tries topic words first, then local MiniLM if available. The query stays local.
 
-Save a rule when it changes a future decision. Name the trigger, action
-and known reason. Keep exceptions that affect the decision. For example,
-if a worker kept stale settings after a configuration change, check the
-running worker's effective settings before declaring success. A single
-incident gives too little evidence to require a restart after every edit.
+The development version replaces the free-form `learn` string in 0.5.0
+with an object. Supply distinct phrases for `when`, `action` and `prevents`.
+Omit `exception` in MCP or set it to null when no exception applies.
+InferTrim joins the phrases into a single sentence and appends any exception.
+Update clients that call `learn` directly. Existing saved lessons remain readable.
 
-Keep the example that proved the rule in the verification field. For instance,
-if an upload consumed temporary credentials and a retry switched accounts,
-the reusable rule is “When an operation consumes temporary credentials,
-require fresh credentials on retry to prevent an account switch.” Keep
-platform details only if the behavior depends on them.
+With learning enabled, a delegated model can return one rule or null.
+An invalid lesson is discarded independently of the task result.
+Resumed older requests keep their original response schema. Free-form
+suggestions from those requests do not become new candidates.
 
 Describe the observed result in the verification field. InferTrim rejects a verbatim restatement
 as verification and treats a copied collection check as a duplicate.
@@ -670,7 +674,13 @@ usage avoided or establish whether a lesson caused a better result.
 
 InferTrim stores history in `~/.infertrim/history.sqlite3`. Set `INFERTRIM_HOME` to choose another directory. Projects are grouped by resolved directory path. Keep the database private. It can include filenames, questions, decisions, and source excerpts.
 
-After a completed review, save a rule you have verified with `python review.py lesson ID "Rule" --basis test --evidence "Test and observed result"`. Choose `test`, `independent`, or `user` according to how you checked the rule. InferTrim records your evidence without running the test.
+After a completed review, supply the action, trigger and failure prevented.
+
+```sh
+infertrim lesson ID "sum before rounding" --when "combining fractional cents" --prevents "rounding drift" --basis test --evidence "Two half-cent rows produced one cent."
+```
+
+Use `--exception` for a necessary qualification. Choose `test`, `independent`, or `user` according to how you checked the rule. InferTrim records your evidence without running the test.
 
 Ordinary memory-enabled MCP requests, CLI reviews, hooks and explicit recall include up
 to three matches. The first two matching archive checks take priority, then
@@ -1189,7 +1199,12 @@ Importing a note approves it for the cloud project. Other authorized devices cac
 
 Apply the updated Worker schema and deploy the matching Worker first. Notes are separate from paid reviews, budgets and review exports. Run these commands independently of answer generation. Manual notes upload only on explicit publication.
 
-Create a UTF-8 JSON file with exactly three fields. Use a short `summary`, an `evidence` reference and a `lessons` array of up to ten verified statements. Limit each text field to 1,200 characters. Anyone with access to the shared project can read these fields. Exclude transcripts, credentials and private paths.
+Create a UTF-8 JSON file with a `summary` of up to 1,200 characters,
+`evidence` of up to 600 characters and a `lessons` array of one to ten
+verified rules. Each rule uses the same fields as `learn`. Include
+`"exception": null` when none applies. The CLI sends the assembled text
+to D1. Anyone with project access can read these fields. Exclude transcripts,
+credentials and private paths.
 
 ```sh
 python review.py --cloud sample publish-note note.json

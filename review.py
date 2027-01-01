@@ -103,7 +103,10 @@ def cli():
             s.add_argument("status", choices=["accepted", "disputed", "deferred"])
             s.add_argument("reason")
         if name == "lesson":
-            s.add_argument("text")
+            s.add_argument("action")
+            s.add_argument("--when", required=True)
+            s.add_argument("--prevents", required=True)
+            s.add_argument("--exception")
             s.add_argument("--basis", choices=["test", "independent", "user"], required=True)
             s.add_argument("--evidence", required=True)
             s.add_argument("--shared", action="store_true")
@@ -301,6 +304,8 @@ def check_observation(db, project, lesson, evidence):
     def normalized(value):
         return " ".join(value.split()).casefold().rstrip(".!?")
 
+    if len(evidence) > 600 or private_note(evidence):
+        raise ValueError("Supply a short verification summary without private data")
     observed = normalized(evidence)
     prior = db.execute("""SELECT text FROM lessons WHERE text IS NOT NULL
                           AND (project=? OR (shared=1 AND retired IS NULL))
@@ -347,16 +352,41 @@ def propose(db, project, text, origin=None):
     return dict(status="proposed", id=key)
 
 
+def lesson_text(fields):
+    if not isinstance(fields, dict) or fields.keys() != e.LESSON["properties"].keys():
+        raise ValueError("Supply when, action, prevents and exception (null if absent)")
+    parts = {}
+    for key, value in fields.items():
+        if key == "exception" and value is None:
+            continue
+        part = " ".join(value.split()).rstrip("., ") if isinstance(value, str) else ""
+        if not any(c.isalnum() for c in part):
+            raise ValueError(f"Supply a nonempty {key} for the lesson")
+        parts[key] = part
+    if len({part.casefold() for part in parts.values()}) != len(parts):
+        raise ValueError("Give distinct lesson fields")
+    text = f"When {parts['when']}, {parts['action']} to prevent {parts['prevents']}."
+    if "exception" in parts:
+        text += f" Exception: {parts['exception']}."
+    if len(text) > 600 or private_note(text):
+        raise ValueError("Supply a lesson of at most 600 characters without private data")
+    return text
+
+
 def learn(db, project, lesson, verification, *, publish=False):
     """Save an observed rule and its proof together, or leave an unverified proposal."""
+    text = lesson_text(lesson)
     db.execute("BEGIN IMMEDIATE")
     with db:
-        result = propose(db, project, lesson)
-        if verification is None or "id" not in result:
-            return result
-        origin = result["id"]
-        result = _apply_feedback(db, project, origin, "verified", verification, publish)
-    return dict(finish_feedback(db, project, origin, result), id=origin)
+        result = propose(db, project, text)
+        origin = result.get("id") if verification is not None else None
+        if origin:
+            result = _apply_feedback(db, project, origin, "verified", verification, publish)
+    if origin:
+        return dict(finish_feedback(db, project, origin, result), id=origin)
+    if result["status"] == "proposed":
+        result["related"] = recall(db, project, text, track=False)
+    return result
 
 
 def feedback(db, project, origin, outcome, verification, *, publish=False):
@@ -398,8 +428,6 @@ def _apply_feedback(db, project, origin, outcome, verification, publish):
         return dict(status="no_candidate")
     result = dict(status="discarded")
     if outcome == "verified":
-        if not verification.strip() or len(verification) > 600 or private_note(verification):
-            raise ValueError("Supply a short verification summary without private data")
         lesson, queued = row
         check_observation(db, project, lesson, verification)
         existing = existing_rule(db, project, lesson)
@@ -944,9 +972,11 @@ def cloud_command(db, project, shared, a):
         note = json.loads(a.path.read_text(encoding="utf-8-sig"))
         if not isinstance(note, dict) or set(note) != {"summary","evidence","lessons"}:
             raise ValueError("Expected a curated note with summary, evidence and lessons")
-        if not isinstance(note["lessons"], list) or not all(isinstance(v, str) and v.strip() and len(v) <= 1200
-                for v in [note["summary"],note["evidence"],*note["lessons"]]):
+        if not isinstance(note["lessons"], list) or not 1 <= len(note["lessons"]) <= 10 or not all(
+                isinstance(v, str) and v.strip() and len(v) <= 1200 and not private_note(v)
+                for v in [note["summary"],note["evidence"]]):
             raise ValueError("Invalid note text")
+        note["lessons"] = [lesson_text(fields) for fields in note["lessons"]]
         for lesson in note["lessons"]:
             check_observation(db, project, lesson, note["evidence"])
         return cloud.request(shared, "notes/" + e.fingerprint(note)[:16], note)
@@ -993,22 +1023,23 @@ def save_review(db, project, r):
 
 
 def record_lesson(db, project, shared, a, r):
-    if r["rounds"][-1]["status"] != "complete" or not a.evidence.strip() or not a.text.strip():
+    if r["rounds"][-1]["status"] != "complete" or not a.evidence.strip():
         raise ValueError("Record verification evidence for a completed review")
-    if project.casefold() in a.text.casefold() or "sk-proj-" in a.text:
+    text = lesson_text({key: vars(a)[key] for key in e.LESSON["properties"]})
+    if project.casefold() in text.casefold() or "sk-proj-" in text:
         raise ValueError("Remove private details")
     if shared:
         if a.shared:
             raise ValueError("Cloud lessons belong to one project. Omit --shared.")
-        candidate = propose(db, project, a.text)
+        candidate = propose(db, project, text)
         if "id" not in candidate:
             return candidate
         db.commit()
         return feedback(db, project, candidate["id"], "verified", a.evidence, publish=True)
-    check_observation(db, project, a.text, a.evidence)
+    check_observation(db, project, text, a.evidence)
     number = db.execute("""INSERT INTO lessons(project,shared,origin,text,basis,evidence)
                          VALUES(?,?,?,?,?,?)""",
-                        (project,a.shared,r["id"],a.text,a.basis,a.evidence)).lastrowid
+                        (project,a.shared,r["id"],text,a.basis,a.evidence)).lastrowid
     db.commit()
     return {"lesson": number, "shared": a.shared, "basis": a.basis}
 
@@ -1036,7 +1067,7 @@ def review_spec(a):
         spec["learning"] = a.learning and not spec["blind"]
         # Reconstruct pre-upgrade payloads unchanged when resuming paid requests.
         if spec["learning"]:
-            spec["lesson_prompt"] = "decision-v2"
+            spec["lesson_prompt"] = e.LESSON_VERSION
     return spec, review_type
 
 
@@ -1334,6 +1365,16 @@ def reserve_request(db, project, a, r, payload, lesson_count):
     save_review(db, project, r)
 
 
+def suggest_lesson(db, project, record, fields):
+    if fields is None or len(record["rounds"]) != 1:
+        return None
+    try:
+        text = lesson_text(fields)
+    except ValueError:
+        return None
+    return text if propose(db, project, text, record["id"])["status"] == "proposed" else None
+
+
 def complete_round(db, project, r, response, sources, lesson_ids, responses):
     current = r["rounds"][-1]
     spec = r["spec"]
@@ -1347,13 +1388,7 @@ def complete_round(db, project, r, response, sources, lesson_ids, responses):
     result = e.parse(response, sources, accepted, spec.get("action"), learning=spec.get("learning"))
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
-    candidate = None
-    if "learning" in spec:
-        text = result.pop("lesson", None)
-        if (spec["learning"] and isinstance(text, str) and text.strip() and len(text) <= 600
-                and not private_note(text) and len(r["rounds"]) == 1
-                and propose(db, project, text, r["id"])["status"] == "proposed"):
-            candidate = text.strip()
+    candidate = suggest_lesson(db, project, r, result.pop("lesson", None)) if spec.get("learning") else None
     for n in dict.fromkeys(result.get("verified", [])):
         r["decision_history"].append(decision(n, "resolved", responses[str(n)]["reason"],
                                datetime.now(timezone.utc).isoformat()))

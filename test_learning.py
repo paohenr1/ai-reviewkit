@@ -114,9 +114,22 @@ class Learning(unittest.TestCase):
         spec.update(lesson_pool=engine.fingerprint([self.lesson]), selected_lesson=engine.fingerprint(self.lesson))
         self.assertEqual(review.active_lessons(self.db, self.project, spec, {}), expected)
 
+    def test_bad_lesson_cannot_activate_or_queue(self):
+        fields = dict(when="inputs change", action="invalidate the cache", prevents="stale reads", exception=None)
+        for bad in ("Always write good tests.", {}, dict(fields, when=" "), dict(fields, exception=""),
+                    dict(fields, prevents="inputs change"), dict(fields, action="x"*600),
+                    dict(fields, exception="password=abc"), dict(fields, action=False)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                review.learn(self.db, self.project, bad, "Tests passed.")
+        self.assertFalse(review.project_lessons(self.db, self.project))
+        self.assertFalse(review.memory_activity(self.db, self.project)["pending"])
+
     def test_same_decision_reuses_pending_and_verified_rule(self):
+        self.lesson = "When inputs change, invalidate the cache to prevent stale reads. Exception: immutable snapshots."
         key = self.propose()["id"]
-        result = review.learn(self.db, self.project, "  " + self.lesson, "Changed one input.")
+        fields = dict(when=" inputs change ", action="invalidate the cache", prevents="stale reads.",
+                      exception="immutable snapshots")
+        result = review.learn(self.db, self.project, fields, "Changed one input.")
         self.assertEqual(result["id"], key)
         self.assertEqual(result["status"], "activated")
         self.assertEqual(review.propose(self.db, self.project, self.lesson),
@@ -547,7 +560,8 @@ class Learning(unittest.TestCase):
         self.assertEqual(send("PostToolUse", tool_response={"exit_code": 1}, **args), "{}")
         recovered = send("PostToolUse", tool_response={"exit_code": 0}, **args)
         self.assertIn("now passes", recovered)
-        self.assertIn("verification=", recovered)
+        self.assertIn("when, action, prevents", recovered)
+        self.assertIn("verification", recovered)
         self.assertNotIn("private-code", recovered)
         counts = dict(self.db.execute("SELECT project,count(*) FROM recall_seen GROUP BY project"))
         self.assertEqual(counts, {"other": 512, self.project: 2})

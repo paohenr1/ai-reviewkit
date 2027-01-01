@@ -141,16 +141,17 @@ with tempfile.TemporaryDirectory() as tmp:
     dev = next(row for row in cli("report") if row["role"] == "develop")
     assert dev["completed"] == 1 and dev["findings"] == 0 and dev["spent_usd"] == .003
     note = folder / "note.json"
-    lesson = "Check the calculation on a second input."
+    fields = dict(when="testing a calculation", action="use a second input", prevents="constant results", exception=None)
+    lesson = "When testing a calculation, use a second input to prevent constant results."
     note.write_text(json.dumps(dict(summary="Arithmetic check",
-                                    evidence="Example 1", lessons=[lesson])))
+                                    evidence="The second input exposed a constant output.", lessons=[fields])))
     before = cli("budget")
     device("A")
     saved = cli("publish-note", str(note))
     assert cli("publish-note", str(note)) == saved
     device("B")
     entry, = cli("notes")
-    assert entry["id"] == saved["id"] and entry["note"] == json.loads(note.read_text())
+    assert entry["id"] == saved["id"] and entry["note"] == dict(json.loads(note.read_text()), lessons=[lesson])
     assert cli("notes", project="two") == [] and cli("budget") == before
     assert cli("lessons") == []
     assert cloud.request("two", "bank") == []

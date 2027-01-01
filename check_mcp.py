@@ -178,13 +178,19 @@ async def check_execution(root, state):
         args = dict(role="develop", action="implement", files=["example.py"], task="Fix the sum")
         proposal = dict(summary="Proposed fix", assumptions=[], limitations="Not run",
                         checks=["Check total"], edits=[dict(source="example.py", before="5", after="6")])
-        proposal["lesson"] = "Check the sum against a known fixture"
+        proposal["lesson"] = dict(when="checking the sum", action="use a known fixture",
+                                  prevents="circular validation", exception=None)
+        rule = "When checking the sum, use a known fixture to prevent circular validation."
         send.return_value = dict(id="resp_run", status="queued")
         completed = dict(id="resp_run", status="completed", model="gpt-6.2-sol",
             usage=dict(input_tokens=1000, output_tokens=100),
             output=[dict(type="message", content=[dict(type="output_text", text=json.dumps(proposal))])])
         with patch.object(review.e, "poll", side_effect=[(None, "RemoteDisconnected"), (completed, None)]):
             waiting = (await server.call_tool("delegate", dict(args, model="sol")))[1]
+            schema = send.call_args.args[0]["text"]["format"]["schema"]
+            rule_schema, absent = schema["properties"]["lesson"]["anyOf"]
+            assert absent == {"type": "null"} and not rule_schema["additionalProperties"]
+            assert set(rule_schema["required"]) == {"when", "action", "prevents", "exception"}
             pending = (await server.call_tool("history", {"view":"usage"}))[1]["development"]
             assert pending["unpriced"] == 1 and pending["estimated_net_savings_usd"] is None
             assert waiting["background"] and waiting["resume"] == waiting["id"]
@@ -197,7 +203,7 @@ async def check_execution(root, state):
             assert "Unverified candidates (1)" in note.read_text(encoding="utf8")
             assert (await server.call_tool("history", request))[1]["result"] == result["result"]
         send.return_value = completed
-        assert result["spent_usd"] == .003 and result["candidate"] == proposal["lesson"]
+        assert result["spent_usd"] == .003 and result["candidate"] == rule
         assert "lesson" not in result["result"]
         again = (await server.call_tool("delegate", dict(args, model="sol")))[1]
         assert again["reused"] and send.call_count == 1
@@ -218,7 +224,7 @@ async def check_execution(root, state):
             return (await server.call_tool("history", {"view": "memory"}))[1]
         before = await activity()
         assert before["completed_by_role"] == {"develop": 1}
-        assert before["week"]["proposed"] == 1 and before["pending"][0]["text"] == proposal["lesson"]
+        assert before["week"]["proposed"] == 1 and before["pending"][0]["text"] == rule
         evidence = dict(id=result["id"], outcome="verified", verification="test_sum passed with expected 6")
         feedback = (await server.call_tool("feedback", evidence))[1]
         assert feedback["status"] == "activated"
@@ -243,10 +249,14 @@ async def check_execution(root, state):
         assert (await local.call_tool("delegate", args))[1]["status"] == "handoff"
         with closing(review.db_open()) as db:
             review.budget_report(db, review.Decimal("2"))
+        malformed = dict(completed, output=[dict(type="message", content=[
+            dict(type="output_text", text=json.dumps(dict(proposal, lesson={"action":"Test"})))])])
         with patch.object(review.cloud, "request", side_effect=AssertionError("Unexpected cloud call")), patch.object(
-                review.e, "send", return_value=completed) as local_send:
+                review.e, "send", return_value=malformed) as local_send:
             local_result = (await local.call_tool("delegate", args))[1]
             assert local_result["spent_usd"] == .003
+            assert local_result["candidate"] is None and local_result["result"]["edits"] == proposal["edits"]
+            assert not (await local.call_tool("history", dict(view="memory")))[1]["pending"]
             budget = (await local.call_tool("history", {"view":"budget"}))[1]
             assert budget["remaining_usd"] == 1.997 and not budget["reserved_usd"]
             assert (await local.call_tool("delegate", args))[1]["reused"]
@@ -319,13 +329,14 @@ async def check_execution(root, state):
 async def check_sync(root, state):
     import review_mcp
 
-    text = "Check fiscal dates against the printed quarterly heading."
+    fields = dict(when="checking fiscal dates", action="read the printed quarterly heading", prevents="period mixups")
+    text = "When checking fiscal dates, read the printed quarterly heading to prevent period mixups."
     remote = {}
     with patch.dict(os.environ, INFERTRIM_HOME=str(state)), patch("cloud.split_notes", return_value=(remote, [])), \
             patch("cloud.request", side_effect=OSError("offline")) as send:
         server = review_mcp.build_server(root, "publish", shared=True, memory=True, sync_lessons=True,
                                          vault=state / "vault")
-        proposal = (await server.call_tool("learn", dict(lesson=text)))[1]
+        proposal = (await server.call_tool("learn", dict(lesson=fields)))[1]
         assert all(len(c.args) == 2 for c in send.call_args_list)
         proof = dict(id=proposal["id"], outcome="verified", verification="Crossed quarter was withheld.")
         result = (await server.call_tool("feedback", proof))[1]
@@ -356,7 +367,7 @@ async def check_sync(root, state):
             report = (await server.call_tool("history", dict(view="memory")))[1]
             assert report["week"]["useful_learned_rules"] == 1
             assert any(x["number"] == number and x["ratings"] == {"useful":1} for x in report["active"])
-            assert (await server.call_tool("learn", dict(lesson="Check unit rounding.")))[1]["status"] == "duplicate"
+            assert (await server.call_tool("learn", dict(lesson=fields)))[1]["status"] == "duplicate"
             assert "Check unit rounding." in (state / "vault" / "InferTrim-cloud-publish-memory.md").read_text(encoding="utf8")
             args = dict(task="quarterly heading fiscal dates")
             found = (await server.call_tool("recall", args))[1]
@@ -365,21 +376,23 @@ async def check_sync(root, state):
             assert not omitted["lessons"]
             missed = dict(id=omitted["lookup"], lesson_number=found["lesson_numbers"][0], outcome="missed")
             assert (await server.call_tool("feedback", missed))[1]["status"] == "missed"
-        observed = dict(lesson="Reopen a database after switching its path because open handles keep the old file.",
+        observed = dict(lesson=dict(when="switching database paths", action="reopen the connection", prevents="stale reads"),
                         verification="The original handle returned the previous row. Reopening returned the replacement.")
         result = (await server.call_tool("learn", observed))[1]
         assert result["sync"] == "complete" and result["status"] == "activated"
         assert remote[result["id"]][1]["evidence"] == observed["verification"]
-        assert observed["lesson"] in (state / "vault" / "InferTrim-cloud-publish-memory.md").read_text(encoding="utf8")
+        assert "When switching database paths, reopen the connection to prevent stale reads." in (
+            state / "vault" / "InferTrim-cloud-publish-memory.md").read_text(encoding="utf8")
         assert (await server.call_tool("learn", observed))[1]["status"] == "duplicate"
         assert len(remote) == 2
 
 
 async def check_ordinary(a, b, state):
-    text = "Check cache invalidation against changed inputs before clearing entries."
+    text = "When testing cache invalidation, vary inputs to prevent false passes."
     async with connect(a, "ordinary", state, "--memory") as client:
         async def propose():
-            return (await client.call_tool("learn", {"lesson": text})).structuredContent
+            fields = dict(when="testing cache invalidation", action="vary inputs", prevents="false passes")
+            return (await client.call_tool("learn", {"lesson": fields})).structuredContent
 
         item = await propose()
         assert item["status"] == "proposed"
@@ -409,15 +422,18 @@ async def check_ordinary(a, b, state):
         week = (await client.call_tool("history", {"view":"memory"})).structuredContent["week"]
         assert week["useful"] == 2 and week["useful_learned_rules"] == 1
         assert (await client.call_tool("history", {"view": "usage"})).structuredContent["groups"] == []
-        observed = dict(lesson="When importing a ledger, keep decimal units until the final rounding step.",
+        observed = dict(lesson=dict(when="importing a ledger", action="keep decimal units", prevents="rounding drift"),
                         verification="Two half-cent entries summed to one cent before rounding.")
-        invalid = dict(observed, verification=observed["lesson"])
+        ledger = "When importing a ledger, keep decimal units to prevent rounding drift."
+        invalid = dict(observed, verification=ledger)
+        assert (await client.call_tool("learn", dict(lesson="Always write good tests.", verification="Tests passed."))).isError
+        assert (await client.call_tool("learn", dict(lesson={"action":"Test"}))).isError
         assert (await client.call_tool("learn", invalid)).isError
         assert not (await client.call_tool("history", {"view":"memory"})).structuredContent["pending"]
         assert (await client.call_tool("learn", observed)).structuredContent["status"] == "activated"
         assert (await client.call_tool("learn", observed)).structuredContent["status"] == "duplicate"
         found = await client.call_tool("recall", dict(task="ledger decimal rounding"))
-        assert found.structuredContent["lessons"] == [observed["lesson"]]
+        assert found.structuredContent["lessons"] == [ledger]
     async with connect(b, "elsewhere", state, "--memory") as client:
         assert (await client.call_tool("feedback", rating)).isError
         assert not (await client.call_tool("recall", task)).structuredContent["lessons"]

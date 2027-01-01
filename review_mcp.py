@@ -4,6 +4,7 @@ import os
 import sqlite3
 import sys
 from contextlib import closing
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
@@ -18,6 +19,16 @@ import infertrim_router as router
 Role = Literal["develop", "code", "project", "finance"]
 Action = Literal["investigate", "design", "implement"]
 ReviewType = Literal["financial", "qualification", "architecture"]
+
+
+@dataclass
+class Lesson:
+    """When {when}, {action} to prevent {prevents}. Supply an exception only when needed."""
+    __pydantic_config__ = {"extra": "forbid"}
+    when: str
+    action: str
+    prevents: str
+    exception: str | None = None
 
 
 class InferTrimServer(FastMCP):
@@ -171,15 +182,13 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
     @server.tool(description=review.e.LESSON_STANDARD + " Include verification only for an independent "
                  "result already observed. This publishes confirmed guidance when sync is on. "
                  "Omit verification to propose locally. Skip guesses, private details and routine work.")
-    def learn(lesson: str, verification: str | None = None) -> dict[str, Any]:
+    def learn(lesson: Lesson, verification: str | None = None) -> dict[str, Any]:
         if not memory:
             return memory_off()
         with closing(review.db_open()) as db:
             if sync_lessons:
                 cloud.load_bank(db, project)
-            result = review.learn(db, namespace, lesson, verification, publish=sync_lessons)
-            if result["status"] == "proposed":
-                result["related"] = review.recall(db, namespace, lesson, track=False)
+            result = review.learn(db, namespace, vars(lesson), verification, publish=sync_lessons)
             if result["status"] in ("proposed", "activated", "pending") or result.get("sync") == "complete":
                 refresh(db, result)
             return result
