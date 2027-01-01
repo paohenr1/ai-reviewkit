@@ -738,12 +738,7 @@ def combine_lessons(checks, guidance):
     return list(dict.fromkeys([*ranked[:2], *guidance, *ranked[2:]]))[:3]
 
 
-def source_digest(payload, sources):
-    answer = json.loads(payload["input"][-1]["content"]).get("answer")
-    return e.fingerprint([sources, answer])
-
-
-def matching_review(db, project, root, spec, checks):
+def matching_review(db, project, inputs, spec, checks):
     rows = db.execute("SELECT body FROM reviews WHERE project=? ORDER BY rowid DESC", (project,))
     for body, in rows:
         old = json.loads(body)
@@ -761,7 +756,7 @@ def matching_review(db, project, root, spec, checks):
         if saved.get("routing", {}).get("retrieval") == "unavailable":
             continue
         context, _ = active_lessons(db, project, saved, checks)
-        payload, _, _ = e.prepare(root, saved, context)
+        payload, _ = e.prepare(inputs, saved, context)
         item = old["rounds"][0]
         if item["digest"] == e.fingerprint(payload):
             pending = db.execute("SELECT lesson FROM candidates WHERE project=? AND origin=?",
@@ -1058,9 +1053,9 @@ def review_spec(a):
     return spec, review_type
 
 
-def save_preview(db, project, root, r, checks, lessons, prior=None):
+def save_preview(db, project, inputs, r, checks, lessons, prior=None):
     spec = r["spec"]
-    payload, _, reserve = e.prepare(root, spec, lessons, prior)
+    payload, reserve = e.prepare(inputs, spec, lessons, prior)
     digest = e.fingerprint(payload)
     r["rounds"].append(dict(status="pending", digest=digest, reserve=reserve))
     save_review(db, project, r)
@@ -1097,8 +1092,9 @@ def create_preview(db, project, root, a):
         if combined:
             rules.extend(["minilm-top3-v1", router.LESSON_MATCH, spec["lesson_pool"]])
         spec["policy"] = e.fingerprint(rules)
+    inputs = e.read_inputs(root, spec)
     if not fresh:
-        match = matching_review(db, project, root, spec, checks)
+        match = matching_review(db, project, inputs, spec, checks)
         if match:
             db.commit()
             return match
@@ -1106,7 +1102,7 @@ def create_preview(db, project, root, a):
     r = dict(id=uuid.uuid4().hex[:16], spec=spec, rounds=[], decision_history=[],
              fresh=fresh)
     if a.approve_jev:
-        e.prepare(root, spec, lessons)
+        e.prepare(inputs, spec, lessons)
         candidates = []
         if combined:
             db.commit()
@@ -1149,10 +1145,11 @@ def create_preview(db, project, root, a):
         r["routing_attempt"]["status"] = "routed"
         save_review(db, project, r)
         db.execute("BEGIN IMMEDIATE")
+        inputs = e.read_inputs(root, spec)
         checks = current_checks(db, project, spec)
         lessons, _ = active_lessons(db, project, spec, checks)
     spec["max_output_tokens"] = router.MODELS[spec["model"]].max_output_tokens
-    return save_preview(db, project, root, r, checks, lessons)
+    return save_preview(db, project, inputs, r, checks, lessons)
 
 
 class LocalLimit(ValueError):
@@ -1307,7 +1304,7 @@ def saved_review(db, project, root, a, transport):
         raise ValueError("No accepted fixes to verify")
     checks = current_checks(db, project, spec)
     lessons, _ = active_lessons(db, project, spec, checks)
-    return save_preview(db, project, root, r, checks, lessons, verification_input(r, responses))
+    return save_preview(db, project, e.read_inputs(root, spec), r, checks, lessons, verification_input(r, responses))
 
 
 def verification_input(r, responses):
@@ -1387,12 +1384,11 @@ def execute_review(db, project, root, a, r, transport):
     spec = r["spec"]
     events = r["decision_history"]
     responses = latest(events, include_resolution=False)
-    prior = verification_input(r, responses) if len(r["rounds"]) == 2 else None
+    inputs = e.read_inputs(root, spec)
     current = r["rounds"][-1]
     saved_input = current.get("resume_input") if a.cmd == "resume" else None
     if saved_input:
-        payload, sources, _ = e.prepare(root, spec, [], prior)
-        if source_digest(payload, sources) != saved_input["sources"]:
+        if e.fingerprint(inputs) != saved_input["sources"]:
             raise ValueError("Restore the original sources to resume. Do not submit a new request.")
         lesson_ids = saved_input["lesson_ids"]
         digest, reserve = current["digest"], current["reserve"]
@@ -1401,16 +1397,17 @@ def execute_review(db, project, root, a, r, transport):
         if a.cmd == "resume" and "lesson_pool" in spec:
             spec = dict(spec, lesson_pool=e.fingerprint(project_lessons(db, project)))
         lessons, lesson_ids = active_lessons(db, project, spec, checks)
-        payload, sources, reserve = e.prepare(root, spec, lessons, prior)
+        prior = verification_input(r, responses) if len(r["rounds"]) == 2 else None
+        payload, reserve = e.prepare(inputs, spec, lessons, prior)
         digest = e.fingerprint(payload)
-    if current["digest"] != digest or current["reserve"] != reserve:
-        if len(r["rounds"]) == 2 and current["status"] == "pending":
-            raise ValueError("Inputs or rates changed. Run verify again and inspect the new preview.")
-        if a.cmd == "resume":
-            raise ValueError("Restore the original inputs and rates to resume. Do not submit a new request.")
-        raise ValueError("Inputs or rates changed. Prepare a fresh review.")
-    if a.cmd == "payload":
-        return payload
+        if current["digest"] != digest or current["reserve"] != reserve:
+            if len(r["rounds"]) == 2 and current["status"] == "pending":
+                raise ValueError("Inputs or rates changed. Run verify again and inspect the new preview.")
+            if a.cmd == "resume":
+                raise ValueError("Restore the original inputs and rates to resume. Do not submit a new request.")
+            raise ValueError("Inputs or rates changed. Prepare a fresh review.")
+        if a.cmd == "payload":
+            return payload
     if a.cmd == "resume":
         if current["status"] != "in_flight" or not current.get("response_id"):
             raise ValueError("No pending response ID to retrieve. Check usage before resubmitting.")
@@ -1425,7 +1422,7 @@ def execute_review(db, project, root, a, r, transport):
         if limit != r.setdefault("limit", limit) or sum(x.get("cost", 0) for x in r["rounds"]) + reserve > limit:
             raise ValueError("Exceeds or changes the approved total for this review")
         if len(r["rounds"]) == 1 and not r.get("fresh"):
-            match = matching_review(db, project, root, spec, checks)
+            match = matching_review(db, project, inputs, spec, checks)
             if match:
                 db.commit()
                 return match
@@ -1438,7 +1435,7 @@ def execute_review(db, project, root, a, r, transport):
                 if not spec.get("background") or not response.get("id"):
                     raise ValueError("Missing background response ID")
                 current["response_id"] = response["id"]
-                current["resume_input"] = dict(sources=source_digest(payload, sources), lesson_ids=lesson_ids)
+                current["resume_input"] = dict(sources=e.fingerprint(inputs), lesson_ids=lesson_ids)
                 save_review(db, project, r)
         if current.get("response_id"):
             response, error = e.poll(current["response_id"], key)
@@ -1456,7 +1453,7 @@ def execute_review(db, project, root, a, r, transport):
                     current["status"] = "needs_reconciliation"
                 save_review(db, project, r)
                 return summary(r) if current["status"] == "needs_reconciliation" else dict(summary(r), resume=r["id"])
-        result, candidate = complete_round(db, project, r, response, sources, lesson_ids, responses)
+        result, candidate = complete_round(db, project, r, response, inputs.sources, lesson_ids, responses)
     except Exception as exc:
         current.update(status="needs_reconciliation", error=type(exc).__name__)
         save_review(db, project, r)
@@ -1497,7 +1494,7 @@ def estimate(root, task, files, output_tokens=1000, action="investigate"):
         raise ValueError("Use paths relative to the project")
     spec = dict(role="develop", files=files, task=task, action=action, model=router.DEFAULT_MODEL,
                 max_output_tokens=output_tokens, background=True, learning=False)
-    payload, _, _ = e.prepare(root, spec, [])
+    payload, _ = e.prepare(e.read_inputs(root, spec), spec, [])
     inputs = (len(e.encode(payload).encode()) + 3) // 4
     return dict(input_tokens=inputs, output_tokens=output_tokens,
                 assumptions="Approximate uncached development prompt at 4 UTF-8 bytes per token. "

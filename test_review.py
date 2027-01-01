@@ -650,7 +650,7 @@ class ReviewTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "original sources"):
                 self.command("resume", p["id"])
             self.file.write_bytes(original)
-            with patch.object(review, "active_lessons", side_effect=AssertionError("reselected guidance")):
+            with patch.object(review.e, "prepare", side_effect=AssertionError("rebuilt queued request")):
                 result = self.command("resume", p["id"])
             self.assertEqual(result["result"], proposal)
             self.assertGreater(result["spent_usd"], 0)
@@ -885,7 +885,8 @@ class ReviewTest(unittest.TestCase):
         try:
             record = json.loads(db.execute("SELECT body FROM reviews WHERE id=?", (p["id"],)).fetchone()[0])
             record["spec"].pop("source_prefix", None)
-            payload, _, reserve = review.e.prepare(self.root, record["spec"], [])
+            inputs = review.e.read_inputs(self.root, record["spec"])
+            payload, reserve = review.e.prepare(inputs, record["spec"], [])
             self.assertEqual(json.loads(payload["input"][1]["content"][0]["text"]),
                              {"lessons": [], "sources": {"example.py": "total = 5"}})
             p["confirm"] = review.e.fingerprint(payload)

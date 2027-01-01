@@ -25,7 +25,8 @@ class PromptContract(unittest.TestCase):
             spec = dict(role="develop", action="investigate", model="sol", task="Assess the change",
                         files=["source.md"], learning=True)
             def prompt(**overrides):
-                payload, _, _ = engine.prepare(root, dict(spec, **overrides), [])
+                request = dict(spec, **overrides)
+                payload, _ = engine.prepare(engine.read_inputs(root, request), request, [])
                 return payload["input"][0]["content"]
 
             self.assertIn("Suggest at most one reusable project rule", prompt())

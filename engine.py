@@ -7,6 +7,7 @@ import time
 import json
 from pathlib import Path
 import re
+from typing import NamedTuple
 import urllib.error
 import urllib.request
 
@@ -89,9 +90,28 @@ def read_file(root, filename):
     return name, path.read_text(encoding="utf-8-sig")
 
 
-def prepare(root, spec, lessons, prior=None):
-    role = spec["role"]
+class ReviewInputs(NamedTuple):
+    sources: dict[str, str]
+    answer: dict | None
+
+
+def read_inputs(root, spec):
     sources = dict(read_file(root, name) for name in spec["files"])
+    clean = None
+    if spec["role"] == "finance":
+        _, raw = read_file(root, spec["answer"])
+        record = json.loads(raw)
+        answer = record.get("answer", record)
+        clean = {"answer_text": answer["answer_text"], "limitations": answer.get("limitations", []),
+                 "claims": [{"text": claim["text"], "citations": [
+                     {"chunk_id": e["chunk_id"], "quote": e["quote"]} for e in claim["citations"]]}
+                            for claim in answer.get("claims", [])]}
+        sources = {f"source-{i}": value for i, value in enumerate(sources.values(), 1)}
+    return ReviewInputs(sources, clean)
+
+
+def prepare(inputs: ReviewInputs, spec, lessons, prior=None):
+    role = spec["role"]
     task = {"question": spec["task"]}
     instructions = ROLES[role]
     if role == "develop":
@@ -128,19 +148,11 @@ def prepare(root, spec, lessons, prior=None):
             instructions += ("Use only supplied evidence. Return lesson=null for guesses, routine work, "
                              "generic advice, transient state or an existing lesson. Omit private details and quotes.")
         schema = obj(fields)
-    if role == "finance":
-        _, raw = read_file(root, spec["answer"])
-        record = json.loads(raw)
-        answer = record.get("answer", record)
-        clean = {"answer_text": answer["answer_text"], "limitations": answer.get("limitations", []),
-                 "claims": [{"text": claim["text"], "citations": [
-                     {"chunk_id": e["chunk_id"], "quote": e["quote"]} for e in claim["citations"]]}
-                            for claim in answer.get("claims", [])]}
-        task["answer"] = clean
-        sources = {f"source-{i}": value for i, value in enumerate(sources.values(), 1)}
+    if inputs.answer is not None:
+        task["answer"] = inputs.answer
     if prior:
         task["prior"] = prior
-    context = {"sources": sources}
+    context = {"sources": inputs.sources}
     if spec.get("source_prefix"):
         task["lessons"] = lessons
     else:
@@ -167,7 +179,7 @@ def prepare(root, spec, lessons, prior=None):
     upper = len(serialized.encode()) + 16384
     if upper > 260000:
         raise ValueError("Input too large. Select fewer files or a smaller diff.")
-    return payload, sources, model.cost_units(upper, output, long_context=True)
+    return payload, model.cost_units(upper, output, long_context=True)
 
 
 def review_home():
