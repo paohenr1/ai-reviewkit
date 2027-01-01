@@ -441,12 +441,7 @@ def topic_terms(text):
     return set(words).difference(["and", "are", "check", "does", "file", "for", "from", "how", "into", "its", "review", "that", "the", "this", "with"])
 
 
-def select(db, project, spec):
-    if spec.get("blind") or spec.get("learning") is False:
-        return None, {}
-    pin, cases, _ = guidance(db, project)
-    if not cases:
-        return None, {}
+def rank_checks(cases, spec):
     topic = topic_terms(spec["task"])
     task = terms(spec["task"])
     paths = terms(" ".join(spec["files"]))
@@ -469,6 +464,16 @@ def select(db, project, spec):
         subject = title | terms(c["component"] + " " + c["check"])
         score = 3 * len(matched) + 2 * len(named) + len(task & subject) + len(paths & subject)
         ranked.append((-score, c["id"], c))
+    return ranked
+
+
+def select(db, project, spec):
+    if spec.get("blind") or spec.get("learning") is False:
+        return None, {}
+    pin, cases, _ = guidance(db, project)
+    if not cases:
+        return None, {}
+    ranked = rank_checks(cases, spec)
     semantic = not ranked and "vector" in cases[0]
     if semantic:
         from memory_semantic import scores

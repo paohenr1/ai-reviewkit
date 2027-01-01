@@ -353,6 +353,20 @@ class Learning(unittest.TestCase):
         self.db.execute("UPDATE recall_results SET created=datetime('now','-8 days')")
         self.assertEqual(recall("collector cache")[0], self.lesson)
 
+    def test_recall_drops_lessons_retired_during_ranking(self):
+        self.verify()
+        self.assertEqual(review.recall(self.db, self.project, "collector cache"), [self.lesson])
+
+        def retire(*args, **kwargs):
+            with closing(review.db_open()) as other:
+                other.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP WHERE project=?", (self.project,))
+            return [self.lesson]
+
+        receipt = {}
+        with patch.object(review, "relevant", side_effect=retire):
+            self.assertEqual(review.recall(self.db, self.project, "collector cache", receipt=receipt), [])
+        self.assertEqual(receipt["lesson_numbers"], [])
+
     def test_existing_hook_cache(self):
         self.db.execute("DROP TABLE recall_seen")
         self.db.execute("CREATE TABLE recall_seen(token TEXT PRIMARY KEY, created TEXT DEFAULT CURRENT_TIMESTAMP)")
@@ -519,7 +533,11 @@ class Learning(unittest.TestCase):
         self.assertFalse(review.memory_activity(self.db, self.project)["pending"])
         self.assertFalse(review.project_lessons(self.db, self.project))
         self.sync(origin, 2)
+        self.db.execute("UPDATE lessons SET evidence='stale', retired=CURRENT_TIMESTAMP WHERE origin=?", (origin,))
+        self.sync(origin, 2)
         self.assertEqual(review.project_lessons(self.db, self.project), [self.lesson])
+        self.assertEqual(self.db.execute("SELECT evidence FROM lessons WHERE origin=?", (origin,)).fetchone()[0],
+                         "Changed one input.")
         self.sync(origin, 3)
         number, = self.db.execute("SELECT id FROM lessons").fetchone()
         review_memory.change_lesson(self.db, self.project, argparse.Namespace(
