@@ -204,12 +204,10 @@ def handle(db, project, event):
             review.first_notice(db, project, session, "stop-reminder")
         record_decisions(db, project, session, message)
         return {}
-    if kind == "UserPromptSubmit":
-        messages = prompt_messages(db, project, event)
-    elif kind == "PostToolUse":
-        messages = tool_messages(db, project, event)
-    else:
+    handler = {"UserPromptSubmit": prompt_messages, "PostToolUse": tool_messages}.get(kind)
+    if handler is None:
         return {}
+    messages = handler(db, project, event)
     if messages is None:
         return {}
     reminders = 0
@@ -262,26 +260,30 @@ def _project(roots, path):
         if not (directory / ".git").exists():
             continue
 
-        matches = []
-        for root, binding in roots.items():
-            repo = next((p for p in (root, *root.parents) if (p / ".git").exists()), None)
-            if repo is None:
-                continue
-            local = directory / root.relative_to(repo)
-            if not path.is_relative_to(local):
-                continue
-            try:
-                entries = subprocess.check_output(
-                    ["git", "worktree", "list", "--porcelain", "-z"], cwd=root,
-                    stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1,
-                ).decode().split("\0")
-            except (OSError, subprocess.SubprocessError, UnicodeError):
-                return None, None
-            if any(Path(line[9:]) == directory for line in entries if line.startswith("worktree ")):
-                matches.append((local, binding))
-        if len(matches) == 1:
-            return matches[0]
-        break
+        return linked_project(roots, directory, path)
+    return None, None
+
+
+def linked_project(roots, directory, path):
+    matches = []
+    for root, binding in roots.items():
+        repo = next((p for p in (root, *root.parents) if (p / ".git").exists()), None)
+        if repo is None:
+            continue
+        local = directory / root.relative_to(repo)
+        if not path.is_relative_to(local):
+            continue
+        try:
+            entries = subprocess.check_output(
+                ["git", "worktree", "list", "--porcelain", "-z"], cwd=root,
+                stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1,
+            ).decode().split("\0")
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            return None, None
+        if any(Path(line[9:]) == directory for line in entries if line.startswith("worktree ")):
+            matches.append((local, binding))
+    if len(matches) == 1:
+        return matches[0]
     return None, None
 
 
@@ -304,7 +306,6 @@ def dispatch(roots, event):
             return handle(db, project, dict(event, root=directory, sync_lessons=sync, feedback_tool=f"mcp__{name}__feedback"))
     except (OSError, sqlite3.Error, ValueError, KeyError, IndexError, TypeError, AttributeError):
         return {}
-    return {}
 
 
 def install(home, config, adapter, include_root=None):
@@ -320,6 +321,7 @@ def install(home, config, adapter, include_root=None):
     target = home / "hooks.json"
     before = target.read_bytes() if target.exists() else None
     data = json.loads(before) if before is not None else {}
+    changed = False
     groups = data.setdefault("hooks", {})
     for name, group in hooks().items():
         items = groups.setdefault(name, [])
@@ -328,6 +330,7 @@ def install(home, config, adapter, include_root=None):
             raise ValueError(f"Conflicting {SERVER} entry for {name}")
         if not existing:
             items.append(group)
+            changed = True
     if current is None:
         settings = home / "config.toml"
         if read_config(home) != config:
@@ -336,7 +339,7 @@ def install(home, config, adapter, include_root=None):
             f.write(f"\n[mcp_servers.{SERVER}]\n")
             for key, value in server.items():
                 f.write(f"{key} = {json.dumps(value, ensure_ascii=False)}\n")
-    if before is None or data != json.loads(before):
+    if changed:
         tmp = target.with_suffix(f".{uuid.uuid4().hex}.tmp")
         try:
             tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf8")

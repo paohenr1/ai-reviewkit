@@ -94,6 +94,10 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
                 refresh(db, result)
             return result
 
+    def check_jev(requested):
+        if requested and not allow_jev:
+            raise ValueError("Jev disabled. Enable --allow-jev on the MCP server for separately billed routing")
+
     @server.tool()
     def route(task: str, model: str | None = None, action: Action | None = None,
               review_type: ReviewType | None = None, approve_jev: bool = False,
@@ -105,8 +109,7 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
                 raise ValueError("File comparisons are offline. Omit model, approve_jev, review_type and input_tokens")
             return review.estimate(root, task, files, 1000 if output_tokens is None else output_tokens,
                                    action or "investigate")
-        if approve_jev and not allow_jev:
-            raise ValueError("Jev disabled. Enable --allow-jev on the MCP server for separately billed routing")
+        check_jev(approve_jev)
         return review.route_task(task, model, action, review_type, approve_jev, input_tokens, output_tokens)
 
     def prepare(task, files, role, action, answer, model, approve_jev, review_type, cache, fresh, blind, background):
@@ -122,8 +125,7 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
             raise ValueError("Use paths relative to the project")
         if model is not None and model not in router.MODELS:
             raise ValueError("Choose a model from " + ", ".join(router.MODELS))
-        if approve_jev and not allow_jev:
-            raise ValueError("Jev disabled. Enable --allow-jev on the MCP server for separately billed routing")
+        check_jev(approve_jev)
         return execute(role, action=action, task=task, files=files, answer=answer, model=model,
                        review_type=review_type, approve_jev=approve_jev, cache=cache,
                        background=role == "develop" if background is None else background,

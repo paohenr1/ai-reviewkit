@@ -209,16 +209,17 @@ async def check_execution(root, state):
         again = (await server.call_tool("delegate", dict(args, model="sol")))[1]
         assert again["reused"] and send.call_count == 1
         async def usage(server):
-            return (await server.call_tool("history", {"view": "usage"}))[1]["groups"]
-        group, = await usage(server)
+            return (await server.call_tool("history", {"view": "usage"}))[1]
+        group, = (await usage(server))["groups"]
         assert group["role"] == "develop" and group["unknown"] == 1 and group["submitted"] == group["completed"] == 1
         assert group["openai_usd"] == .003 and not group["lessons_included"]
-        assert not await usage(review_mcp.build_server(root, "other-project"))
+        assert not (await usage(review_mcp.build_server(root, "other-project")))["groups"]
         for _ in range(2):
             recorded = await server.call_tool("feedback", dict(id=result["id"], outcome="reworked"))
             assert recorded[1]["status"] == "reworked"
-        group, = await usage(server)
-        costs = (await server.call_tool("history", {"view":"usage"}))[1]["development"]
+        report = await usage(server)
+        group, = report["groups"]
+        costs = report["development"]
         assert costs["estimated_usd_per_accepted"] is None and costs["estimated_net_savings_usd"] == 0
         assert group["reworked"] == 1 and group["unknown"] == 0
         async def activity():
@@ -286,7 +287,7 @@ async def check_execution(root, state):
             result = (await shared.call_tool("delegate", dict(role="code", files=["example.py"],task="Check sum")))[1]
             assert result["result"] == clean and result["candidate"] is None
             assert remote.call_count == 3 and send.call_count == 2
-        code, = await usage(shared)
+        code, = (await usage(shared))["groups"]
         assert code["role"] == "code" and code["completed"] == 1
         send.return_value["id"] = "resp_recovery"
         holds = {}

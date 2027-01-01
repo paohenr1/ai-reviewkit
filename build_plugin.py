@@ -17,7 +17,7 @@ def write(path, data):
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf8")
 
 
-def build(output, projects):
+def project_servers(projects):
     servers = {}
     roots = {}
     for name, folder in projects:
@@ -37,14 +37,19 @@ def build(output, projects):
             registered = review_hooks.read_config(home).get("mcp_servers", {})
             if (set(servers) | {review_hooks.SERVER}) & registered.keys():
                 raise ValueError("Existing server or listener. Omit --project to reuse your registrations.")
+    return servers, roots
+
+
+def build(output, projects):
+    servers, roots = project_servers(projects)
     plugin = output / "infertrim"
     if output.exists() and any(output.iterdir()):
         raise ValueError("Choose a new or empty marketplace folder")
     source = ROOT / "plugin/infertrim"
-    manifest = json.loads((source / "plugin.json").read_bytes())
-    interface = manifest["extensions"]["com.openai"]["interface"]
-    overlay = dict(manifest, interface=interface, skills="./skills/")
-    del overlay["extensions"], overlay["$schema"]
+    overlay = json.loads((source / "plugin.json").read_bytes())
+    overlay["interface"] = overlay.pop("extensions")["com.openai"]["interface"]
+    overlay["skills"] = "./skills/"
+    del overlay["$schema"]
     for skill in ("get-started", "infertrim-delegate"):
         target = plugin / "skills" / skill
         target.mkdir(parents=True)
