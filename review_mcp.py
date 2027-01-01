@@ -33,7 +33,6 @@ class Lesson:
 
 class InferTrimServer(FastMCP):
     async def call_tool(self, name, arguments):
-        # FastMCP ignores extra fields. A stale preset must never start a paid default call.
         if arguments and "mode" in arguments:
             raise ValueError("Remove mode and choose a model or use Jev")
         return await super().call_tool(name, arguments)
@@ -77,7 +76,6 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
                 review.write_snapshot(snapshot, vault)
                 db.commit()
             except (OSError, ValueError, sqlite3.Error) as exc:
-                # A note conflict must never turn a completed paid request into a retry.
                 db.rollback()
                 result["snapshot_warning"] = str(exc)
 

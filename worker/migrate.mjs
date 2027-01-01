@@ -1,4 +1,3 @@
-// Convert one pinned v1 archive in memory. Never persist evidence or credentials.
 export async function compact(raw, pin, index) {
   const digest = async text => Array.from(new Uint8Array(
     await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))),

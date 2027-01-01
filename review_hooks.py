@@ -53,7 +53,6 @@ def decision_lines(message):
 
 
 def record_decisions(db, project, session, message):
-    # A reference alone says nothing about whether the advice changed a decision.
     if "InferTrim #" not in message:
         return
     message = "\n".join(decision_lines(message))
@@ -62,7 +61,6 @@ def record_decisions(db, project, session, message):
     decisions = used ^ skipped
     if not decisions:
         return
-    # Session deduplication normally leaves one lookup per lesson. Never guess after eviction.
     pending = db.execute("""SELECT lesson_id, min(lookup) FROM recall_results
             WHERE project=? AND session_hash=? AND created>=datetime('now','-7 days')
             GROUP BY lesson_id HAVING count(*)=1 AND count(outcome)=0""",
@@ -100,7 +98,6 @@ def test_passed(command, response):
 def substantial_change(root):
     """Count staged and unstaged edits without reading the patch into InferTrim."""
     try:
-        # Git must not inherit the MCP listenerâ€™s busy stdin on Windows.
         diff = subprocess.run(
             ["git", "diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "HEAD", "--", "."],
             cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=1, check=True,
@@ -265,7 +262,6 @@ def _project(roots, path):
         if not (directory / ".git").exists():
             continue
 
-        # Ask registered repositories about their worktrees, never trust a foreign .git pointer.
         matches = []
         for root, binding in roots.items():
             repo = next((p for p in (root, *root.parents) if (p / ".git").exists()), None)

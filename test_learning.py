@@ -469,7 +469,6 @@ class Learning(unittest.TestCase):
         note = dict(id="b"*16, confirm="b"*64, note=dict(summary="Cache",
                     lessons=[self.lesson, "Compare cache keys."], evidence="Changed inputs."))
         cloud.cache_note(self.db, self.project, note)
-        # The prior client only set retired. No lesson_versions or cloud decisions existed.
         self.db.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP WHERE text IN (?,?)",
                         (case["check"], self.lesson))
         self.db.execute("DELETE FROM guidance")
@@ -731,7 +730,6 @@ class Learning(unittest.TestCase):
                     msg = await send("PostToolUse", app, tool_name=f"mcp__{tool}__delegate",
                                      tool_input={}, tool_response={})
                     self.assertEqual(origin in str(msg), tool == "books")
-                # Exercise Git while the MCP server is reading its next request.
                 self.assertEqual(await send("PostToolUse", app, tool_name="Bash",
                                             tool_input={"command": "pytest"}, tool_response="2 passed in 0.1s"), {})
                 self.assertEqual(await send("Stop", other, last_assistant_message="Root cause fixed"), {})

@@ -55,7 +55,6 @@ def request(project, action, data=None):
 
 
 def bank_number(text):
-    # Stable across devices and safe in JavaScript. Local source IDs remain editable.
     return 2**52 + int(engine.fingerprint(text)[:13], 16)
 
 
@@ -115,7 +114,6 @@ def sync_tag(note):
     if not match or len(note["lessons"]) != 1:
         return None
     state, origin, version = match.groups()
-    # Original verified and retired notes are revisions 0 and 1.
     revision = int(version) if version else int(state == "retired")
     if bool(revision % 2) != (state == "retired"):
         raise ValueError("Invalid lesson revision")
@@ -223,7 +221,6 @@ def change_status(db, namespace, number, retired):
         if states.get(key, (0, False))[0] != revision:
             raise ValueError("Cloud lesson changed. Sync before editing.")
         if legacy_restore:
-            # The previous client retired locally. The first explicit restore is even.
             publish(project, dict(summary=f"infertrim/state/{key}/2",
                                   evidence="false", lessons=[]))
             set_revision(db, number, 2)
@@ -254,14 +251,12 @@ def sync_lessons(db, project):
         WHERE project=? AND verification IS NOT NULL""", (namespace,)).fetchall()
     submitted, duplicates = set(), {}
     if queued:
-        # A task ID identifies the source. Another device can learn the same rule
-        # from a different task while offline. Include retired rules in this lookup.
         known = {n["lessons"][0] for _, n in remote.values()}
         for origin, text, evidence in queued:
             if origin not in remote and text not in known:
                 result = publish(project, feedback_note(origin, 0, text, evidence))
                 if result is None:
-                    duplicates[origin] = None  # Worker confirmed an exact duplicate outside this project.
+                    duplicates[origin] = None
                 elif result:
                     submitted.add(origin)
                     known.add(text)
@@ -299,7 +294,6 @@ def sync_lessons(db, project):
         for number, origin, text in db.execute("""SELECT id,origin,text FROM project_lessons
                 WHERE project=? AND basis IN ('collection','reviewed_note')""", (namespace,)):
             key = "lesson-" + engine.fingerprint([origin, text])
-            # Enabling a source is not a decision to restore its retired lessons.
             if key in states:
                 set_revision(db, number, states[key][0])
         local = {origin: (number, text) for number, origin, text in db.execute("""

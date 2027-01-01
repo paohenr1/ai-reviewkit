@@ -163,7 +163,6 @@ def prepare(root, spec, lessons, prior=None):
     serialized = encode(payload)
     if sensitive(serialized):
         raise ValueError("Possible sensitive content. Select a sanitized input.")
-    # Conservatively reserve one token per UTF-8 byte plus framing, at long-context rates.
     upper = len(serialized.encode()) + 16384
     if upper > 260000:
         raise ValueError("Input too large. Select fewer files or a smaller diff.")

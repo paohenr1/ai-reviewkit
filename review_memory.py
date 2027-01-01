@@ -323,7 +323,6 @@ def change_lesson(db, project, args):
         if basis == "reviewed_note":
             import engine
             db.execute("UPDATE lessons SET origin=origin||':'||? WHERE id=?", (engine.fingerprint(text), args.number))
-        # Keep the source identity so refreshing a collection cannot revive a forgotten lesson.
         db.execute("UPDATE lessons SET basis='deleted',text=NULL,evidence=NULL WHERE project=? AND id=?", key)
         db.execute("DELETE FROM recall_results WHERE project=? AND lesson_id=?", key)
         db.execute("DELETE FROM memory_events WHERE project=? AND lesson_id=?", key)
@@ -403,7 +402,6 @@ def activation(db, project, args):
 
 
 def migrate_inline(db):
-    # Re-read inside the lock so concurrent startup cannot import twice.
     legacy = """SELECT project,pin,body,checksum FROM guidance
                 WHERE instr(body,'"check":') AND json_valid(body) AND json_type(body,'$[0].check')='text'"""
     if db.execute(legacy).fetchone():

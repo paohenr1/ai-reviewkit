@@ -1,10 +1,8 @@
--- One operator per D1 database. Integer units of USD 0.00000001.
 CREATE TABLE IF NOT EXISTS grants (
   token_hash TEXT NOT NULL,
   project TEXT NOT NULL,
   PRIMARY KEY(token_hash, project)
 );
--- Device-wide access to verified guidance only.
 CREATE TABLE IF NOT EXISTS bank_readers (token_hash TEXT PRIMARY KEY);
 
 CREATE TABLE IF NOT EXISTS budgets (
@@ -39,7 +37,6 @@ CREATE TABLE IF NOT EXISTS review_notes (
 CREATE INDEX IF NOT EXISTS period_index ON rounds(period);
 CREATE INDEX IF NOT EXISTS unresolved ON rounds(project,digest) WHERE actual IS NULL;
 
--- Operator reporting only. Never expose all projects to a project credential.
 CREATE VIEW IF NOT EXISTS project_activity_7d AS
 WITH work AS (
   SELECT project, count(DISTINCT owner) AS clients,

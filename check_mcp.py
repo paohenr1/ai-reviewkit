@@ -287,7 +287,6 @@ async def check_execution(root, state):
             assert remote.call_count == 3 and send.call_count == 2
         code, = await usage(shared)
         assert code["role"] == "code" and code["completed"] == 1
-        # Losing the ledger connection after saving output must not resend the model request.
         send.return_value["id"] = "resp_recovery"
         holds = {}
         def disconnect(project, path, body=None):

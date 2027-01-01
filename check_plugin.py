@@ -16,7 +16,6 @@ def check(folder):
         raise RuntimeError("Install the Codex CLI to check plugin discovery")
     home = folder / "home"
     home.mkdir()
-    # The disposable profile only needs a local marketplace.
     env = dict(os.environ, CODEX_HOME=str(home), INFERTRIM_HOME=str(folder / "state"), GIT_ALLOW_PROTOCOL="file")
     env.pop("OPENAI_API_KEY", None)
     env.pop("INFERTRIM_VAULT", None)

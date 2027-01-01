@@ -6,7 +6,7 @@ from typing import NamedTuple
 from collections.abc import Callable
 import urllib.request
 
-UNIT = 100_000_000  # Integer accounting units per USD.
+UNIT = 100_000_000
 
 
 class Capability(NamedTuple):
@@ -29,7 +29,6 @@ class Model(NamedTuple):
         return self.input_cents_per_million * (inputs + 5 * outputs) * (2 if long_context or inputs > 272000 else 1)
 
 
-# Standard rates and benchmark sources are documented in RESEARCH.md.
 CATALOG_VERSION = "2026-12-28"
 MODELS = {
     "luna": Model("gpt-6-luna", 10, 16384, 10,
@@ -104,7 +103,7 @@ def review_route(decision: dict, review_type: str | None = None,
         result["effective_scope"] = choice
         choice = getattr(policy, choice)
     if allowed_models is not None and choice not in allowed_models:
-        # MODELS is ordered from the smallest to the strongest model.
+        # shortcut: upgrades follow model order, use explicit ranks if the catalog gains incomparable models.
         aliases = tuple(MODELS)
         for alias in aliases[aliases.index(choice) + 1:]:
             if alias in allowed_models:
@@ -121,7 +120,6 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-# https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost
 JEV_INPUT_USD = Decimal("0.042") / 1_000_000
 JEV_MODEL = "jev-1.14.0"
 SCOPE = {

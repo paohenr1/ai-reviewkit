@@ -55,7 +55,6 @@ def build(output, projects):
         for root, name in roots.items():
             args.extend(["--project", name, str(root)])
         servers[review_hooks.SERVER] = dict(type="stdio", command=sys.executable, args=args)
-        # Codex filters inherited variables when starting plugin servers.
         if os.environ.get("INFERTRIM_HOME"):
             for server in servers.values():
                 server["env"] = {"INFERTRIM_HOME": str(Path(os.environ["INFERTRIM_HOME"]).resolve())}
@@ -64,7 +63,7 @@ def build(output, projects):
         write(plugin / "hooks/hooks.json", {"hooks": {k:[v] for k,v in review_hooks.hooks().items()}})
         overlay["mcpServers"] = "./mcp.json"
         overlay["hooks"] = "./hooks/hooks.json"
-    # Codex 0.162 ignores the MCP and hook overlay when both manifests ship.
+    # shortcut: Codex 0.162 ignores dual manifests, drop the overlay when native plugin discovery passes.
     write(plugin / ".codex-plugin/plugin.json", overlay)
     write(output / ".agents/plugins/marketplace.json", dict(name="infertrim-local", plugins=[
         dict(name="infertrim", source=dict(source="local", path="./infertrim"),

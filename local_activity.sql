@@ -1,4 +1,3 @@
--- Read-only supplement to D1. Run once per device against its existing history.sqlite3.
 WITH events AS (
   SELECT project, sum(kind='proposed') AS proposals, sum(kind='rejected') AS rejections,
          sum(kind='recall') AS recalls, sum(kind='included') AS inclusions

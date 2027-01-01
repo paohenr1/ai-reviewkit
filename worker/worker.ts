@@ -1,7 +1,6 @@
 type Env = { DB: D1Database; BUDGET_RESET_UTC?: string };
 type Input = Record<string, unknown>;
 
-// Key each budget by the UTC month in which its cycle started.
 function budgetCycle(reset = "01T00:00:00Z") {
   if (!/^(0[1-9]|1\d|2[0-8])T([01]\d|2[0-3]):[0-5]\d:[0-5]\dZ$/.test(reset)) return null;
   const now = new Date();
@@ -17,7 +16,6 @@ function object(v: unknown): v is Input {
 function amount(v: unknown): v is number {
   return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 }
-// Include every original field when verifying immutable notes signed by older clients.
 function noteDigest(note:Input) {
   return sha256(new TextEncoder().encode(JSON.stringify(note,Object.keys(note).sort())));
 }
@@ -28,7 +26,6 @@ function reply(body: unknown) {
   return Response.json(body, {headers: {"Cache-Control": "no-store"}});
 }
 
-// One statement serializes competing reservations. An interrupted run holds its full amount.
 const claim = `
 INSERT INTO rounds(project,review_id,round,role,model,digest,ceiling,reserve,period,owner)
 SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10
@@ -125,7 +122,6 @@ async function bank(db: D1Database, key: string, lifecycle: boolean) {
         feedback.set(origin,{revision,text:lessons[0],seq});
     } else curated.push({prefix,id,lessons,confirm});
   }
-  // A second source is not an explicit restore. Only the latest decision can revive a rule.
   const rules=new Map<string,{text:string;seq:number;retired:boolean}>();
   function include(text:string,seq:number,retired:boolean) {
     if ((rules.get(text)?.seq ?? -1)<seq) rules.set(text,{text,seq,retired});
@@ -251,8 +247,6 @@ export default {
       const note = JSON.stringify({summary,evidence,lessons});
       const fingerprint=await noteDigest(body);
       if (fingerprint.slice(0,16)!==id) return invalid();
-      // Serialize first publication across devices. Later revisions and curated
-      // notes have their own identities and must still be accepted.
       const initial = lessons.length === 1 && typeof summary === "string"
         && /^infertrim\/verified\/[a-f0-9]{16}$/.test(summary);
       const saved = await DB.prepare(`INSERT INTO review_notes(project,id,body)

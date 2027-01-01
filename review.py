@@ -230,7 +230,6 @@ def db_open(home=None, *, maintain=True):
         for table in ("lessons", "candidates", "recall_results"):
             if db.execute(f"SELECT 1 FROM pragma_table_info('{table}') WHERE name='domain'").fetchone():
                 db.execute(f"ALTER TABLE {table} DROP COLUMN domain")
-        # Seed only once. An existing empty table can mean an explicit opt-out.
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention'").fetchone():
             db.execute("""CREATE TABLE retention(
                 id INTEGER PRIMARY KEY CHECK(id=1), days INTEGER NOT NULL CHECK(days>=7), last_run TEXT)""")
@@ -247,7 +246,6 @@ def db_open(home=None, *, maintain=True):
             db.execute("ALTER TABLE recall_seen ADD COLUMN project TEXT NOT NULL DEFAULT ''")
     db.execute("DELETE FROM recall_seen WHERE created < datetime('now','-7 days')")
     review_memory.migrate_inline(db)
-    # Old note imports were globally visible outside their project's sync lifecycle.
     db.execute("UPDATE lessons SET shared=0 WHERE basis='reviewed_note' AND shared=1")
     db.execute("UPDATE candidates SET expires=datetime('now','+7 days') WHERE expires>datetime('now','+7 days')")
     db.execute("DELETE FROM candidates WHERE expires<=CURRENT_TIMESTAMP AND verification IS NULL")
@@ -263,7 +261,6 @@ def decision(finding, status, reason, at):
 def decision_history(r):
     if "decision_history" in r:
         return r["decision_history"]
-    # Older records kept only the final status and the last human explanation.
     events = []
     for number, item in r.pop("responses", {}).items():
         if item["status"] == "resolved":
@@ -323,7 +320,6 @@ def existing_rule(db, project, text):
                           AND id>=4503599627370496""", (project, text)).fetchone()[0]
     if banked:
         return dict(status="duplicate", lesson=banked)
-    # Forgotten pre-upgrade rules retain only the original hash.
     origins = [e.fingerprint(["ordinary", project, label, text])[:16] for label in ("engineering", "finance")]
     saved = db.execute("""SELECT id,retired,basis FROM lessons
         WHERE project=? AND (text=? OR (basis='deleted' AND origin IN (?,?,?)))
@@ -482,7 +478,6 @@ def memory_activity(db, project):
            FROM candidates WHERE project=? AND (expires>? OR verification IS NOT NULL) ORDER BY expires""",
         (project, now))]
     if db.execute("SELECT 1 FROM sqlite_temp_master WHERE name='bank'").fetchone():
-        # A bank lookup uses a stable number, while edits still use the source's local number.
         indexed = {item["text"]: item for item in active if item["kind"] == "guidance"}
         visible = set()
         for number, text in db.execute("""SELECT id,text FROM available_lessons
@@ -515,7 +510,6 @@ def memory_activity(db, project):
 
 def activity_markdown(report, wording=None):
     def plain(value):
-        # Render model and user text literally, including Obsidian links and embeds.
         return "".join(c if c.isalnum() or c in " .,:;()-_/'" else f"&#{ord(c)};" for c in " ".join((value or "").split()))
 
     wording = wording or {}
@@ -887,7 +881,6 @@ def cleanup(db, project, days, *, apply=False):
 
 
 def mark_settled(db, project, record):
-    # Patch only the acknowledged round. Feedback may have arrived during the network call.
     current = record["rounds"][-1]
     status = "complete" if current["status"] == "complete" else "incomplete"
     db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[#-1].settled',1,'$.rounds[#-1].status',?)
@@ -928,7 +921,6 @@ def recover_round(db, project, row):
 
 
 def recover_settlements(db, project):
-    # Older reviews lack local acknowledgements even when D1 received the charge.
     pending = {(key, n) for key, n in db.execute("""
         SELECT id,json_array_length(body,'$.rounds') FROM reviews
         WHERE project=? AND json_extract(body,'$.rounds[#-1].status') IN ('complete','needs_reconciliation')
@@ -1062,7 +1054,6 @@ def review_spec(a):
     spec["blind"] = getattr(a, "blind", False)
     if hasattr(a, "learning"):
         spec["learning"] = a.learning and not spec["blind"]
-        # Reconstruct pre-upgrade payloads unchanged when resuming paid requests.
         if spec["learning"]:
             spec["lesson_prompt"] = e.LESSON_VERSION
     return spec, review_type
@@ -1133,7 +1124,7 @@ def create_preview(db, project, root, a):
                 raise LessonRoutingError("TypeSafe is unavailable. Continue locally.") from exc
             raise
         r["routing_attempt"] = dict(status="routing_in_flight", at=datetime.now(timezone.utc).isoformat())
-        save_review(db, project, r)  # Commit the attempt before releasing the DB lock for the network call.
+        save_review(db, project, r)
         try:
             options = {"lessons": candidates} if candidates else {}
             decision_data = router.classify(a.task, api_key=jev_key, action=action, **options)
@@ -1296,8 +1287,6 @@ def saved_review(db, project, root, a, transport):
     if a.cmd not in ("respond", "verify"):
         return execute_review(db, project, root, a, r, transport)
     responses = latest(events, include_resolution=False)
-    # Changes are allowed until verification is submitted. Only save a replacement
-    # after validation, so a failed change leaves the previous preview intact.
     if len(r["rounds"]) == 2 and r["rounds"][1]["status"] == "pending":
         r["rounds"].pop()
     if a.cmd == "respond":
@@ -1406,7 +1395,6 @@ def execute_review(db, project, root, a, r, transport):
     current = r["rounds"][-1]
     saved_input = current.get("resume_input") if a.cmd == "resume" else None
     if saved_input:
-        # Poll the existing job even when guidance has changed. Never reselect or resubmit.
         payload, sources, _ = e.prepare(root, spec, [], prior)
         if source_digest(payload, sources) != saved_input["sources"]:
             raise ValueError("Restore the original sources to resume. Do not submit a new request.")
@@ -1415,7 +1403,6 @@ def execute_review(db, project, root, a, r, transport):
     else:
         checks = current_checks(db, project, spec)
         if a.cmd == "resume" and "lesson_pool" in spec:
-            # Older submissions still have to match the exact original payload below.
             spec = dict(spec, lesson_pool=e.fingerprint(project_lessons(db, project)))
         lessons, lesson_ids = active_lessons(db, project, spec, checks)
         payload, sources, reserve = e.prepare(root, spec, lessons, prior)

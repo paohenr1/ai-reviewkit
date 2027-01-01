@@ -209,7 +209,6 @@ with tempfile.TemporaryDirectory() as tmp:
     cli("retire", str(cli("lessons")[0]["number"]))
     assert cli(*args) == {"imported":0}
     assert cli("lessons")[0]["retired"]
-    # A different task on B reaches verification while disconnected.
     with closing(review.db_open()) as db:
         review._queue_candidate(db, "cloud:one", "Check unit rounding", "b"*16)
         with patch.object(cloud, "request", side_effect=OSError("offline")):
