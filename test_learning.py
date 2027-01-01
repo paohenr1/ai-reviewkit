@@ -25,7 +25,8 @@ class PromptContract(unittest.TestCase):
             spec = dict(role="develop", action="investigate", model="sol", task="Assess the change",
                         files=["source.md"], learning=True)
             def prompt(**overrides):
-                payload, _, _ = engine.prepare(root, dict(spec, **overrides), [])
+                request = dict(spec, **overrides)
+                payload, _ = engine.prepare(engine.read_inputs(root, request), request, [])
                 return payload["input"][0]["content"]
 
             self.assertIn("Suggest at most one reusable project rule", prompt())
@@ -84,6 +85,41 @@ class Learning(unittest.TestCase):
         with patch.object(cloud, "request", return_value=rows):
             self.assertEqual(cloud.split_notes("example"), ({origin: (1, new)}, []))
 
+    def test_bank_validates_each_snapshot_with_the_current_device(self):
+        from io import BytesIO
+        from urllib.error import HTTPError
+
+        config = self.root / "cloud.json"
+        def read(token):
+            config.write_text(json.dumps(dict(origin="https://example.test", token=token)))
+            with closing(review.db_open()) as db:
+                cloud.load_bank(db, "example")
+                return review.project_lessons(db, self.project)
+
+        tag = '"bank-v1-1-test"'
+        def response(text, headers):
+            data = BytesIO(json.dumps([dict(text=text)]).encode())
+            data.headers = headers
+            return data
+
+        with patch.object(cloud, "CONFIG", config), patch.object(cloud, "_bank_snapshot", None), \
+                patch("urllib.request.build_opener") as opener:
+            send = opener.return_value.open
+            send.side_effect = [
+                response(self.lesson, {"ETag": tag}),
+                HTTPError("", 304, "Unchanged", {"ETag": tag}, None),
+                HTTPError("", 403, "Revoked", {}, None),
+                response("Other device", {}),
+                response("Updated on a legacy Worker", {}),
+            ]
+            self.assertEqual(read("A"), [self.lesson])
+            self.assertEqual(read("A"), [self.lesson])
+            self.assertEqual(read("A"), [])
+            self.assertEqual(read("B"), ["Other device"])
+            self.assertEqual(read("B"), ["Updated on a legacy Worker"])
+            self.assertEqual([c.args[0].get_header("If-none-match") for c in send.call_args_list],
+                             [None, tag, tag, None, None])
+
     def test_bank_retirement_offline_then_explicit_restore(self):
         self.db.execute("""INSERT INTO lessons(project,text,basis,origin) VALUES
             (?,?,'synced','original')""", (self.project,self.lesson))
@@ -114,17 +150,54 @@ class Learning(unittest.TestCase):
         spec.update(lesson_pool=engine.fingerprint([self.lesson]), selected_lesson=engine.fingerprint(self.lesson))
         self.assertEqual(review.active_lessons(self.db, self.project, spec, {}), expected)
 
+    def test_hook_reuses_vectors_only_while_bank_matches(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("Optional NumPy dependency unavailable")
+        pool = [dict(text=f"Rule {i:02}") for i in range(16)]
+        changed = pool[:-1] + [dict(text="Rule 16")]
+        def encode(texts):
+            return np.array([[float(t in ("Rule 15", "Rule 16") or t.startswith("Find"))] for t in texts])
+
+        with patch.object(review_hooks, "HOOK_RANKER", review_hooks.LessonRanker()), \
+                patch("memory_semantic.embeddings", side_effect=encode) as embed, \
+                patch.object(cloud, "request", side_effect=[pool, pool, changed, OSError("offline")]):
+            for i, expected in enumerate(("Rule 15", "Rule 15", "Rule 16", None)):
+                event = dict(session_id=str(i), hook_event_name="UserPromptSubmit",
+                             prompt=f"Find guidance {i}", sync_lessons=True)
+                with closing(review.db_open()) as db:
+                    result = review_hooks.handle(db, self.project, event)
+                if expected:
+                    self.assertIn(expected, result["hookSpecificOutput"]["additionalContext"])
+                else:
+                    self.assertEqual(result, {})
+            self.assertEqual(sum("Rule 15" in call.args[0] for call in embed.call_args_list), 1)
+
+    def test_bad_lesson_cannot_activate_or_queue(self):
+        fields = dict(when="inputs change", action="invalidate the cache", prevents="stale reads", exception=None)
+        for bad in ("Always write good tests.", {}, dict(fields, when=" "), dict(fields, exception=""),
+                    dict(fields, prevents="inputs change"), dict(fields, action="x"*600),
+                    dict(fields, exception="password=abc"), dict(fields, action=False)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                review.learn(self.db, self.project, bad, "Tests passed.")
+        self.assertFalse(review.project_lessons(self.db, self.project))
+        self.assertFalse(review.memory_activity(self.db, self.project)["pending"])
+
     def test_same_decision_reuses_pending_and_verified_rule(self):
+        self.lesson = "When inputs change, invalidate the cache to prevent stale reads. Exception: immutable snapshots."
         key = self.propose()["id"]
-        result = review.learn(self.db, self.project, "  " + self.lesson, "Changed one input.")
+        fields = dict(when=" inputs change ", action="invalidate the cache", prevents="stale reads.",
+                      exception="immutable snapshots")
+        result = review.learn(self.db, self.project, fields, "Changed one input.")
         self.assertEqual(result["id"], key)
         self.assertEqual(result["status"], "activated")
-        self.assertEqual(review.propose(self.db, self.project, self.lesson),
+        self.assertEqual(review._queue_candidate(self.db, self.project, self.lesson),
                          dict(status="duplicate", lesson=result["lesson"]))
         exception = self.lesson + " Preserve the cache for read-only snapshots."
-        self.assertEqual(review.propose(self.db, self.project, exception)["status"], "proposed")
+        self.assertEqual(review._queue_candidate(self.db, self.project, exception)["status"], "proposed")
         self.db.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP")
-        self.assertEqual(review.propose(self.db, self.project, self.lesson)["status"], "retired")
+        self.assertEqual(review._queue_candidate(self.db, self.project, self.lesson)["status"], "retired")
 
     def test_bank_rule_added_while_pending_prevents_second_publication(self):
         key = self.propose()["id"]
@@ -144,12 +217,12 @@ class Learning(unittest.TestCase):
         number, = self.db.execute("SELECT id FROM lessons WHERE basis='collection'").fetchone()
         result = review.feedback(self.db, self.project, origin, "verified", "Changed one input.")
         self.assertEqual(result, dict(status="duplicate", lesson=number))
-        self.assertEqual(review.propose(self.db, self.project, self.lesson)["lesson"], number)
+        self.assertEqual(review._queue_candidate(self.db, self.project, self.lesson)["lesson"], number)
         self.assertFalse(review.memory_activity(self.db, self.project)["pending"])
         self.assertEqual(self.db.execute("SELECT count(*) FROM lessons").fetchone()[0], 1)
 
     def test_history_pages_unseen_candidates(self):
-        origins = [review.propose(self.db, self.project, f"Check input {n}.")["id"]
+        origins = [review._queue_candidate(self.db, self.project, f"Check input {n}.")["id"]
                    for n in range(4)]
         self.db.execute("UPDATE candidates SET expires=datetime('now','+1 day')")
         event = dict(session_id="s", hook_event_name="PostToolUse", tool_name="mcp__example__history")
@@ -213,7 +286,7 @@ class Learning(unittest.TestCase):
 
     def test_prior_guidance_is_not_verification(self):
         self.verify()
-        key = review.propose(self.db, self.project, "Check changed files before reuse.")["id"]
+        key = review._queue_candidate(self.db, self.project, "Check changed files before reuse.")["id"]
         with patch.object(cloud, "request", side_effect=AssertionError), self.assertRaisesRegex(ValueError, "observation"):
             review.feedback(self.db, self.project, key, "verified", self.lesson.upper().rstrip("."), publish=True)
         self.assertIsNone(self.db.execute("SELECT verification FROM candidates WHERE origin=?", (key,)).fetchone()[0])
@@ -235,7 +308,7 @@ class Learning(unittest.TestCase):
         self.assertIn(case["check"], response["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(review_hooks.handle(self.db, self.project, event), {})
         self.assertEqual(review.recall(self.db, self.project, "Change theme color"), [])
-        self.assertEqual(review.propose(self.db, self.project, result[0])["status"], "duplicate")
+        self.assertEqual(review._queue_candidate(self.db, self.project, result[0])["status"], "duplicate")
         self.lesson = "Convert closing price units from cents before displaying dollars."
         origin = self.propose()["id"]
         with self.assertRaisesRegex(ValueError, "observation"):
@@ -339,6 +412,20 @@ class Learning(unittest.TestCase):
         self.db.execute("UPDATE recall_results SET created=datetime('now','-8 days')")
         self.assertEqual(recall("collector cache")[0], self.lesson)
 
+    def test_recall_drops_lessons_retired_during_ranking(self):
+        self.verify()
+        self.assertEqual(review.recall(self.db, self.project, "collector cache"), [self.lesson])
+
+        def retire(*args, **kwargs):
+            with closing(review.db_open()) as other:
+                other.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP WHERE project=?", (self.project,))
+            return [self.lesson]
+
+        receipt = {}
+        with patch.object(review, "relevant", side_effect=retire):
+            self.assertEqual(review.recall(self.db, self.project, "collector cache", receipt=receipt), [])
+        self.assertEqual(receipt["lesson_numbers"], [])
+
     def test_existing_hook_cache(self):
         self.db.execute("DROP TABLE recall_seen")
         self.db.execute("CREATE TABLE recall_seen(token TEXT PRIMARY KEY, created TEXT DEFAULT CURRENT_TIMESTAMP)")
@@ -352,7 +439,7 @@ class Learning(unittest.TestCase):
 
     def propose(self):
         with self.db:
-            return review.propose(self.db, self.project, self.lesson)
+            return review._queue_candidate(self.db, self.project, self.lesson)
 
     def verify(self):
         return review.feedback(self.db, self.project, self.propose()["id"], "verified", "Changed one input.")
@@ -362,6 +449,36 @@ class Learning(unittest.TestCase):
         with patch.object(cloud, "split_notes", return_value=({origin: (revision, note)}, [])), \
                 patch.object(cloud, "request", side_effect=AssertionError):
             cloud.sync_lessons(self.db, "example")
+
+    def test_upload_confirms_new_pages_including_concurrent_retirement(self):
+        origin = self.propose()["id"]
+        rows = []
+
+        def append(note):
+            rows.insert(0, dict(cursor=len(rows)+1, note=note, id=engine.fingerprint(note)[:16]))
+
+        for i in range(60):
+            append(cloud.feedback_note(f"{i:016x}", 0, f"Rule {i}", "Previous observation"))
+
+        pages = []
+        def request(project, path, note=None):
+            if note:
+                append(note)
+                append(cloud.feedback_note(origin, 1, self.lesson, "Independent check"))
+                for i in range(25):
+                    append(cloud.feedback_note(f"{100+i:016x}", 0, f"Concurrent {i}", "Observed"))
+                return {"id": path.split("/")[1]}
+            pages.append(path)
+            before = int(path.split("=")[1]) if "=" in path else len(rows)+1
+            return [row for row in rows if row["cursor"] < before][:25]
+
+        with patch.object(cloud, "request", side_effect=request):
+            result = review.feedback(self.db, self.project, origin, "verified", "Independent check", publish=True)
+        self.assertEqual(result["status"], "retired")
+        active = review.project_lessons(self.db, self.project)
+        self.assertEqual(len(active), 85)
+        self.assertNotIn(self.lesson, active)
+        self.assertEqual(pages, ["notes", "notes?before=36", "notes?before=11", "notes", "notes?before=63"])
 
     def test_losing_a_publication_race_requires_d1_readback(self):
         other = "b"*16
@@ -375,7 +492,7 @@ class Learning(unittest.TestCase):
             review.feedback(self.db, self.project, key, "verified", "Other result.", publish=True)
         self.assertEqual(review.project_lessons(self.db, self.project), [])
         with patch.object(cloud, "request", side_effect=AssertionError), patch.object(
-                cloud, "split_notes", return_value=({other: (0, winner)}, [])):
+                cloud, "split_notes", side_effect=[({other: (0, winner)}, []), OSError("offline after read")]):
             result = review.feedback(self.db, self.project, key, "verified", "Other result.", publish=True)
         self.assertEqual(result["status"], "duplicate")
         self.assertEqual(self.db.execute("SELECT origin,evidence FROM lessons").fetchall(),
@@ -456,7 +573,6 @@ class Learning(unittest.TestCase):
         note = dict(id="b"*16, confirm="b"*64, note=dict(summary="Cache",
                     lessons=[self.lesson, "Compare cache keys."], evidence="Changed inputs."))
         cloud.cache_note(self.db, self.project, note)
-        # The prior client only set retired. No lesson_versions or cloud decisions existed.
         self.db.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP WHERE text IN (?,?)",
                         (case["check"], self.lesson))
         self.db.execute("DELETE FROM guidance")
@@ -506,7 +622,11 @@ class Learning(unittest.TestCase):
         self.assertFalse(review.memory_activity(self.db, self.project)["pending"])
         self.assertFalse(review.project_lessons(self.db, self.project))
         self.sync(origin, 2)
+        self.db.execute("UPDATE lessons SET evidence='stale', retired=CURRENT_TIMESTAMP WHERE origin=?", (origin,))
+        self.sync(origin, 2)
         self.assertEqual(review.project_lessons(self.db, self.project), [self.lesson])
+        self.assertEqual(self.db.execute("SELECT evidence FROM lessons WHERE origin=?", (origin,)).fetchone()[0],
+                         "Changed one input.")
         self.sync(origin, 3)
         number, = self.db.execute("SELECT id FROM lessons").fetchone()
         review_memory.change_lesson(self.db, self.project, argparse.Namespace(
@@ -547,7 +667,8 @@ class Learning(unittest.TestCase):
         self.assertEqual(send("PostToolUse", tool_response={"exit_code": 1}, **args), "{}")
         recovered = send("PostToolUse", tool_response={"exit_code": 0}, **args)
         self.assertIn("now passes", recovered)
-        self.assertIn("verification=", recovered)
+        self.assertIn("when, action, prevents", recovered)
+        self.assertIn("verification", recovered)
         self.assertNotIn("private-code", recovered)
         counts = dict(self.db.execute("SELECT project,count(*) FROM recall_seen GROUP BY project"))
         self.assertEqual(counts, {"other": 512, self.project: 2})
@@ -643,8 +764,6 @@ class Learning(unittest.TestCase):
         for n in range(5):
             self.lesson = f"Verify collector cache policy version {n} against changed inputs."
             self.verify()
-        with self.assertRaises(ValueError):
-            review.propose(self.db, self.project, "password=private")
         self.assertEqual(len(review.recall(self.db, self.project, "collector cache")), 3)
         self.assertFalse(review.recall(self.db, self.project, "database rollback"))
         self.assertFalse(review.recall(self.db, self.project, "thanks"))
@@ -695,7 +814,7 @@ class Learning(unittest.TestCase):
         self.assertEqual(hooks["Stop"][0], original)
         self.assertEqual(set(hooks), {"UserPromptSubmit", "Stop", "PostToolUse"})
         number = self.verify()["lesson"]
-        origin = review.propose(self.db, "mcp:books", "Check cache invalidation on changed prices.")["id"]
+        origin = review._queue_candidate(self.db, "mcp:books", "Check cache invalidation on changed prices.")["id"]
         server = tomllib.loads(settings.read_text(encoding="utf8"))["mcp_servers"]["infertrim-hooks"]
         nested = other / "separate"
         (nested / ".git").mkdir(parents=True)
@@ -719,7 +838,6 @@ class Learning(unittest.TestCase):
                     msg = await send("PostToolUse", app, tool_name=f"mcp__{tool}__delegate",
                                      tool_input={}, tool_response={})
                     self.assertEqual(origin in str(msg), tool == "books")
-                # Exercise Git while the MCP server is reading its next request.
                 self.assertEqual(await send("PostToolUse", app, tool_name="Bash",
                                             tool_input={"command": "pytest"}, tool_response="2 passed in 0.1s"), {})
                 self.assertEqual(await send("Stop", other, last_assistant_message="Root cause fixed"), {})

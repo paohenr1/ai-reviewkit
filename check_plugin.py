@@ -16,7 +16,6 @@ def check(folder):
         raise RuntimeError("Install the Codex CLI to check plugin discovery")
     home = folder / "home"
     home.mkdir()
-    # The disposable profile only needs a local marketplace.
     env = dict(os.environ, CODEX_HOME=str(home), INFERTRIM_HOME=str(folder / "state"), GIT_ALLOW_PROTOCOL="file")
     env.pop("OPENAI_API_KEY", None)
     env.pop("INFERTRIM_VAULT", None)
@@ -72,10 +71,11 @@ def check(folder):
             assert not result.get("isError"),result
             return json.loads(result["content"][0]["text"])
         task = "Check invoice rounding for fractional cents"
-        rule = "For invoice rounding, sum fractional cents before rounding the total."
+        rule = "When rounding invoices, sum fractional cents first to prevent cumulative drift."
         assert tool("book-shop","inspect",task=task,files=["prices.py"])["api_requests"] == 0
         assert tool("book-shop","delegate",task=task,files=["prices.py"])["status"] == "handoff"
-        item = tool("book-shop","learn",lesson=rule)
+        item = tool("book-shop","learn",lesson=dict(when="rounding invoices", action="sum fractional cents first",
+                                                  prevents="cumulative drift"))
         assert not tool("book-shop","recall",task=task)["lessons"]
         tool("book-shop","feedback",id=item["id"],outcome="verified",verification="Fixture: two half cents rounded together yield one cent.")
         assert not tool("weather","recall",task=task)["lessons"]

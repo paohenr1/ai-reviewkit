@@ -171,15 +171,7 @@ def lesson_page(drafts, offset, limit):
                 next_offset=offset+limit if offset+limit < total else None)
 
 
-def plan(root, file, history=None, offset=0, limit=10, *, records, distill=False, semantic=False, consolidate=False, usd_per_million=None):
-    if sum((semantic, consolidate, distill)) > 1:
-        raise ValueError("Choose one preview mode")
-    drafts = []
-    grouped = semantic or consolidate
-    if not 1 <= limit <= 25 or offset < 0:
-        raise ValueError("Use a nonnegative offset and a limit from 1 to 25")
-    if usd_per_million is not None and not 0 <= usd_per_million <= 1000000:
-        raise ValueError("Invalid embedding rate")
+def preview_rows(root, file, history, distill):
     inputs, skipped = {}, []
 
     def document(filename, suffixes):
@@ -201,22 +193,39 @@ def plan(root, file, history=None, offset=0, limit=10, *, records, distill=False
         rows = (dict(source=name, **json.loads(body)) for _, body in batch.values())
     else:
         rows = journal(text, name, document(history, {".md"}) if history else None, skipped, distill)
+    return rows, inputs, skipped
 
+
+def disposition(row, records, seen):
+    saved = records.get(row["id"])
+    if saved is not None:
+        state = "existing" if saved == {k: v for k, v in row.items() if k != "source"} else "conflict"
+    elif "line" in row:
+        state = "candidate" if row["finding"] or SIGNAL.search(row["title"]) else "unclassified"
+    else:
+        state = "eligible" if row["status"] in ELIGIBLE else "held"
+    key = row["id"] if "line" in row else digest(json.dumps(
+        [row[k] for k in FIELDS if k != "id"], ensure_ascii=False).encode())
+    if key in seen and state not in ("existing", "conflict"):
+        state = "duplicate"
+    return state, key
+
+
+def plan(root, file, history=None, offset=0, limit=10, *, records, distill=False, semantic=False, consolidate=False, usd_per_million=None):
+    if sum((semantic, consolidate, distill)) > 1:
+        raise ValueError("Choose one preview mode")
+    drafts = []
+    grouped = semantic or consolidate
+    if not 1 <= limit <= 25 or offset < 0:
+        raise ValueError("Use a nonnegative offset and a limit from 1 to 25")
+    if usd_per_million is not None and not 0 <= usd_per_million <= 1000000:
+        raise ValueError("Invalid embedding rate")
+    rows, inputs, skipped = preview_rows(root, file, history, distill)
     counts = Counter()
     seen, items, groups = {}, [], {}
     size = 0
     for index, row in enumerate(rows):
-        saved = records.get(row["id"])
-        if saved is not None:
-            state = "existing" if saved == {k: v for k, v in row.items() if k != "source"} else "conflict"
-        elif "line" in row:
-            state = "candidate" if row["finding"] or SIGNAL.search(row["title"]) else "unclassified"
-        else:
-            state = "eligible" if row["status"] in ELIGIBLE else "held"
-        key = row["id"] if "line" in row else digest(json.dumps(
-            [row[k] for k in FIELDS if k != "id"], ensure_ascii=False).encode())
-        if key in seen and state not in ("existing", "conflict"):
-            state = "duplicate"
+        state, key = disposition(row, records, seen)
         if state in ("eligible", "candidate"):
             size += len("\n".join(row.get(k, "") for k in
                                  ("title", "component", "category", "finding", "check")).encode())
@@ -248,7 +257,8 @@ def plan(root, file, history=None, offset=0, limit=10, *, records, distill=False
         page = grouped_preview(groups, offset, limit)
     else:
         page = dict(total=total, items=items, next_offset=offset+limit if offset+limit < total else None)
+    tokens = (size+3)//4
     return dict(version=1, preview_only=True, api_requests=0, inputs=inputs, skipped_links=len(skipped), counts=dict(counts),
                 **page,
-                embedding_bytes=size, estimated_tokens=(size+3)//4,
-                estimated_usd=None if usd_per_million is None else (size+3)//4 * usd_per_million / 1e6)
+                embedding_bytes=size, estimated_tokens=tokens,
+                estimated_usd=None if usd_per_million is None else tokens * usd_per_million / 1e6)

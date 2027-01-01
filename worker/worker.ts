@@ -1,7 +1,6 @@
 type Env = { DB: D1Database; BUDGET_RESET_UTC?: string };
 type Input = Record<string, unknown>;
 
-// Key each budget by the UTC month in which its cycle started.
 function budgetCycle(reset = "01T00:00:00Z") {
   if (!/^(0[1-9]|1\d|2[0-8])T([01]\d|2[0-3]):[0-5]\d:[0-5]\dZ$/.test(reset)) return null;
   const now = new Date();
@@ -17,7 +16,6 @@ function object(v: unknown): v is Input {
 function amount(v: unknown): v is number {
   return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 }
-// Include every original field when verifying immutable notes signed by older clients.
 function noteDigest(note:Input) {
   return sha256(new TextEncoder().encode(JSON.stringify(note,Object.keys(note).sort())));
 }
@@ -28,7 +26,6 @@ function reply(body: unknown) {
   return Response.json(body, {headers: {"Cache-Control": "no-store"}});
 }
 
-// One statement serializes competing reservations. An interrupted run holds its full amount.
 const claim = `
 INSERT INTO rounds(project,review_id,round,role,model,digest,ceiling,reserve,period,owner)
 SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10
@@ -94,16 +91,24 @@ async function lessons(db: D1Database, project: string, key: string, pin?: strin
   return reply({content:row.body});
 }
 
-async function bank(db: D1Database, key: string, lifecycle: boolean) {
-  if (!await db.prepare("SELECT 1 FROM bank_readers WHERE token_hash=?").bind(key).first())
-    return invalid(403);
-  const {results}=await db.prepare("SELECT rowid AS seq,project,id,body FROM review_notes ORDER BY rowid DESC")
-    .all<{seq:number;project:string;id:string;body:string}>();
+async function bank(db: D1Database, key: string, lifecycle: boolean, seen: string | null) {
+  const access=await db.prepare("SELECT version FROM bank_readers CROSS JOIN bank_version WHERE token_hash=?")
+    .bind(key).first<{version:string}>();
+  if (!access) return invalid(403);
+  const headers=(version:string)=>({"Cache-Control":"private, no-cache","Vary":"Authorization",
+    ETag:`"bank-v1-${Number(lifecycle)}-${version}"`});
+  const current=headers(access.version);
+  if (seen===current.ETag) return new Response(null,{status:304,headers:current});
+  const {results}=await db.prepare(`SELECT v.version,n.rowid AS seq,n.project,n.id,n.body
+    FROM bank_version v LEFT JOIN review_notes n ON true ORDER BY n.rowid DESC`)
+    .all<{version:string;seq:number;project:string;id:string;body:string|null}>();
+  if (!results[0]) return invalid(503);
   const states=new Map<string,{value:string;seq:number}>();
   const feedback=new Map<string,{revision:number;text:string;seq:number}>();
   const curated=[];
   const digest=(value:unknown)=>sha256(new TextEncoder().encode(JSON.stringify(value)));
   for (const {seq,project,id,body} of results) {
+    if (body===null) continue;
     const note=JSON.parse(body);
     const {evidence,lessons,summary}: {
       evidence:string;lessons:string[];summary:string
@@ -125,7 +130,6 @@ async function bank(db: D1Database, key: string, lifecycle: boolean) {
         feedback.set(origin,{revision,text:lessons[0],seq});
     } else curated.push({prefix,id,lessons,confirm});
   }
-  // A second source is not an explicit restore. Only the latest decision can revive a rule.
   const rules=new Map<string,{text:string;seq:number;retired:boolean}>();
   function include(text:string,seq:number,retired:boolean) {
     if ((rules.get(text)?.seq ?? -1)<seq) rules.set(text,{text,seq,retired});
@@ -139,8 +143,8 @@ async function bank(db: D1Database, key: string, lifecycle: boolean) {
       include(text,state?.seq ?? 0,!!state && state.value!=="false");
     }
   }
-  return reply([...rules.values()].filter(r=>!r.retired).map(({text,seq})=>
-    lifecycle && seq ? {text,restored:true} : {text}));
+  return Response.json([...rules.values()].filter(r=>!r.retired).map(({text,seq})=>
+    lifecycle && seq ? {text,restored:true} : {text}),{headers:headers(results[0].version)});
 }
 
 export default {
@@ -156,7 +160,8 @@ export default {
     if (!project) return invalid(404);
     if (!await DB.prepare("SELECT 1 FROM grants WHERE project=? AND token_hash=?").bind(project,key).first())
       return invalid(403);
-    if (action==="bank" && request.method==="GET" && !id) return bank(DB,key,url.searchParams.get("state")==="1");
+    if (action==="bank" && request.method==="GET" && !id)
+      return bank(DB,key,url.searchParams.get("state")==="1",request.headers.get("If-None-Match"));
     if (action==="memory") {
       if (id && id.length!==64) return invalid(404);
       if (request.method !== "GET") return invalid(405);
@@ -251,8 +256,6 @@ export default {
       const note = JSON.stringify({summary,evidence,lessons});
       const fingerprint=await noteDigest(body);
       if (fingerprint.slice(0,16)!==id) return invalid();
-      // Serialize first publication across devices. Later revisions and curated
-      // notes have their own identities and must still be accepted.
       const initial = lessons.length === 1 && typeof summary === "string"
         && /^infertrim\/verified\/[a-f0-9]{16}$/.test(summary);
       const saved = await DB.prepare(`INSERT INTO review_notes(project,id,body)

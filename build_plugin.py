@@ -17,7 +17,7 @@ def write(path, data):
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf8")
 
 
-def build(output, projects):
+def project_servers(projects):
     servers = {}
     roots = {}
     for name, folder in projects:
@@ -37,14 +37,19 @@ def build(output, projects):
             registered = review_hooks.read_config(home).get("mcp_servers", {})
             if (set(servers) | {review_hooks.SERVER}) & registered.keys():
                 raise ValueError("Existing server or listener. Omit --project to reuse your registrations.")
+    return servers, roots
+
+
+def build(output, projects):
+    servers, roots = project_servers(projects)
     plugin = output / "infertrim"
     if output.exists() and any(output.iterdir()):
         raise ValueError("Choose a new or empty marketplace folder")
     source = ROOT / "plugin/infertrim"
-    manifest = json.loads((source / "plugin.json").read_bytes())
-    interface = manifest["extensions"]["com.openai"]["interface"]
-    overlay = dict(manifest, interface=interface, skills="./skills/")
-    del overlay["extensions"], overlay["$schema"]
+    overlay = json.loads((source / "plugin.json").read_bytes())
+    overlay["interface"] = overlay.pop("extensions")["com.openai"]["interface"]
+    overlay["skills"] = "./skills/"
+    del overlay["$schema"]
     for skill in ("get-started", "infertrim-delegate"):
         target = plugin / "skills" / skill
         target.mkdir(parents=True)
@@ -55,7 +60,6 @@ def build(output, projects):
         for root, name in roots.items():
             args.extend(["--project", name, str(root)])
         servers[review_hooks.SERVER] = dict(type="stdio", command=sys.executable, args=args)
-        # Codex filters inherited variables when starting plugin servers.
         if os.environ.get("INFERTRIM_HOME"):
             for server in servers.values():
                 server["env"] = {"INFERTRIM_HOME": str(Path(os.environ["INFERTRIM_HOME"]).resolve())}
@@ -64,7 +68,7 @@ def build(output, projects):
         write(plugin / "hooks/hooks.json", {"hooks": {k:[v] for k,v in review_hooks.hooks().items()}})
         overlay["mcpServers"] = "./mcp.json"
         overlay["hooks"] = "./hooks/hooks.json"
-    # Codex 0.162 ignores the MCP and hook overlay when both manifests ship.
+    # shortcut: Codex 0.162 ignores dual manifests, drop the overlay when native plugin discovery passes.
     write(plugin / ".codex-plugin/plugin.json", overlay)
     write(output / ".agents/plugins/marketplace.json", dict(name="infertrim-local", plugins=[
         dict(name="infertrim", source=dict(source="local", path="./infertrim"),

@@ -323,7 +323,6 @@ def change_lesson(db, project, args):
         if basis == "reviewed_note":
             import engine
             db.execute("UPDATE lessons SET origin=origin||':'||? WHERE id=?", (engine.fingerprint(text), args.number))
-        # Keep the source identity so refreshing a collection cannot revive a forgotten lesson.
         db.execute("UPDATE lessons SET basis='deleted',text=NULL,evidence=NULL WHERE project=? AND id=?", key)
         db.execute("DELETE FROM recall_results WHERE project=? AND lesson_id=?", key)
         db.execute("DELETE FROM memory_events WHERE project=? AND lesson_id=?", key)
@@ -403,7 +402,6 @@ def activation(db, project, args):
 
 
 def migrate_inline(db):
-    # Re-read inside the lock so concurrent startup cannot import twice.
     legacy = """SELECT project,pin,body,checksum FROM guidance
                 WHERE instr(body,'"check":') AND json_valid(body) AND json_type(body,'$[0].check')='text'"""
     if db.execute(legacy).fetchone():
@@ -443,12 +441,7 @@ def topic_terms(text):
     return set(words).difference(["and", "are", "check", "does", "file", "for", "from", "how", "into", "its", "review", "that", "the", "this", "with"])
 
 
-def select(db, project, spec):
-    if spec.get("blind") or spec.get("learning") is False:
-        return None, {}
-    pin, cases, _ = guidance(db, project)
-    if not cases:
-        return None, {}
+def rank_checks(cases, spec):
     topic = topic_terms(spec["task"])
     task = terms(spec["task"])
     paths = terms(" ".join(spec["files"]))
@@ -471,6 +464,16 @@ def select(db, project, spec):
         subject = title | terms(c["component"] + " " + c["check"])
         score = 3 * len(matched) + 2 * len(named) + len(task & subject) + len(paths & subject)
         ranked.append((-score, c["id"], c))
+    return ranked
+
+
+def select(db, project, spec):
+    if spec.get("blind") or spec.get("learning") is False:
+        return None, {}
+    pin, cases, _ = guidance(db, project)
+    if not cases:
+        return None, {}
+    ranked = rank_checks(cases, spec)
     semantic = not ranked and "vector" in cases[0]
     if semantic:
         from memory_semantic import scores

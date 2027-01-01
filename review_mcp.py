@@ -4,6 +4,7 @@ import os
 import sqlite3
 import sys
 from contextlib import closing
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
@@ -20,9 +21,18 @@ Action = Literal["investigate", "design", "implement"]
 ReviewType = Literal["financial", "qualification", "architecture"]
 
 
+@dataclass
+class Lesson:
+    """When {when}, {action} to prevent {prevents}. Supply an exception only when needed."""
+    __pydantic_config__ = {"extra": "forbid"}
+    when: str
+    action: str
+    prevents: str
+    exception: str | None = None
+
+
 class InferTrimServer(FastMCP):
     async def call_tool(self, name, arguments):
-        # FastMCP ignores extra fields. A stale preset must never start a paid default call.
         if arguments and "mode" in arguments:
             raise ValueError("Remove mode and choose a model or use Jev")
         return await super().call_tool(name, arguments)
@@ -44,14 +54,6 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
 
     if sync_lessons and not (memory and shared):
         raise ValueError("Lesson sync requires --memory and --cloud")
-    if shared:
-        with closing(review.db_open()) as db:
-            review.recover_settlements(db, project)
-            if sync_lessons:
-                try:
-                    cloud.sync_lessons(db, project)
-                except OSError as exc:
-                    print(f"Lesson sync offline, shared guidance requires live confirmation: {exc}", file=sys.stderr)
 
     def refresh(db, result):
         if memory and vault:
@@ -66,12 +68,18 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
                 review.write_snapshot(snapshot, vault)
                 db.commit()
             except (OSError, ValueError, sqlite3.Error) as exc:
-                # A note conflict must never turn a completed paid request into a retry.
                 db.rollback()
                 result["snapshot_warning"] = str(exc)
 
-    if memory and vault:
+    if shared or (memory and vault):
         with closing(review.db_open()) as db:
+            if shared:
+                review.recover_settlements(db, project)
+            if sync_lessons:
+                try:
+                    cloud.sync_lessons(db, project)
+                except OSError as exc:
+                    print(f"Lesson sync offline, shared guidance requires live confirmation: {exc}", file=sys.stderr)
             refresh(db, {})
 
     def execute(command, **arguments):
@@ -86,6 +94,10 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
                 refresh(db, result)
             return result
 
+    def check_jev(requested):
+        if requested and not allow_jev:
+            raise ValueError("Jev disabled. Enable --allow-jev on the MCP server for separately billed routing")
+
     @server.tool()
     def route(task: str, model: str | None = None, action: Action | None = None,
               review_type: ReviewType | None = None, approve_jev: bool = False,
@@ -97,8 +109,7 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
                 raise ValueError("File comparisons are offline. Omit model, approve_jev, review_type and input_tokens")
             return review.estimate(root, task, files, 1000 if output_tokens is None else output_tokens,
                                    action or "investigate")
-        if approve_jev and not allow_jev:
-            raise ValueError("Jev disabled. Enable --allow-jev on the MCP server for separately billed routing")
+        check_jev(approve_jev)
         return review.route_task(task, model, action, review_type, approve_jev, input_tokens, output_tokens)
 
     def prepare(task, files, role, action, answer, model, approve_jev, review_type, cache, fresh, blind, background):
@@ -114,8 +125,7 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
             raise ValueError("Use paths relative to the project")
         if model is not None and model not in router.MODELS:
             raise ValueError("Choose a model from " + ", ".join(router.MODELS))
-        if approve_jev and not allow_jev:
-            raise ValueError("Jev disabled. Enable --allow-jev on the MCP server for separately billed routing")
+        check_jev(approve_jev)
         return execute(role, action=action, task=task, files=files, answer=answer, model=model,
                        review_type=review_type, approve_jev=approve_jev, cache=cache,
                        background=role == "develop" if background is None else background,
@@ -171,15 +181,13 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
     @server.tool(description=review.e.LESSON_STANDARD + " Include verification only for an independent "
                  "result already observed. This publishes confirmed guidance when sync is on. "
                  "Omit verification to propose locally. Skip guesses, private details and routine work.")
-    def learn(lesson: str, verification: str | None = None) -> dict[str, Any]:
+    def learn(lesson: Lesson, verification: str | None = None) -> dict[str, Any]:
         if not memory:
             return memory_off()
         with closing(review.db_open()) as db:
             if sync_lessons:
                 cloud.load_bank(db, project)
-            result = review.learn(db, namespace, lesson, verification, publish=sync_lessons)
-            if result["status"] == "proposed":
-                result["related"] = review.recall(db, namespace, lesson, track=False)
+            result = review.learn(db, namespace, vars(lesson), verification, publish=sync_lessons)
             if result["status"] in ("proposed", "activated", "pending") or result.get("sync") == "complete":
                 refresh(db, result)
             return result
@@ -219,15 +227,12 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
         if not memory:
             return memory_off()
         with closing(review.db_open()) as db:
-            if outcome in ("useful", "ignored", "missed"):
-                if outcome == "missed" and sync_lessons:
-                    cloud.load_bank(db, project)
-                result = review.rate_recall(db, namespace, id, lesson_number, outcome)
-                refresh(db, result)
-                return result
-            if sync_lessons and outcome == "verified":
+            if sync_lessons and outcome in ("missed", "verified"):
                 cloud.load_bank(db, project)
-            result = review.feedback(db, namespace, id, outcome, verification, publish=sync_lessons)
+            if outcome in ("useful", "ignored", "missed"):
+                result = review.rate_recall(db, namespace, id, lesson_number, outcome)
+            else:
+                result = review.feedback(db, namespace, id, outcome, verification, publish=sync_lessons)
             refresh(db, result)
             return result
 
