@@ -54,14 +54,6 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
 
     if sync_lessons and not (memory and shared):
         raise ValueError("Lesson sync requires --memory and --cloud")
-    if shared:
-        with closing(review.db_open()) as db:
-            review.recover_settlements(db, project)
-            if sync_lessons:
-                try:
-                    cloud.sync_lessons(db, project)
-                except OSError as exc:
-                    print(f"Lesson sync offline, shared guidance requires live confirmation: {exc}", file=sys.stderr)
 
     def refresh(db, result):
         if memory and vault:
@@ -79,8 +71,15 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
                 db.rollback()
                 result["snapshot_warning"] = str(exc)
 
-    if memory and vault:
+    if shared or (memory and vault):
         with closing(review.db_open()) as db:
+            if shared:
+                review.recover_settlements(db, project)
+            if sync_lessons:
+                try:
+                    cloud.sync_lessons(db, project)
+                except OSError as exc:
+                    print(f"Lesson sync offline, shared guidance requires live confirmation: {exc}", file=sys.stderr)
             refresh(db, {})
 
     def execute(command, **arguments):
@@ -226,15 +225,12 @@ def build_server(root: Path, project: str, shared=False, *, local=False, memory=
         if not memory:
             return memory_off()
         with closing(review.db_open()) as db:
-            if outcome in ("useful", "ignored", "missed"):
-                if outcome == "missed" and sync_lessons:
-                    cloud.load_bank(db, project)
-                result = review.rate_recall(db, namespace, id, lesson_number, outcome)
-                refresh(db, result)
-                return result
-            if sync_lessons and outcome == "verified":
+            if sync_lessons and outcome in ("missed", "verified"):
                 cloud.load_bank(db, project)
-            result = review.feedback(db, namespace, id, outcome, verification, publish=sync_lessons)
+            if outcome in ("useful", "ignored", "missed"):
+                result = review.rate_recall(db, namespace, id, lesson_number, outcome)
+            else:
+                result = review.feedback(db, namespace, id, outcome, verification, publish=sync_lessons)
             refresh(db, result)
             return result
 
