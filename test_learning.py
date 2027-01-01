@@ -115,6 +115,30 @@ class Learning(unittest.TestCase):
         spec.update(lesson_pool=engine.fingerprint([self.lesson]), selected_lesson=engine.fingerprint(self.lesson))
         self.assertEqual(review.active_lessons(self.db, self.project, spec, {}), expected)
 
+    def test_hook_reuses_vectors_only_while_bank_matches(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("Optional NumPy dependency unavailable")
+        pool = [dict(text=f"Rule {i:02}") for i in range(16)]
+        changed = pool[:-1] + [dict(text="Rule 16")]
+        def encode(texts):
+            return np.array([[float(t in ("Rule 15", "Rule 16") or t.startswith("Find"))] for t in texts])
+
+        with patch.object(review_hooks, "HOOK_RANKER", review_hooks.LessonRanker()), \
+                patch("memory_semantic.embeddings", side_effect=encode) as embed, \
+                patch.object(cloud, "request", side_effect=[pool, pool, changed, OSError("offline")]):
+            for i, expected in enumerate(("Rule 15", "Rule 15", "Rule 16", None)):
+                event = dict(session_id=str(i), hook_event_name="UserPromptSubmit",
+                             prompt=f"Find guidance {i}", sync_lessons=True)
+                with closing(review.db_open()) as db:
+                    result = review_hooks.handle(db, self.project, event)
+                if expected:
+                    self.assertIn(expected, result["hookSpecificOutput"]["additionalContext"])
+                else:
+                    self.assertEqual(result, {})
+            self.assertEqual(sum("Rule 15" in call.args[0] for call in embed.call_args_list), 1)
+
     def test_bad_lesson_cannot_activate_or_queue(self):
         fields = dict(when="inputs change", action="invalidate the cache", prevents="stale reads", exception=None)
         for bad in ("Always write good tests.", {}, dict(fields, when=" "), dict(fields, exception=""),
@@ -403,7 +427,7 @@ class Learning(unittest.TestCase):
             review.feedback(self.db, self.project, key, "verified", "Other result.", publish=True)
         self.assertEqual(review.project_lessons(self.db, self.project), [])
         with patch.object(cloud, "request", side_effect=AssertionError), patch.object(
-                cloud, "split_notes", return_value=({other: (0, winner)}, [])):
+                cloud, "split_notes", side_effect=[({other: (0, winner)}, []), OSError("offline after read")]):
             result = review.feedback(self.db, self.project, key, "verified", "Other result.", publish=True)
         self.assertEqual(result["status"], "duplicate")
         self.assertEqual(self.db.execute("SELECT origin,evidence FROM lessons").fetchall(),

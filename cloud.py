@@ -242,25 +242,29 @@ def cache_note(db, namespace, row):
     return count
 
 
-def publish_queued(project, queued, remote):
+def publish_queued(project, queued):
+    remote, curated = split_notes(project)
     submitted, duplicates = set(), {}
+    if not queued:
+        return remote, curated, submitted, duplicates
+    attempted = False
     known = {n["lessons"][0] for _, n in remote.values()}
     for origin, text, evidence in queued:
         if origin not in remote and text not in known:
+            attempted = True
             result = publish(project, feedback_note(origin, 0, text, evidence))
             if result is None:
                 duplicates[origin] = None
             elif result:
                 submitted.add(origin)
                 known.add(text)
-    remote, curated = split_notes(project)
+    if attempted:
+        remote, curated = split_notes(project)
     owners = {n["lessons"][0]: key for key, (_, n) in remote.items()}
     for origin, text, _ in queued:
         if origin not in remote and text in owners:
             duplicates[origin] = owners[text]
-        elif origin in duplicates:
-            continue
-        elif origin not in remote or remote[origin][1]["lessons"] != [text]:
+        elif origin not in duplicates and (origin not in remote or remote[origin][1]["lessons"] != [text]):
             raise ValueError("D1 did not confirm the candidate")
     return remote, curated, submitted, duplicates
 
@@ -269,12 +273,9 @@ def sync_lessons(db, project):
     """Only explicit, verified candidates can publish. Cached rows never upload."""
     namespace = "cloud:" + project
     version = db.execute("PRAGMA data_version").fetchone()
-    remote, curated = split_notes(project)
     queued = db.execute("""SELECT origin,lesson,verification FROM candidates
         WHERE project=? AND verification IS NOT NULL""", (namespace,)).fetchall()
-    submitted, duplicates = set(), {}
-    if queued:
-        remote, curated, submitted, duplicates = publish_queued(project, queued, remote)
+    remote, curated, submitted, duplicates = publish_queued(project, queued)
 
     import review_memory
     states = decisions(curated)
