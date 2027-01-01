@@ -10,6 +10,7 @@ import urllib.request
 import engine
 
 CONFIG = Path.home() / ".infertrim" / "cloudflare.json"
+_bank_snapshot = None
 
 
 def provision(url):
@@ -27,6 +28,28 @@ class ReservationConflict(ValueError):
     pass
 
 
+def _read_bank(opener, req, token):
+    global _bank_snapshot
+    scope = (req.full_url, hashlib.sha256(token.encode()).digest())
+    cached = _bank_snapshot
+    if cached and cached[0] == scope:
+        req.add_header("If-None-Match", cached[1])
+    else:
+        cached = None
+    try:
+        with opener.open(req, timeout=3) as response:
+            body = response.read()
+            result = json.loads(body)
+            tag = response.headers.get("ETag")
+            _bank_snapshot = (scope, tag, body) if tag else None
+            return result
+    except urllib.error.HTTPError as err:
+        if err.code == 304 and cached and err.headers.get("ETag") == cached[1]:
+            err.close()
+            return json.loads(cached[2])
+        raise
+
+
 def request(project, action, data=None):
     if not re.fullmatch(r"[a-z0-9-]{1,64}", project):
         raise ValueError("Choose a lowercase project slug")
@@ -39,10 +62,14 @@ def request(project, action, data=None):
         data = engine.encode(data).encode()
     req = urllib.request.Request(url, data=data,
         headers={"User-Agent": "InferTrim/1.0", "Authorization": "Bearer " + cfg["token"], "Content-Type": "application/json"})
+    opener = urllib.request.build_opener(engine.NoRedirect())
     try:
-        with urllib.request.build_opener(engine.NoRedirect()).open(req, timeout=3 if action.startswith("bank") else 20) as response:
+        if action == "bank?state=1" and data is None:
+            return _read_bank(opener, req, cfg["token"])
+        with opener.open(req, timeout=3 if action.startswith("bank") else 20) as response:
             return json.load(response)
     except urllib.error.HTTPError as err:
+        err.close()
         if err.code == 412 and action.startswith("reserve"):
             raise ReservationConflict("Cloud pricing changed. No funds held. Update InferTrim and prepare again.") from None
         if err.code == 409 and action.startswith("reserve"):
@@ -93,7 +120,7 @@ def load_bank(db, project, *, refresh=False):
     return True
 
 
-def notes(project):
+def notes(project, previous=()):
     records = []
     page = "notes"
     while rows := request(project, page):
@@ -101,6 +128,8 @@ def notes(project):
             digest = engine.fingerprint(row["note"])
             if digest[:16] != row["id"]:
                 raise ValueError("Shared note fingerprint mismatch")
+            if previous and row["cursor"] == previous[0]["cursor"] and digest == previous[0]["confirm"]:
+                return records + previous
             note = {k: row["note"][k] for k in ("summary", "evidence", "lessons")}
             records.append(dict(row, note=note, confirm=digest))
         if len(rows) < 25:
@@ -120,9 +149,13 @@ def sync_tag(note):
     return origin, revision
 
 
-def split_notes(project):
+def split_notes(project, snapshot=None):
+    """Reuse the verified tail of this project's append-only history within one publication."""
     feedback, curated = {}, []
-    for row in notes(project):
+    rows = notes(project, snapshot) if snapshot else notes(project)
+    if snapshot is not None and not snapshot:
+        snapshot.extend(rows)
+    for row in rows:
         note = row["note"]
         tag = sync_tag(note)
         if not tag:
@@ -243,7 +276,8 @@ def cache_note(db, namespace, row):
 
 
 def publish_queued(project, queued):
-    remote, curated = split_notes(project)
+    snapshot = [] if queued else None
+    remote, curated = split_notes(project, snapshot)
     submitted, duplicates = set(), {}
     if not queued:
         return remote, curated, submitted, duplicates
@@ -259,7 +293,7 @@ def publish_queued(project, queued):
                 submitted.add(origin)
                 known.add(text)
     if attempted:
-        remote, curated = split_notes(project)
+        remote, curated = split_notes(project, snapshot)
     owners = {n["lessons"][0]: key for key, (_, n) in remote.items()}
     for origin, text, _ in queued:
         if origin not in remote and text in owners:

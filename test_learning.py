@@ -85,6 +85,41 @@ class Learning(unittest.TestCase):
         with patch.object(cloud, "request", return_value=rows):
             self.assertEqual(cloud.split_notes("example"), ({origin: (1, new)}, []))
 
+    def test_bank_validates_each_snapshot_with_the_current_device(self):
+        from io import BytesIO
+        from urllib.error import HTTPError
+
+        config = self.root / "cloud.json"
+        def read(token):
+            config.write_text(json.dumps(dict(origin="https://example.test", token=token)))
+            with closing(review.db_open()) as db:
+                cloud.load_bank(db, "example")
+                return review.project_lessons(db, self.project)
+
+        tag = '"bank-v1-1-test"'
+        def response(text, headers):
+            data = BytesIO(json.dumps([dict(text=text)]).encode())
+            data.headers = headers
+            return data
+
+        with patch.object(cloud, "CONFIG", config), patch.object(cloud, "_bank_snapshot", None), \
+                patch("urllib.request.build_opener") as opener:
+            send = opener.return_value.open
+            send.side_effect = [
+                response(self.lesson, {"ETag": tag}),
+                HTTPError("", 304, "Unchanged", {"ETag": tag}, None),
+                HTTPError("", 403, "Revoked", {}, None),
+                response("Other device", {}),
+                response("Updated on a legacy Worker", {}),
+            ]
+            self.assertEqual(read("A"), [self.lesson])
+            self.assertEqual(read("A"), [self.lesson])
+            self.assertEqual(read("A"), [])
+            self.assertEqual(read("B"), ["Other device"])
+            self.assertEqual(read("B"), ["Updated on a legacy Worker"])
+            self.assertEqual([c.args[0].get_header("If-none-match") for c in send.call_args_list],
+                             [None, tag, tag, None, None])
+
     def test_bank_retirement_offline_then_explicit_restore(self):
         self.db.execute("""INSERT INTO lessons(project,text,basis,origin) VALUES
             (?,?,'synced','original')""", (self.project,self.lesson))
@@ -414,6 +449,36 @@ class Learning(unittest.TestCase):
         with patch.object(cloud, "split_notes", return_value=({origin: (revision, note)}, [])), \
                 patch.object(cloud, "request", side_effect=AssertionError):
             cloud.sync_lessons(self.db, "example")
+
+    def test_upload_confirms_new_pages_including_concurrent_retirement(self):
+        origin = self.propose()["id"]
+        rows = []
+
+        def append(note):
+            rows.insert(0, dict(cursor=len(rows)+1, note=note, id=engine.fingerprint(note)[:16]))
+
+        for i in range(60):
+            append(cloud.feedback_note(f"{i:016x}", 0, f"Rule {i}", "Previous observation"))
+
+        pages = []
+        def request(project, path, note=None):
+            if note:
+                append(note)
+                append(cloud.feedback_note(origin, 1, self.lesson, "Independent check"))
+                for i in range(25):
+                    append(cloud.feedback_note(f"{100+i:016x}", 0, f"Concurrent {i}", "Observed"))
+                return {"id": path.split("/")[1]}
+            pages.append(path)
+            before = int(path.split("=")[1]) if "=" in path else len(rows)+1
+            return [row for row in rows if row["cursor"] < before][:25]
+
+        with patch.object(cloud, "request", side_effect=request):
+            result = review.feedback(self.db, self.project, origin, "verified", "Independent check", publish=True)
+        self.assertEqual(result["status"], "retired")
+        active = review.project_lessons(self.db, self.project)
+        self.assertEqual(len(active), 85)
+        self.assertNotIn(self.lesson, active)
+        self.assertEqual(pages, ["notes", "notes?before=36", "notes?before=11", "notes", "notes?before=63"])
 
     def test_losing_a_publication_race_requires_d1_readback(self):
         other = "b"*16

@@ -162,6 +162,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert cli(*args) == {"imported":1} and cli(*args) == {"imported":0}
     assert cli("lessons", project="two") == []
     assert cloud.request("two", "bank") == [dict(text=lesson)]
+    def bank_text():
+        with closing(review.db_open()) as db:
+            assert cloud.load_bank(db, "two")
+            return review.project_lessons(db, "cloud:two")
+    assert bank_text() == [lesson]
+    assert bank_text() == [lesson]
     check = cli("code", "example.py", "--task", "Verify the calculation on a second input")
     assert lesson in json.dumps(cli("payload", check["id"]))
     assert os.environ["TEST_ORIGIN"].startswith("http://127.0.0.1:")
@@ -207,6 +213,7 @@ with tempfile.TemporaryDirectory() as tmp:
     after = prompt()
     assert lesson in after and case["check"] not in after
     cli("retire", str(cli("lessons")[0]["number"]))
+    assert bank_text() == []
     assert cli(*args) == {"imported":0}
     assert cli("lessons")[0]["retired"]
     with closing(review.db_open()) as db:
