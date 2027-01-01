@@ -68,6 +68,14 @@ class ModelUnavailable(ValueError):
     """No enabled model satisfies the automatic route."""
 
 
+def stronger_model(choice, allowed_models):
+    aliases = tuple(MODELS)
+    for alias in aliases[aliases.index(choice) + 1:]:
+        if alias in allowed_models:
+            return alias
+    raise ModelUnavailable(f"Jev routing requires {choice} or stronger. No eligible model enabled.")
+
+
 def review_route(decision: dict, review_type: str | None = None,
                  policy: ScopePolicy = DEFAULT_POLICY, *, action=None, history=(), allowed_models=None) -> dict:
     """Keep the original recommendation and apply mandatory review and history floors."""
@@ -103,15 +111,8 @@ def review_route(decision: dict, review_type: str | None = None,
         result["effective_scope"] = choice
         choice = getattr(policy, choice)
     if allowed_models is not None and choice not in allowed_models:
-        # shortcut: upgrades follow model order, use explicit ranks if the catalog gains incomparable models.
-        aliases = tuple(MODELS)
-        for alias in aliases[aliases.index(choice) + 1:]:
-            if alias in allowed_models:
-                result["availability_upgrade_from"] = choice
-                choice = alias
-                break
-        else:
-            raise ModelUnavailable(f"Jev routing requires {choice} or stronger. No eligible model enabled.")
+        result["availability_upgrade_from"] = choice
+        choice = stronger_model(choice, allowed_models)
     return dict(result, reviewer=choice)
 
 
