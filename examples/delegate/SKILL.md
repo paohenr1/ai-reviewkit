@@ -3,7 +3,7 @@ name: infertrim-delegate
 description: Use InferTrim when the developer requests delegation for this task or gives a standing instruction covering it.
 ---
 
-Check whether the connected InferTrim server serves this project. Follow
+Use the global InferTrim server in this trusted workspace. Follow
 the developer's scope, sharing and spending instructions. Installing the
 server or receiving a hook reminder alone does not authorize delegation.
 

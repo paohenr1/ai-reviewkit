@@ -27,6 +27,8 @@ jobs:
           python -m pip install --group lint
           ruff check .
           ruff check --select C901 --exit-zero .
+      - if: matrix.python == '3.10'
+        run: python -m pip install 'tomli>=2'
       - run: python -B -m unittest discover
       - run: python -B review.py finance --task "Check revenue growth" --answer examples/answer.json examples/earnings.txt
       - name: Smoke test installed commands outside the checkout

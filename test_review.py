@@ -847,7 +847,7 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(result["api_requests"], 0)
             self.assertEqual(result["id"], first["id"])
             self.assertEqual(result["result"]["findings"][0]["issue"], "Incorrect sum")
-        for flags in (["--fresh"], ["--cache"], ["--model", "terra"]):
+        for flags in (["--fresh"], ["--no-cache"], ["--model", "terra"]):
             p = self.command("code", "example.py", "--task", "Check addition", *flags)
             self.assertEqual(p["status"], "pending")
         self.file.write_text("total = 7")
@@ -1037,7 +1037,7 @@ class ReviewTest(unittest.TestCase):
         for task, reads, writes, cost, difference in [
                 ("First", 0, 2000, .008, -.001), ("Other", 2000, 0, .0032, .0038)]:
             details = dict(cached_tokens=reads, cache_write_tokens=writes)
-            preview = self.command("code", "example.py", "--task", task, "--cache")
+            preview = self.command("code", "example.py", "--task", task)
             data = self.command("payload", preview["id"])
             prefixes.append(data["input"][:-1])
             self.assertEqual(prefixes[-1][1]["content"][0]["prompt_cache_breakpoint"], {"mode":"explicit"})
@@ -1046,7 +1046,8 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(result["usage"]["cache_savings_usd"], difference)
             self.assertEqual(result["usage"]["cached_tokens"], reads)
         self.assertEqual(prefixes[0], prefixes[1])
-        self.assertNotIn("prompt_cache_breakpoint", encode(self.command("payload", self.preview()["id"])))
+        uncached = self.command("code", "example.py", "--task", "Once", "--no-cache")
+        self.assertNotIn("prompt_cache_breakpoint", encode(self.command("payload", uncached["id"])))
 
     def test_cache_metadata(self):
         details = dict(cached_tokens=1000, cache_write_tokens=1000)
@@ -1063,6 +1064,13 @@ class ReviewTest(unittest.TestCase):
                 review.e.charge("astra", response, cache=True)
 
     def test_private_paths(self):
+        nested = self.root / "nested"
+        nested.mkdir()
+        (nested / "file.py").write_text("value = 1")
+        self.command("code", "nested/file.py", "--task", "example")
+        (nested / ".git").mkdir()
+        with self.assertRaises(ValueError):
+            self.command("code", "nested/file.py", "--task", "example")
         (self.root / ".env").write_text("test")
         with self.assertRaises(ValueError):
             self.command("code", ".env", "--task","example")

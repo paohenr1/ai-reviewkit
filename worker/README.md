@@ -78,13 +78,18 @@ ON CONFLICT(period) DO UPDATE SET cap=excluded.cap;
 ```
 
 4. From the repository root on each computer, run `python review.py connect https://YOUR-WORKER-HOST` once with your actual origin. The command creates a random device token in `~/.infertrim/cloudflare.json` and prints only its SHA-256 hash. Keep the token file private. Give the operator the hash.
-5. In D1, grant the hash access to a lowercase project slug. Replace both placeholders with your values.
+5. For automatic Codex workspaces, authorize the device once. Replace
+`DEVICE_HASH` with the credential hash. Use this only for a trusted device.
+The Worker accepts any generated workspace ID from this credential. It cannot
+verify local Codex trust. Existing named grants and bank access are separate.
 
 ```sql
-INSERT INTO grants(token_hash,project) VALUES ('DEVICE_HASH','sample');
+INSERT OR IGNORE INTO grants(token_hash,project) VALUES ('DEVICE_HASH','ws-*');
 ```
 
-6. Verify access with `python review.py --cloud sample budget`. Each computer that submits paid reviews also needs a local OpenAI key. Devices used only for history need no model key.
+6. Check `history(view="budget")` in a trusted Codex project. For a restricted
+client, grant only the exact project ID in place of `ws-*`. Devices that
+submit paid reviews also need a local OpenAI key.
 
 ## Production releases
 

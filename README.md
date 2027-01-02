@@ -78,13 +78,13 @@ paid selection. Other servers use Sol. See [model selection](GUIDE.md#choose-a-m
 
 ## Connect Codex
 
-Run this command inside a trusted project folder with the Codex CLI installed.
+With the Codex CLI installed, run this command once.
 
 ```sh
 infertrim setup
 ```
 
-This registers a global Codex MCP server that can read files in that folder.
+The global MCP server reads selected files from the active trusted Codex workspace.
 Start a new Codex session and ask it to use InferTrim to estimate a task.
 Paid delegation, memory, hooks and cloud sync stay off by default.
 Ask the agent to call `route` with a task and a list of relative file paths

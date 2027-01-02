@@ -3,10 +3,9 @@ name: get-started
 description: Check InferTrim setup, explain project memory, or show which development lessons helped during the past week.
 ---
 
-Identify the InferTrim server registered for the current project. Check the
-project root before reading history. If the folder is unregistered or the
-mapping is ambiguous, stop and explain what needs registering. Never try
-another project's tools to find a match.
+Use the global infertrim server in the current trusted Codex workspace.
+If unavailable, check Codex trust and the global InferTrim connection.
+
 
 Use history(view="memory") to show active guidance, regression checks and
 pending candidates separately. Summarize seven-day ratings and distinct

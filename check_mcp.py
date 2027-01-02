@@ -30,6 +30,14 @@ async def check_route(root, state):
     with patch.dict(os.environ, INFERTRIM_HOME=str(state)), patch.object(
             review.e, "typesafe_key", return_value="fake"), patch.object(
             review.router, "classify", return_value={"scope":"bounded", "confidence":0.44}) as classify:
+        from urllib.error import HTTPError
+        config = state / "device.json"
+        config.write_text(json.dumps(dict(origin="https://example.invalid", token="fixture")))
+        with patch.object(review.cloud, "CONFIG", config), patch("urllib.request.build_opener") as opener:
+            opener.return_value.open.side_effect = HTTPError("", 403, "Denied", {}, None)
+            offline = review_mcp.InferTrimServer(root, "new", shared=True, memory=True, sync_lessons=True)
+            assert offline.route("Check inputs", model="sol")["alias"] == "sol"
+            assert offline.recall("Check inputs")["scope"] == "offline"
         server = review_mcp.InferTrimServer(root, "shared", shared=True, memory=True, allow_jev=True)
         args = dict(role="code", files=["example.py"], task="Trace interactions",
                     approve_jev=True, review_type="financial")
@@ -145,7 +153,7 @@ async def check_jev_lessons(root, state):
             lesson, empty = schema["properties"]["lesson"]["anyOf"]
             assert set(lesson["required"]) == {"when", "action", "prevents", "exception"}
             assert empty == {"type": "null"}
-            assert json.loads(send.call_args.args[0]["input"][1]["content"])["lessons"] == ["A"]
+            assert json.loads(send.call_args.args[0]["input"][-1]["content"])["lessons"] == ["A"]
             assert (await server.call_tool("delegate",args))[1]["reused"]
             await server.call_tool("feedback", dict(id=result["id"], outcome="accepted"))
             report = (await server.call_tool("history", {"view":"usage"}))[1]
@@ -162,7 +170,7 @@ async def check_jev_lessons(root, state):
             result = (await server.call_tool("delegate",args))[1]
             assert result["routing"]["retrieval"] == "unavailable"
             assert json.loads(post.call_args.args[0].data)["state"] == "Fix the sum"
-            assert json.loads(send.call_args.args[0]["input"][1]["content"])["lessons"] == []
+            assert json.loads(send.call_args.args[0]["input"][-1]["content"])["lessons"] == []
             assert (await server.call_tool("delegate",args))[1]["status"] == "handoff"
             assert post.call_count == 3 and send.call_count == 2
             await server.call_tool("feedback", dict(id=result["id"], outcome="reworked"))
@@ -258,6 +266,7 @@ async def check_execution(root, state):
         with patch.object(review.cloud, "request", side_effect=AssertionError("Unexpected cloud call")), patch.object(
                 review.e, "send", return_value=malformed) as local_send:
             local_result = (await local.call_tool("delegate", args))[1]
+            assert local_result["cache"]
             assert local_result["spent_usd"] == .003
             assert local_result["candidate"] is None and local_result["result"]["edits"] == proposal["edits"]
             assert not (await local.call_tool("history", dict(view="memory")))[1]["pending"]
@@ -487,7 +496,8 @@ async def check(base):
             request = await first.call_tool("inspect", {"id":draft.structuredContent["id"]})
             assert request.structuredContent["text"]["format"]["name"] == "proposal"
             assert json.loads(request.structuredContent["input"][-1]["content"])["action"] == action
-        cached = await first.call_tool("inspect", {**args, "cache": True})
+        cached = await first.call_tool("inspect", args)
+        assert not (await first.call_tool("inspect", {**args, "cache": False})).structuredContent["cache"]
         body = await first.call_tool("inspect", {"id":cached.structuredContent["id"]})
         assert body.structuredContent["input"][1]["content"][0]["prompt_cache_breakpoint"]["mode"] == "explicit"
     async with connect(b, "sample", state) as second:
@@ -511,7 +521,7 @@ async def check(base):
         assert not preview.isError and preview.structuredContent["api_requests"] == 0
         request = await demo.call_tool("inspect", {"id": preview.structuredContent["id"]})
         inputs = request.structuredContent["input"]
-        assert "110 million" in json.loads(inputs[1]["content"])["sources"]["source-1"]
+        assert "110 million" in json.loads(inputs[1]["content"][0]["text"])["sources"]["source-1"]
         assert "20%" in json.loads(inputs[2]["content"])["answer"]["answer_text"]
     print("Passed: delegation, feedback, budget handoff, finance example, shared history, matching payload, changed input, project isolation, cache prefix, simulated Jev and CLI handoff")
 

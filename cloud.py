@@ -76,6 +76,8 @@ def request(project, action, data=None):
             raise ReservationConflict("Cloud conflict. Shared budget or reservation unavailable") from None
         if err.code == 409:
             raise ValueError("Cloud conflict. Check the budget, existing holds and latest decisions.") from None
+        if data is None and err.code in (401, 403):
+            raise PermissionError(f"Cloud read denied (HTTP {err.code})") from None
         if err.code >= 500:
             raise OSError(f"Cloud unavailable (HTTP {err.code})") from None
         raise ValueError(f"Cloud request stopped (HTTP {err.code})") from None

@@ -2,7 +2,7 @@
 # requires-python = ">=3.10"
 # dependencies = []
 # ///
-"""Install InferTrim as a persistent uv tool and connect this folder to Codex."""
+"""Install InferTrim as a persistent uv tool and connect trusted Codex workspaces."""
 from pathlib import Path
 import shutil
 import subprocess

@@ -108,6 +108,26 @@ test("conditional bank reads follow all note changes and recheck both grants", a
   assert.equal((await read(tag)).status,403);
 });
 
+test("workspace permission preserves separate histories and excludes named projects", async t => {
+  const {runtime, DB} = await setup(t);
+  const token = randomBytes(32).toString("hex");
+  const hash = s => createHash("sha256").update(s).digest("hex");
+  const call = (path, body) => runtime.dispatchFetch("https://local.test/projects/"+path,
+    {method:body?"POST":"GET", headers:{Authorization:"Bearer "+token}, body:JSON.stringify(body)});
+  const a="ws-"+hash("a").slice(0,24), b="ws-"+hash("b").slice(0,24);
+  await DB.prepare("INSERT INTO budgets VALUES ('default',100000000)").run();
+  assert.equal((await call(a+"/history")).status,403);
+  await DB.prepare("INSERT INTO grants VALUES (?, 'ws-*')").bind(hash(token)).run();
+  for (const name of ["one","ws-old","ws-"+"z".repeat(24)])
+    assert.equal((await call(name+"/history")).status,403);
+  assert.equal((await call(a+"/reserve/aaaaaaaaaaaaaaaa",{round:1,digest:hash("review"),model:"terra",
+    role:"code",version:0,bytes:1000,ceiling:100000000})).status,200);
+  assert.equal((await (await call(a+"/history")).json()).length,1);
+  assert.deepEqual(await (await call(b+"/history")).json(),[]);
+  await DB.prepare("DELETE FROM grants").run();
+  assert.equal((await call(a+"/history")).status,403);
+});
+
 test("two devices share holds across projects and honor revocation", async t => {
   const {runtime, DB:db} = await setup(t);
   const [a,b] = [randomBytes(32).toString("hex"),randomBytes(32).toString("hex")];

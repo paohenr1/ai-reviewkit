@@ -1,8 +1,6 @@
 [CmdletBinding()]
 param(
     [string]$Python = 'python',
-    [string]$ProjectId = 'infertrim',
-    [string]$ProjectRoot = $PSScriptRoot,
     [switch]$Hooks,
     [switch]$Cloud,
     [switch]$Memory,
@@ -11,12 +9,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ProjectRoot = (Resolve-Path -LiteralPath $ProjectRoot).Path
-if (-not (Test-Path -LiteralPath $ProjectRoot -PathType Container)) { throw 'Choose a project folder.' }
 if ($Hooks -and $SkipCodex) { throw 'Hooks require Codex registration.' }
-if ($ProjectRoot -ne $PSScriptRoot -and !$PSBoundParameters.ContainsKey('ProjectId')) {
-    throw 'Specify a unique -ProjectId for your project.'
-}
 if ($Hooks) { $Memory = $true }
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -42,7 +35,7 @@ try {
     }
     if ($SkipCodex) { return }
 
-    $options = @('--project', $ProjectRoot, 'setup', '--project-id', $ProjectId)
+    $options = @('setup')
     if ($Cloud) { $options += '--cloud' }
     if ($Memory) { $options += '--memory' }
     if ($JevLessons) { $options += '--jev-lessons' }

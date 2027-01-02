@@ -79,6 +79,7 @@ def source_path(root, filename):
     path = (root / filename).resolve(strict=True)
     rel = path.relative_to(root)
     if (any(s.startswith(".") for s in rel.parts) or not path.is_file()
+            or any((root / parent / ".git").exists() for parent in rel.parents if parent.parts)
             or path.suffix.lower() not in {".py", ".ts", ".tsx", ".js", ".jsx", ".md", ".txt",
                                           ".json", ".diff", ".patch", ".html", ".css", ".sql",
                                           ".rs", ".go", ".java", ".cs", ".cpp", ".swift"}

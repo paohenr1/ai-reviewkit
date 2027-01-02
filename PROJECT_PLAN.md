@@ -120,10 +120,10 @@ Production D1 retention remains separate from this local policy.
 
 ## Delivery status
 
-The local [Codex plugin](PLUGIN.md) supports existing registrations and
-new local projects. The standalone build binds the checkout and Python
-runtime on the target computer. Marketplace publication and transferring
-an installed runtime between computers remain outside this build.
+The [Codex plugin](PLUGIN.md) supplies skills. One user-level connection and
+listener resolve the active trusted workspace for each session or event.
+Private records stay scoped to the workspace. The Worker can authorize
+automatically derived IDs once per device without granting access to named projects.
 
 | Area | State |
 | --- | --- |
