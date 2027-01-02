@@ -97,14 +97,14 @@ delegation, paid routing and local lessons. TypeSafe receives the task
 and can charge for routing even if the OpenAI reservation fails.
 An explicit model bypasses Jev. Without Jev or a model, Sol is the default.
 Use `--cloud` instead of `--local` for an existing [D1 budget](worker/README.md).
-During setup, **combining cloud and memory shares verified lessons** across
+In the source checkout, **combining cloud and memory during setup shares verified lessons** across
 projects on that deployment. Selected text can reach other projects’ models.
 Use `--memory` alone for local memory or `--cloud` alone for shared spending.
-`--jev-lessons` enables memory and sends selected lessons to TypeSafe for paid routing.
+The checkout’s `setup --jev-lessons` enables memory and sends selected lessons to TypeSafe for paid routing.
 
 ### Keys and reports
 
-`infertrim activity-summary` reads seven days of local lesson counts by project.
+From the checkout, `python review.py activity-summary` reads seven days of local lesson counts by project.
 It requires an existing history database and makes no changes or network requests.
 
 `infertrim key openai` and `infertrim key typesafe` replace the respective
@@ -1161,10 +1161,14 @@ Start MCP with `--cloud --project-id sample` to use the matching shared project.
 
 ### Share verified lessons across projects
 
-Run `infertrim setup --project-id sample --cloud --memory` on each device
-with the same authorized project ID. To update a registration, add `--update`
-and repeat any other flags you want to keep. For a manually configured MCP
-server, pass `--cloud --memory --sync-lessons`. A device with bank access reads active verified lessons and
+Use the same authorized project ID on both devices.
+
+- **Source checkout.** Run `python review.py --project PATH setup --project-id sample --cloud --memory` from the checkout. Replace `PATH` and `sample` with your project folder and ID. To update a registration, add `--update` and repeat all flags you want to keep.
+- **PyPI 0.6.0 or manual MCP configuration.** Include `--cloud --memory --sync-lessons` in the server arguments. The 0.6.0 Python setup command omits `--sync-lessons`.
+
+Restart the client and check that `recall` reports `scope=bank`.
+
+A device with bank access reads active verified lessons and
 approved notes across all projects automatically. Recall and delegation
 match the task locally by relevance. The bank request sends no
 task or files. Only verified lesson text and restore status travel across projects. Write

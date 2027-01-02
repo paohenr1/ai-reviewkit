@@ -91,7 +91,7 @@ Ask the agent to call `route` with a task and a list of relative file paths
 for an offline price comparison.
 
 To delegate with a local cap, see [local setup and spending](GUIDE.md#local-delegation-and-spending).
-For multiple devices, see [shared setup](worker/README.md).
+For multiple devices, configure the [shared budget](worker/README.md) and choose whether to [sync verified lessons](GUIDE.md#share-verified-lessons-across-projects).
 
 ## Connect another MCP client
 
@@ -149,11 +149,6 @@ what would be sent, replace `ID` with the returned `id` in `python review.py pay
 
 See [how we evaluate InferTrim](RESEARCH.md) for first-pass success,
 cost per successful task and cases where memory increased spending.
-
-## Upgrade shared memory
-
-InferTrim 0.4.0 removes lesson categories. If you sync lessons, [upgrade the
-Worker and all clients together](GUIDE.md#upgrade-shared-memory) before resuming sync.
 
 ## Get help
 

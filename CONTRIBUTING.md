@@ -38,7 +38,7 @@ local history. Pulling code does not refresh a running MCP process.
    `git pull --ff-only origin main`. Reload affected services only when
    their code or settings changed. Verify the running project's identity.
 
-For optional cloud sync, use the same project ID for each checkout of a project and run `infertrim setup --cloud --memory` with that ID. Direct MCP registrations also need `--sync-lessons`.
+For [shared lessons](GUIDE.md#share-verified-lessons-across-projects), use the same project ID on each device.
 The Worker enforces one D1 budget for all cloud connections. Enroll each device once in D1. Keep device tokens private.
 After upgrading, use `history(view="sync")` to retry verified uploads.
 Check `history(view="budget")` and verify that `recall` reports `scope=bank`
