@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import review
+import obsidian
 from engine import encode
 
 
@@ -231,7 +232,7 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(check["kind"], "check")
         self.assertEqual(check["component"], "quotes")
         self.assertEqual(check["title"], "Closing price units")
-        rendered = review.activity_markdown(report)
+        rendered = obsidian.activity_markdown(report)
         guidance, checks = rendered.split("## Regression checks (1)")
         self.assertIn("## Project guidance (1)", guidance)
         self.assertIn("Two half cents produced one cent.", guidance)
@@ -242,7 +243,7 @@ class ReviewTest(unittest.TestCase):
         self.command("retire", str(check["number"]))
         retired = self.command("activity")
         self.assertEqual(retired["retired"][0]["kind"], "check")
-        self.assertNotIn("## Regression checks (1)", review.activity_markdown(retired))
+        self.assertNotIn("## Regression checks (1)", obsidian.activity_markdown(retired))
 
     def test_collection_lifecycle_and_replay(self):
         self.enable_cases()
@@ -800,7 +801,7 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(report["week"]["inclusions"], 1)
         self.assertEqual(report["active"][0]["inclusions"], 1)
         self.assertEqual(report["active"][0]["origin"], p["id"])
-        self.assertNotIn("[[totals]]", review.activity_markdown(report))
+        self.assertNotIn("[[totals]]", obsidian.activity_markdown(report))
         self.assertEqual(self.command("--mcp-project", "other", "activity")["active"], [])
         from contextlib import closing
         with closing(review.db_open()) as db:

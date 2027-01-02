@@ -13,6 +13,7 @@ from unittest.mock import patch
 import cloud
 import engine
 import review
+import obsidian
 import review_hooks
 import review_memory
 
@@ -51,6 +52,17 @@ class Learning(unittest.TestCase):
         self.addCleanup(home.stop)
         self.db = review.db_open()
         self.addCleanup(self.db.close)
+
+    def test_device_summary_separates_projects_and_excludes_old_or_empty_recall(self):
+        self.db.executescript("""
+            INSERT INTO memory_events(project,kind,lesson_id) VALUES ('a','included',1), ('b','recall',NULL);
+            INSERT INTO memory_events(project,kind,created) VALUES ('a','recall',datetime('now','-8 days'));
+            INSERT INTO recall_results(project,lookup,lesson_id,outcome)
+                VALUES ('a','x',1,'useful'),('b','y',0,NULL),('c','z',2,NULL);
+        """)
+        rows = review.activity_summary()
+        self.assertEqual([(r["project"], r["inclusions"], r["recalls"], r["useful"], r["unrated"])
+                          for r in rows], [("a",1,0,1,0), ("b",0,1,0,0), ("c",0,0,0,1)])
 
     def test_upgrade_keeps_sources_retirements_and_queued_proof(self):
         self.db.executescript("""
@@ -334,7 +346,7 @@ class Learning(unittest.TestCase):
         review.rate_recall(self.db, self.project, lookup, number, "ignored")
         report = review.memory_activity(self.db, self.project)
         self.assertEqual(report["active"][0]["ratings"], {"ignored": 1})
-        self.assertIn("1 ignored", review.activity_markdown(report))
+        self.assertIn("1 ignored", obsidian.activity_markdown(report))
         self.assertNotIn("private-marker", " ".join(self.db.iterdump()))
         self.db.execute("UPDATE recall_results SET created=datetime('now','-8 days')")
         with closing(review.db_open()) as db:

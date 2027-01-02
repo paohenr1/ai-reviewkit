@@ -30,7 +30,7 @@ async def check_route(root, state):
     with patch.dict(os.environ, INFERTRIM_HOME=str(state)), patch.object(
             review.e, "typesafe_key", return_value="fake"), patch.object(
             review.router, "classify", return_value={"scope":"bounded", "confidence":0.44}) as classify:
-        server = review_mcp.build_server(root, "shared", shared=True, memory=True, allow_jev=True)
+        server = review_mcp.InferTrimServer(root, "shared", shared=True, memory=True, allow_jev=True)
         args = dict(role="code", files=["example.py"], task="Trace interactions",
                     approve_jev=True, review_type="financial")
         import hashlib
@@ -56,7 +56,7 @@ async def check_route(root, state):
                                                        approve_jev=True, review_type="financial")))[1]
         assert quote["alias"] == "astra" and quote["routing"]["reason"] == "low_financial_confidence"
         with patch.dict(os.environ, INFERTRIM_JEV_MODELS="luna,sol"), patch.object(review.e, "send") as send:
-            limited = review_mcp.build_server(root, "limited", allow_jev=True, shared=True)
+            limited = review_mcp.InferTrimServer(root, "limited", allow_jev=True, shared=True)
             blocked = (await limited.call_tool("delegate", dict(role="code", files=["example.py"],
                 task="Check totals", review_type="financial")))[1]
             assert blocked["status"] == "handoff" and "astra" in blocked["reason"]
@@ -107,7 +107,7 @@ async def check_jev_lessons(root, state):
             review.e, "reviewer_key", return_value="fake"), patch.object(
             review.e, "send") as send, patch("urllib.request.build_opener") as opener, patch.object(
             review.cloud, "request", side_effect=development_ledger):
-        server = review_mcp.build_server(root, "selection", memory=True, allow_jev=True,
+        server = review_mcp.InferTrimServer(root, "selection", memory=True, allow_jev=True,
                                         jev_lessons=True, shared=True)
         args = dict(task="Fix the sum", files=["example.py"], action="implement")
         assert (await server.call_tool("inspect", args))[1]["model"] == "sol"
@@ -175,7 +175,7 @@ async def check_execution(root, state):
     with patch.dict(os.environ, INFERTRIM_HOME=str(state)), patch.object(
             review.e, "reviewer_key", return_value="fake"), patch.object(review.e, "send") as send, patch.object(
             review.cloud, "request", side_effect=development_ledger):
-        server = review_mcp.build_server(root, "development", shared=True, memory=True)
+        server = review_mcp.InferTrimServer(root, "development", shared=True, memory=True)
         args = dict(role="develop", action="implement", files=["example.py"], task="Fix the sum")
         proposal = dict(summary="Proposed fix", assumptions=[], limitations="Not run",
                         checks=["Check total"], edits=[dict(source="example.py", before="5", after="6")])
@@ -196,7 +196,7 @@ async def check_execution(root, state):
             assert pending["unpriced"] == 1 and pending["estimated_net_savings_usd"] is None
             assert waiting["background"] and waiting["resume"] == waiting["id"]
             vault = state / "vault"
-            server = review_mcp.build_server(root, "development", shared=True, memory=True, vault=vault)
+            server = review_mcp.InferTrimServer(root, "development", shared=True, memory=True, vault=vault)
             note = vault / "InferTrim-cloud-development-memory.md"
             assert "Unverified candidates" not in note.read_text(encoding="utf8")
             request = dict(view="resume", id=waiting["resume"])
@@ -213,7 +213,7 @@ async def check_execution(root, state):
         group, = (await usage(server))["groups"]
         assert group["role"] == "develop" and group["unknown"] == 1 and group["submitted"] == group["completed"] == 1
         assert group["openai_usd"] == .003 and not group["lessons_included"]
-        assert not (await usage(review_mcp.build_server(root, "other-project")))["groups"]
+        assert not (await usage(review_mcp.InferTrimServer(root, "other-project")))["groups"]
         for _ in range(2):
             recorded = await server.call_tool("feedback", dict(id=result["id"], outcome="reworked"))
             assert recorded[1]["status"] == "reworked"
@@ -242,12 +242,12 @@ async def check_execution(root, state):
         assert check["lessons"] == 1
         unrelated = (await server.call_tool("inspect", dict(args, task="Rename the color picker")))[1]
         assert unrelated["lessons"] == 0
-        plain = review_mcp.build_server(root, "billing")
+        plain = review_mcp.InferTrimServer(root, "billing")
         assert (await plain.call_tool("history", {"view": "memory"}))[1]["status"] == "disabled"
         assert (await plain.call_tool("inspect", args))[1]["lessons"] == 0
         assert (await plain.call_tool("delegate", args))[1]["status"] == "handoff"
         assert send.call_count == 1
-        local = review_mcp.build_server(root, "local-demo", local=True, memory=True)
+        local = review_mcp.InferTrimServer(root, "local-demo", local=True, memory=True)
         assert (await local.call_tool("delegate", args))[1]["status"] == "handoff"
         with closing(review.db_open()) as db:
             review.budget_report(db, review.Decimal("2"))
@@ -263,7 +263,7 @@ async def check_execution(root, state):
             assert budget["remaining_usd"] == 1.997 and not budget["reserved_usd"]
             assert (await local.call_tool("delegate", args))[1]["reused"]
             assert local_send.call_count == 1
-        shared = review_mcp.build_server(root, "billing", shared=True)
+        shared = review_mcp.InferTrimServer(root, "billing", shared=True)
         with patch.object(review.cloud, "request", return_value={"limit_usd": 0}) as remote:
             assert (await shared.call_tool("delegate", args))[1]["status"] == "handoff"
             remote.assert_called_once_with("billing", "budget")
@@ -310,19 +310,19 @@ async def check_execution(root, state):
         key, = holds
         sent = send.call_count
         with patch.object(review.cloud, "request", side_effect=OSError("offline")):
-            review_mcp.build_server(root, "billing", shared=True)
+            review_mcp.InferTrimServer(root, "billing", shared=True)
         def reconnect(project, path, body=None):
             if path == "history":
                 return [dict(id=key, round=1, role="code", model="sol", actual=None, cursor=1, **reservation)]
             assert path == "settle/" + key and body == holds[key]
             return ledger(project, path, body)
         with patch.object(review.cloud, "request", side_effect=reconnect):
-            review_mcp.build_server(root, "billing", shared=True)
+            review_mcp.InferTrimServer(root, "billing", shared=True)
         with closing(review.db_open()) as db:
             saved, = db.execute("SELECT body FROM reviews WHERE id=?", (key,)).fetchone()
             assert json.loads(saved)["rounds"][0]["settled"]
         with patch.object(review.cloud, "request", side_effect=AssertionError("Already settled")):
-            review_mcp.build_server(root, "billing", shared=True)
+            review_mcp.InferTrimServer(root, "billing", shared=True)
         assert send.call_count == sent
         assert (root / "example.py").read_text() == "total = 5"
 
@@ -335,7 +335,7 @@ async def check_sync(root, state):
     remote = {}
     with patch.dict(os.environ, INFERTRIM_HOME=str(state)), patch("cloud.split_notes", return_value=(remote, [])), \
             patch("cloud.request", side_effect=OSError("offline")) as send:
-        server = review_mcp.build_server(root, "publish", shared=True, memory=True, sync_lessons=True,
+        server = review_mcp.InferTrimServer(root, "publish", shared=True, memory=True, sync_lessons=True,
                                          vault=state / "vault")
         proposal = (await server.call_tool("learn", dict(lesson=fields)))[1]
         assert all(len(c.args) == 2 for c in send.call_args_list)

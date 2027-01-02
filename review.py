@@ -11,6 +11,7 @@ from decimal import Decimal
 import uuid
 
 import cloud
+import obsidian
 import review_memory
 import engine as e
 import infertrim_router as router
@@ -33,11 +34,12 @@ def cli():
     estimate_cmd.add_argument("--action", choices=router.ACTIONS, default="investigate")
     setup = sub.add_parser("setup", allow_abbrev=False, help="Connect this project to Codex (offline by default)")
     setup.add_argument("--project-id")
-    setup.add_argument("--memory", action="store_true", help="Enable local lesson memory")
+    setup.add_argument("--memory", action="store_true", help="Enable lessons. With --cloud, sync verified guidance through D1")
     mode = setup.add_mutually_exclusive_group()
     mode.add_argument("--local", action="store_true", help="Allow paid delegation against the local MCP budget")
     mode.add_argument("--cloud", dest="use_d1", action="store_true", help="Allow paid delegation with the configured D1 budget")
     setup.add_argument("--allow-jev", action="store_true", help="Enable separately billed TypeSafe routing")
+    setup.add_argument("--jev-lessons", action="store_true", help="Enable memory and paid Jev routing with selected lessons")
     setup.add_argument("--update", action="store_true", help="Replace this setup registration with the supplied options")
     sub.add_parser("usage", help="Seven days of development delegation costs and estimated savings versus Sol")
     sub.add_parser("key", help="Save or replace a provider key in your private InferTrim folder").add_argument(
@@ -88,6 +90,7 @@ def cli():
     s.add_argument("id")
     s.add_argument("--confirm", required=True, help="Full fingerprint from notes")
     sub.add_parser("lessons")
+    sub.add_parser("activity-summary", help="Read seven days of local counts for all projects")
     s = sub.add_parser("activity", help="Show project memory and seven days of local activity")
     s.add_argument("--markdown", action="store_true", help="Print a Markdown snapshot for a private notebook")
     s.add_argument("--include-d1", action="store_true", help="Read all authorized D1 sources for this cloud project")
@@ -385,6 +388,17 @@ def _learn_text(db, project, text, verification, publish):
     return result
 
 
+def record_outcome(db, project, id, outcome):
+    saved = db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[0].delegation.outcome',?)
+        WHERE project=? AND id=? AND json_type(body,'$.rounds[0].delegation')='object'
+        AND json_extract(body,'$.rounds[0].status')='complete'
+        AND coalesce(json_extract(body,'$.rounds[0].delegation.outcome'),?)=?""",
+        (outcome, project, id, outcome, outcome))
+    if not saved.rowcount:
+        raise ValueError("No completed delegation in this project or outcome already recorded")
+    return dict(status=outcome)
+
+
 def feedback(db, project, origin, outcome, verification, *, publish=False):
     if publish and not project.startswith("cloud:"):
         raise ValueError("Expected a cloud project")
@@ -443,23 +457,49 @@ def _apply_feedback(db, project, origin, outcome, verification, publish):
     return result
 
 
+def weekly_activity(db, since, project=None):
+    rows = db.execute("""
+        SELECT project, kind, lesson_id, count(*) FROM memory_events
+        WHERE created>=?1 AND (?2 IS NULL OR project=?2) GROUP BY 1,2,3
+        UNION ALL
+        SELECT project, coalesce(outcome,'unrated'), lesson_id, count(*) FROM recall_results
+        WHERE created>=?1 AND lesson_id>0 AND (?2 IS NULL OR project=?2) GROUP BY 1,2,3
+        ORDER BY 1""", (since, project))
+    projects = {project: empty_week()} if project is not None else {}
+    events = {"proposed": "proposed", "rejected": "rejected", "recall": "recalls", "included": "inclusions"}
+    for name, kind, number, count in rows:
+        if name not in projects:
+            projects[name] = empty_week()
+        week, uses, ratings = projects[name]
+        week[events.get(kind, kind)] += count
+        if kind == "included":
+            uses[number] = count
+        elif kind not in events:
+            ratings.setdefault(number, {})[kind] = count
+    return projects
+
+
+def empty_week():
+    return dict(proposed=0, rejected=0, recalls=0, inclusions=0, useful=0, ignored=0, missed=0, unrated=0), {}, {}
+
+
+def activity_summary():
+    path = (review_home() / "history.sqlite3").resolve().as_uri()
+    db = sqlite3.connect(path + "?mode=ro", uri=True)
+    try:
+        since, = db.execute("SELECT datetime('now','-7 days')").fetchone()
+        return [dict(project=name, **week) for name, (week, _, _) in weekly_activity(db, since).items()]
+    finally:
+        db.close()
+
+
 def memory_activity(db, project):
     _, cases, _ = review_memory.guidance(db, project)
     components = {case["number"]: case["component"] for case in cases}
     now, since = db.execute("SELECT CURRENT_TIMESTAMP, datetime('now','-7 days')").fetchone()
-    proposed, rejected, recalls = db.execute("""SELECT count(*) FILTER(WHERE kind='proposed'),
-        count(*) FILTER(WHERE kind='rejected'), count(*) FILTER(WHERE kind='recall') FROM memory_events
-        WHERE project=? AND created>=?""", (project, since)).fetchone()
-    uses = dict(db.execute("""SELECT lesson_id,count(*) FROM memory_events
-        WHERE project=? AND created>=? AND kind='included' GROUP BY lesson_id""", (project, since)))
+    week, uses, ratings = weekly_activity(db, since, project)[project]
     verified, retired = db.execute("""SELECT count(*) FILTER(WHERE basis='feedback' AND created>=?),
         count(*) FILTER(WHERE retired>=?) FROM lessons WHERE project=?""", (since, since, project)).fetchone()
-    totals = dict(useful=0, ignored=0, missed=0, unrated=0)
-    ratings = {}
-    for number, outcome, count in db.execute("""SELECT lesson_id,coalesce(outcome,'unrated'),count(*)
-            FROM recall_results WHERE project=? AND created>=? AND lesson_id>0 GROUP BY 1,2""", (project, since)):
-        ratings.setdefault(number, {})[outcome] = count
-        totals[outcome] += count
     active, inactive = [], []
     for num, text, basis, origin, evidence, created, stamp, replacement in db.execute("""
             SELECT id,text,basis,origin,evidence,created,retired,replacement FROM project_lessons
@@ -501,128 +541,10 @@ def memory_activity(db, project):
         AND datetime(json_extract(body,'$.rounds[0].started'))>=? GROUP BY 1""", (project, since)))
     return dict(project=project, as_of_utc=now, active=active, retired=inactive, pending=pending,
                 completed_by_role=completed,
-                week=dict(proposed=proposed, verified=verified, rejected=rejected, recalls=recalls,
-                          retired=retired, inclusions=sum(uses.values()), useful_learned_rules=useful_rules, **totals),
-                note="Local recall feedback over seven days. " + ", ".join(f"{n} {k}" for k,n in totals.items())
+                week=dict(week, verified=verified, retired=retired, useful_learned_rules=useful_rules),
+                note="Local recall feedback over seven days. " + ", ".join(
+                    f"{week[k]} {k}" for k in ("useful", "ignored", "missed", "unrated"))
                 + f". Distinct learned rules rated useful: {useful_rules}. Unrated means no feedback. Counts start at upgrade.")
-
-
-def plain(value):
-    return "".join(c if c.isalnum() or c in " .,:;()-_/'" else f"&#{ord(c)};" for c in " ".join((value or "").split()))
-
-
-def catalog_markdown(catalog, wording, lines, stamp):
-    groups = {}
-    for item in catalog:
-        groups.setdefault(item["status"], []).append(item)
-    lines.extend([f"{len(catalog)} checks · {stamp}", ""])
-    refs = ["> [!info]- Sources and original wording"]
-    for state, items in sorted(groups.items()):
-        label = plain(state.capitalize())
-        lines.extend([f"## {label} ({len(items)})", ""])
-        for n, item in enumerate(sorted(items, key=lambda x: x["title"].casefold()), 1):
-            text = item["text"]
-            name = plain(item["title"])
-            lines.extend([f"{n}. **{name}**  ", f"    {plain(wording.get(text, text))}", ""])
-            refs.append(f"> - **{label} {n}** · {name} · {plain(item['origin'])}")
-            if text in wording:
-                refs.append(f">   - {plain(text)}")
-    return "\n".join(lines + refs)
-
-
-def lesson_markdown(item, index, wording):
-    text = item["text"]
-    check = item["kind"] == "check"
-    lines = []
-    ratings = ", ".join(f"{n} {k}" for k, n in item.get("ratings", {}).items())
-    if item["basis"] == "bank":
-        lines.extend(["", f"{index}. {plain(wording.get(text, text))}"])
-        if ratings:
-            lines.append("    " + ratings)
-        return lines
-    name = f"{plain(item['component'])} · {plain(item['title'])} · " if check else ""
-    lines.extend(["", f"**{name}Lesson {item['number']}**", "", plain(wording.get(text, text)), "",
-                  "> [!example]- Source" if check else "> [!example]- Evidence and source"])
-    if text in wording:
-        lines.extend([f"> **Original wording** · {plain(text)}", ">"])
-    if ratings:
-        lines.append("> Recall feedback · " + ratings)
-    if not check:
-        lines.extend([f"> {plain(item['evidence'])}", ">"])
-    lines.extend([f"> {item['created']} UTC · {plain(item['basis'])} · {plain(item['origin'])}",
-                  f"> Included in {item['inclusions']} completed requests in the last seven days."])
-    return lines
-
-
-def activity_markdown(report, wording=None):
-    wording = wording or {}
-    project = report["project"].removeprefix("cloud:").removeprefix("mcp:")
-    title = " ".join(w.capitalize() for w in project.split("-")).replace("Marketdata", "Market Data").replace("Infertrim", "InferTrim")
-    lines = [f"# {plain(title)}", ""]
-    stamp = f"Updated {report['as_of_utc']} UTC"
-    if "catalog" in report:
-        return catalog_markdown(report["catalog"], wording, lines, stamp)
-
-    lines.extend([stamp, ""])
-    groups = {"guidance": [], "check": []}
-    for item in report["active"]:
-        groups[item["kind"]].append(item)
-    for kind, items in groups.items():
-        check = kind == "check"
-        label = "Regression checks" if check else "Project guidance"
-        if not check and any("bank_number" in item for item in items):
-            label = "Shared guidance"
-        lines.append(f"## {label} ({len(items)})")
-        for index, item in enumerate(items, 1):
-            lines.extend(lesson_markdown(item, index, wording))
-        lines.append("")
-    for key, label in (("pending", "Unverified candidates"), ("retired", "Retired lessons")):
-        if report[key]:
-            lines.extend(["", f"## {label} ({len(report[key])})", ""])
-        for item in report[key]:
-            if key == "pending":
-                state = f"expires {item['expires']} UTC" if item["expires"] else "waiting for D1"
-                lines.append(f"- {plain(item['text'])} ({state})")
-            else:
-                successor = f" → lesson {item['replacement']}" if item["replacement"] else ""
-                lines.append(f"- Lesson {item['number']}{successor} · {plain(item['text'])}")
-    lines.extend(["", "> [!info]- Activity over the last seven days", ">",
-                  "> | Activity | Count |", "> | --- | ---: |"])
-    for role, count in report.get("completed_by_role", {}).items():
-        lines.append(f"> | Completed {plain(role)} | {count} |")
-    for key, value in report["week"].items():
-        lines.append(f"> | {key.replace('_', ' ').capitalize()} | {value} |")
-    lines.extend([">", "> " + report["note"]])
-    return "\n".join(lines)
-
-
-def write_snapshot(report, vault):
-    project = report["project"]
-    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", project).strip("-")[:64]
-    kind = "catalog" if "catalog" in report else "memory"
-    vault.mkdir(parents=True, exist_ok=True)
-    target = vault / f"InferTrim-{slug}-{kind}.md"
-    prefix = f"<!-- InferTrim {e.fingerprint(project)} "
-    if target.exists():
-        previous = target.read_text(encoding="utf8")
-        if previous.startswith(prefix):
-            marker, _, saved = previous.partition("\n")
-        else:
-            saved, _, marker = previous.removesuffix("\n").rpartition("\n")
-        if marker != prefix + e.fingerprint(saved) + " -->":
-            raise ValueError("Snapshot was edited. Move the existing note before refreshing.")
-    edits = vault / ".infertrim-wording.json"
-    wording = json.loads(edits.read_text(encoding="utf8")) if edits.exists() else {}
-    if not isinstance(wording, dict) or not all(isinstance(v, str) and v.strip() for v in wording.values()):
-        raise ValueError("Expected a mapping of original text to display text")
-    body = activity_markdown(report, wording) + "\n"
-    temporary = target.with_suffix(f".{uuid.uuid4().hex}.tmp")
-    try:
-        temporary.write_text(body + "\n" + prefix + e.fingerprint(body) + " -->\n", encoding="utf8", newline="\n")
-        temporary.replace(target)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return str(target)
 
 
 class LessonRoutingError(Exception):
@@ -1573,6 +1495,9 @@ def route_task(task, model, action, review_type, approve_jev, input_tokens, outp
 
 def main():
     a = cli()
+    if a.cmd == "activity-summary":
+        print(json.dumps(activity_summary(), indent=2))
+        return
     if a.cmd == "key":
         e.store_key(a.provider)
         return
@@ -1581,7 +1506,7 @@ def main():
         if a.cloud or a.mcp_project:
             raise ValueError("Use infertrim setup --project-id NAME and add --cloud only for D1")
         connect(a.project.resolve(strict=True), a.project_id, a.memory, local=a.local,
-                cloud=a.use_d1, allow_jev=a.allow_jev, update=a.update)
+                cloud=a.use_d1, allow_jev=a.allow_jev, jev_lessons=a.jev_lessons, update=a.update)
         return
     if a.cmd == "estimate":
         print(json.dumps(estimate(a.project.resolve(strict=True), a.task, a.files, a.output_tokens, a.action), indent=2))
@@ -1606,11 +1531,11 @@ def main():
             recover_settlements(db, a.cloud)
         result = operate(db, a.project.resolve(strict=True), a)
         if a.cmd == "activity" and a.vault:
-            print(json.dumps({"snapshot": write_snapshot(result, a.vault)}))
+            print(json.dumps({"snapshot": obsidian.write_snapshot(result, a.vault)}))
             return
         if a.cmd == "activity" and a.markdown:
             sys.stdout.reconfigure(encoding="utf-8")
-            print(activity_markdown(result))
+            print(obsidian.activity_markdown(result))
         else:
             print(json.dumps(result, ensure_ascii=not sys.stdout.isatty(), indent=2))
     finally:
