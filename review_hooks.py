@@ -132,7 +132,7 @@ def capture_message(event):
     learn_tool = event.get("feedback_tool", "feedback").removesuffix("feedback") + "learn"
     return (f"If a reusable fix is established, call {learn_tool} once with a lesson object "
             "(when, action, prevents, optional exception) and verification describing an independent result "
-            f"already seen. {review.e.LESSON_STANDARD} Skip guesses, private details and routine passes.")
+            f"already seen. {review.e.LESSON_STANDARD}")
 
 
 def prompt_messages(db, project, event):
@@ -194,6 +194,24 @@ def tool_messages(db, project, event):
     return messages
 
 
+def pending_reminder(db, project, event):
+    session = event["session_id"]
+    pending = []
+    for origin, in db.execute("""SELECT origin FROM candidates WHERE project=? AND verification IS NULL AND expires>CURRENT_TIMESTAMP
+                                 ORDER BY expires, rowid""", (project,)):
+        if review.first_notice(db, project, session, ["pending", origin]):
+            pending.append(origin)
+            if len(pending) == 3:
+                break
+    if pending:
+        feedback = event.get("feedback_tool", "feedback")
+        history = feedback.removesuffix("feedback") + "history"
+        return (f"Check pending IDs {' '.join(pending)} via {history}(view='memory'). Use {feedback} with the pending ID "
+                "to verify from an existing observation or reject a disproved rule. Leave uncertain rules pending. "
+                "Do not run extra checks or ask the user.")
+    return None
+
+
 def handle(db, project, event):
     kind = event["hook_event_name"]
     session = event["session_id"]
@@ -211,14 +229,8 @@ def handle(db, project, event):
     messages = handler(db, project, event)
     if messages is None:
         return {}
-    reminders = 0
-    for origin, in db.execute("""SELECT origin FROM candidates WHERE project=? AND verification IS NULL AND expires>CURRENT_TIMESTAMP
-                                 ORDER BY expires, rowid""", (project,)):
-        if review.first_notice(db, project, session, ["pending", origin]):
-            messages.append("Review pending lesson " + origin + " via history(memory). Use feedback only with existing evidence.")
-            reminders += 1
-            if reminders == 3:
-                break
+    if reminder := pending_reminder(db, project, event):
+        messages.append(reminder)
     if not messages:
         return {}
     return {"hookSpecificOutput": dict(hookEventName=kind, additionalContext="\n".join(messages))}
