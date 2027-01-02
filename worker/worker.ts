@@ -26,10 +26,16 @@ function reply(body: unknown) {
   return Response.json(body, {headers: {"Cache-Control": "no-store"}});
 }
 
+function authorized(project:string, token:string) {
+  return `SELECT 1 FROM grants WHERE token_hash=${token} AND
+    (project=${project} OR (project='ws-*' AND length(${project})=27
+      AND ${project} GLOB 'ws-*' AND substr(${project},4) NOT GLOB '*[^0-9a-f]*'))`;
+}
+
 const claim = `
 INSERT INTO rounds(project,review_id,round,role,model,digest,ceiling,reserve,period,owner)
 SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10
-WHERE EXISTS (SELECT 1 FROM grants WHERE project=?1 AND token_hash=?10)
+WHERE EXISTS (${authorized("?1","?10")})
 AND ?8 <= (SELECT cap FROM budgets WHERE period=?9)
   - (SELECT COALESCE(SUM(COALESCE(actual,reserve)),0) FROM rounds WHERE period=?9)
 AND NOT EXISTS (SELECT 1 FROM rounds WHERE project=?1 AND digest=?6 AND actual IS NULL)
@@ -158,7 +164,7 @@ export default {
     const [,project,action,id] =
       /^\/projects\/([a-z0-9-]{1,64})\/(history|report|show|reserve|reserve-output|settle|respond|budget|memory|notes|bank)(?:\/([a-f0-9]{16}|[a-f0-9]{64}))?$/.exec(path) ?? [];
     if (!project) return invalid(404);
-    if (!await DB.prepare("SELECT 1 FROM grants WHERE project=? AND token_hash=?").bind(project,key).first())
+    if (!await DB.prepare(authorized("?1","?2")).bind(project,key).first())
       return invalid(403);
     if (action==="bank" && request.method==="GET" && !id)
       return bank(DB,key,url.searchParams.get("state")==="1",request.headers.get("If-None-Match"));
@@ -291,7 +297,7 @@ export default {
       const update=await DB.prepare(`UPDATE rounds SET decisions=json_insert(decisions,'$[#]',json(?1))
         WHERE project=?2 AND review_id=?3 AND round=1 AND json_array_length(decisions)=?4
         AND length(decisions)<200000 AND json_array_length(outcome,'$.findings')>=?5
-        AND EXISTS (SELECT 1 FROM grants WHERE project=?2 AND token_hash=?6)
+        AND EXISTS (${authorized("?2","?6")})
         AND NOT EXISTS (SELECT 1 FROM rounds WHERE project=?2 AND review_id=?3 AND round=2)`)
         .bind(event,project,id,version,finding,key).run();
       return update.meta.changes===1 ? reply(JSON.parse(event)) : invalid(409);
@@ -328,7 +334,7 @@ export default {
       if (!amount(body.actual) || !body.actual || (!clean && !incomplete)) return invalid();
       const updated=await DB.prepare(`UPDATE rounds SET actual=?1,outcome=?2,settled=COALESCE(settled,CURRENT_TIMESTAMP)
         WHERE project=?3 AND review_id=?4 AND round=?5 AND digest=?6 AND owner=?7
-        AND EXISTS (SELECT 1 FROM grants WHERE project=?3 AND token_hash=?7)
+        AND EXISTS (${authorized("?3","?7")})
         AND (?2 IS NULL OR (role='develop')=(json_type(?2,'$.action') IS NOT NULL))
         AND ?1<=reserve AND (actual IS NULL OR (actual=?1 AND outcome IS ?2))`)
         .bind(body.actual,clean,project,id,round,digest,key).run();
