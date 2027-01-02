@@ -714,14 +714,18 @@ class ReviewTest(unittest.TestCase):
             self.assertNotIn("resume", result)
 
     def test_failed_request_blocks_resend(self):
+        self.file.write_text("total = 5\n" * 600)
         p = self.preview()
         with self.assertRaisesRegex(ValueError, "reconcile"):
             self.execute(p, transport=lambda _: {})
         with self.assertRaisesRegex(ValueError, "pending"):
             self.execute(p)
 
+        self.execute(self.command("code", "example.py", "--task", "Check totals"))
+        retry = self.preview()
+        self.assertTrue(retry["cache"])
         with self.assertRaisesRegex(ValueError, "unresolved"):
-            self.execute(self.preview())
+            self.execute(retry)
 
     def test_verification_uses_remaining_budget(self):
         p = self.preview()
@@ -847,7 +851,7 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(result["api_requests"], 0)
             self.assertEqual(result["id"], first["id"])
             self.assertEqual(result["result"]["findings"][0]["issue"], "Incorrect sum")
-        for flags in (["--fresh"], ["--no-cache"], ["--model", "terra"]):
+        for flags in (["--fresh"], ["--model", "terra"]):
             p = self.command("code", "example.py", "--task", "Check addition", *flags)
             self.assertEqual(p["status"], "pending")
         self.file.write_text("total = 7")
@@ -865,7 +869,9 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(route.call_count, 2)
 
     def test_cached_lessons_follow_sources(self):
-        args = ("code", "example.py", "--task", "Compare both totals", "--cache")
+        args = ("code", "example.py", "--task", "Compare both totals")
+        self.file.write_text("total = 5\n" * 600)
+        self.execute(self.preview())
         first = self.command(*args)
         initial = self.command("payload", first["id"])
         self.execute(first)
@@ -880,12 +886,12 @@ class ReviewTest(unittest.TestCase):
         self.assertNotEqual(second["input"][1], third["input"][1])
 
     def test_saved_cache_layout(self):
-        args = ("code", "example.py", "--task", "Check addition", "--cache")
+        args = ("code", "example.py", "--task", "Check addition")
         p = self.command(*args)
         db = review.db_open()
         try:
             record = json.loads(db.execute("SELECT body FROM reviews WHERE id=?", (p["id"],)).fetchone()[0])
-            record["spec"].pop("source_prefix", None)
+            record["spec"]["cache"] = True
             inputs = review.e.read_inputs(self.root, record["spec"])
             payload, reserve = review.e.prepare(inputs, record["spec"], [])
             self.assertEqual(json.loads(payload["input"][1]["content"][0]["text"]),
@@ -999,7 +1005,7 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(db.execute("SELECT days FROM retention").fetchone(), (30,))
 
     def test_development_proposals(self):
-        args = ["develop", "example.py", "--cache", "--task", "Correct the sum", "--action"]
+        args = ["develop", "example.py", "--task", "Correct the sum", "--action"]
         prefixes = []
         for action in ("investigate", "design", "implement"):
             p = self.command(*args, action)
@@ -1020,7 +1026,7 @@ class ReviewTest(unittest.TestCase):
                     self.command(command, p["id"])
         self.assertEqual(prefixes[0], prefixes[1])
         self.assertEqual(prefixes[1], prefixes[2])
-        self.assertNotIn("reused", self.command("code", "example.py", "--cache", "--task", "Correct the sum"))
+        self.assertNotIn("reused", self.command("code", "example.py", "--task", "Correct the sum"))
         for edits in ([dict(edit, source="../other.py")], [dict(edit, before="missing")],
                       [edit, edit], [dict(edit, after=edit["before"])]):
             response["output"][0]["content"][0]["text"] = encode(dict(proposal, edits=edits))
@@ -1033,6 +1039,12 @@ class ReviewTest(unittest.TestCase):
             response["usage"].update(input_tokens=3000, input_tokens_details=details)
             return response
 
+        self.file.write_text("total = 5\n" * 600)
+        cold = self.preview()
+        self.assertFalse(cold["cache"])
+        self.assertFalse(self.preview()["cache"])
+        self.execute(cold)
+        self.assertTrue(self.preview()["reused"])
         prefixes = []
         for task, reads, writes, cost, difference in [
                 ("First", 0, 2000, .008, -.001), ("Other", 2000, 0, .0032, .0038)]:
@@ -1046,8 +1058,34 @@ class ReviewTest(unittest.TestCase):
             self.assertEqual(result["usage"]["cache_savings_usd"], difference)
             self.assertEqual(result["usage"]["cached_tokens"], reads)
         self.assertEqual(prefixes[0], prefixes[1])
-        uncached = self.command("code", "example.py", "--task", "Once", "--no-cache")
-        self.assertNotIn("prompt_cache_breakpoint", encode(self.command("payload", uncached["id"])))
+        args = ("code", "example.py", "--task", "Another")
+        self.assertFalse(self.command(*args, "--blind")["cache"])
+        self.assertFalse(self.command(*args, "--model", "astra")["cache"])
+        self.file.write_text("total = 5\n" * 601)
+        self.assertFalse(self.command(*args)["cache"])
+
+    def test_cache_loss_pauses_new_writes(self):
+        self.file.write_text("total = 5\n" * 600)
+        self.execute(self.preview())
+        args = ("code", "example.py", "--task")
+        write = self.command(*args, "Trace")
+        def miss(payload):
+            response = self.reply(payload)
+            response["usage"].update(input_tokens=3000, input_tokens_details=dict(cache_write_tokens=2000))
+            return response
+        self.execute(write, transport=miss)
+        self.assertTrue(self.command(*args, "Same sources")["cache"])
+        self.file.write_text("total = 5\n" * 601)
+        self.execute(self.preview())
+        self.assertFalse(self.command(*args, "New sources")["cache"])
+        db = review.db_open()
+        try:
+            db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[0].started',datetime('now','-2 days'))
+                          WHERE id=?""", (write["id"],))
+            db.commit()
+        finally:
+            db.close()
+        self.assertTrue(self.command(*args, "New sources")["cache"])
 
     def test_cache_metadata(self):
         details = dict(cached_tokens=1000, cache_write_tokens=1000)

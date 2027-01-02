@@ -563,7 +563,29 @@ For development, use `develop --action investigate|design|implement` or MCP `del
 
 Shared development requires the updated Worker. It records the action and accounting metadata. The proposal stays in local history. Development has no finding decisions or verification round. Use a separate code review for applied changes.
 
-New CLI and MCP requests cache the source prefix by default. Use `--no-cache` (MCP `cache=false`) to opt out. New cached previews place one breakpoint after the instructions and sources. The question, lessons and prior findings follow it. Keep the model, role and source contents fixed across related requests. Changes to lessons still require a new preview. Existing previews retain their original layout. A write costs extra and a hit depends on provider eligibility, prefix length, timing and routing. Previews keep the full conservative reservation. Local history shows input, output, read and write tokens and estimated net savings against uncached input in `usage.cache_savings_usd`. Negative savings mean writes cost more than reads saved. Estimates use the default 30-minute write rate and exclude TypeSafe. See [OpenAI pricing](https://developers.openai.com/api/docs/pricing).
+InferTrim chooses prompt caching automatically when it creates a preview.
+For example, if you investigate, design and implement with the same model
+and unchanged files, the investigation runs uncached. The design request
+can write the shared instructions and sources to the provider cache.
+Implementation can then read them at a discount. Stopping after design
+can cost extra because the write carries a surcharge.
+
+The CLI and MCP use the same rules.
+
+- Skip blind requests and inputs with fewer than 4,096 source characters.
+  This size estimate does not guarantee provider eligibility.
+- Look for a completed request started in the last 30 minutes in the
+  same local project with matching model, instructions, response schema
+  and sources. A preview alone never qualifies.
+- If cache writes cost more than reads saved for this model and project
+  over the past 24 hours, pause new prefixes. Recent reads or writes
+  on the same prefix still qualify for reuse.
+
+The preview's `cache` field shows the decision. The question, lessons and
+prior findings follow the breakpoint. The decision stays fixed for that
+preview, even if you submit later. Approval still uses the full reservation.
+A local fingerprint records the match without keeping another copy of
+the source. Each device makes decisions independently.
 
 When comparing cache costs, include the first write. Inspect
 `usage.cached_tokens` for actual hits and sum `usage.cache_savings_usd`

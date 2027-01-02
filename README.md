@@ -143,6 +143,7 @@ what would be sent, replace `ID` with the returned `id` in `python review.py pay
 
 - **CLI.** Inspect the payload and the model ID before [approving a paid request](GUIDE.md#send-a-paid-request). Check model access and rates with your provider.
 - **MCP.** A local connection can preview requests. Paid delegation requires a local MCP budget or a shared D1 budget. Optional TypeSafe routing is billed separately.
+- **Prompt caching.** InferTrim [automatically checks for repeated sources](GUIDE.md#reuse-and-prompt-costs). Cache writes cost extra and can save money on later requests.
 - **Memory.** Memory is off by default. In a shared bank, a verified lesson from one project can reach another project's model. Keep sensitive details out of lessons. Read [what leaves your device](SECURITY.md) before connecting projects.
 
 ## Evaluate the results
