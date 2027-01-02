@@ -89,6 +89,18 @@ python -B -m unittest discover
 
 Tests use temporary databases and simulated API responses. No API key or paid request is needed.
 
+For a quicker local pass, run these two commands concurrently in separate
+terminals opened at the repository root:
+
+```sh
+python -B -m unittest test_memory
+python -B -m unittest test_activity test_learning test_maintenance test_review test_router test_setup
+```
+
+Both workers must pass. This split covers the current test modules; use
+serial discovery for the final check and to include any newly added modules.
+CI continues to run serial discovery.
+
 ## Publish a registry update
 
 Keep the package version in `pyproject.toml` and both versions in `server.json`
