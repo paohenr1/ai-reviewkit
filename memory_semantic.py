@@ -47,7 +47,6 @@ def _load_minilm():
 
 
 def embeddings(texts):
-    # Concurrent cache misses could otherwise initialize multiple sessions.
     with _load_lock:
         np, tokenizer, session = _load_minilm()
     vectors = []
@@ -70,8 +69,6 @@ class LessonRanker:
         self._snapshot = None
 
     def shortlist(self, task, pool, digest, *, min_score=None):
-        # Quantized MiniLM vectors depend on batch neighbors. Preserve the
-        # original [task, *pool] grouping even when the query changes.
         split = _BATCH_SIZE - 1
         try:
             with self._lock:

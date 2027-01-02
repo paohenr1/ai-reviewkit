@@ -10,6 +10,7 @@ import urllib.request
 import engine
 
 CONFIG = Path.home() / ".infertrim" / "cloudflare.json"
+_bank_snapshot = None
 
 
 def provision(url):
@@ -27,6 +28,28 @@ class ReservationConflict(ValueError):
     pass
 
 
+def _read_bank(opener, req, token):
+    global _bank_snapshot
+    scope = (req.full_url, hashlib.sha256(token.encode()).digest())
+    cached = _bank_snapshot
+    if cached and cached[0] == scope:
+        req.add_header("If-None-Match", cached[1])
+    else:
+        cached = None
+    try:
+        with opener.open(req, timeout=3) as response:
+            body = response.read()
+            result = json.loads(body)
+            tag = response.headers.get("ETag")
+            _bank_snapshot = (scope, tag, body) if tag else None
+            return result
+    except urllib.error.HTTPError as err:
+        if err.code == 304 and cached and err.headers.get("ETag") == cached[1]:
+            err.close()
+            return json.loads(cached[2])
+        raise
+
+
 def request(project, action, data=None):
     if not re.fullmatch(r"[a-z0-9-]{1,64}", project):
         raise ValueError("Choose a lowercase project slug")
@@ -39,10 +62,14 @@ def request(project, action, data=None):
         data = engine.encode(data).encode()
     req = urllib.request.Request(url, data=data,
         headers={"User-Agent": "InferTrim/1.0", "Authorization": "Bearer " + cfg["token"], "Content-Type": "application/json"})
+    opener = urllib.request.build_opener(engine.NoRedirect())
     try:
-        with urllib.request.build_opener(engine.NoRedirect()).open(req, timeout=3 if action.startswith("bank") else 20) as response:
+        if action == "bank?state=1" and data is None:
+            return _read_bank(opener, req, cfg["token"])
+        with opener.open(req, timeout=3 if action.startswith("bank") else 20) as response:
             return json.load(response)
     except urllib.error.HTTPError as err:
+        err.close()
         if err.code == 412 and action.startswith("reserve"):
             raise ReservationConflict("Cloud pricing changed. No funds held. Update InferTrim and prepare again.") from None
         if err.code == 409 and action.startswith("reserve"):
@@ -55,8 +82,13 @@ def request(project, action, data=None):
 
 
 def bank_number(text):
-    # Stable across devices and safe in JavaScript. Local source IDs remain editable.
     return 2**52 + int(engine.fingerprint(text)[:13], 16)
+
+
+def lesson_scope(db, namespace, sync, *, refresh=False):
+    if not sync or not namespace.startswith("cloud:"):
+        return "local"
+    return "bank" if load_bank(db, namespace.removeprefix("cloud:"), refresh=refresh) else "offline"
 
 
 def load_bank(db, project, *, refresh=False):
@@ -94,7 +126,7 @@ def load_bank(db, project, *, refresh=False):
     return True
 
 
-def notes(project):
+def notes(project, previous=()):
     records = []
     page = "notes"
     while rows := request(project, page):
@@ -102,6 +134,8 @@ def notes(project):
             digest = engine.fingerprint(row["note"])
             if digest[:16] != row["id"]:
                 raise ValueError("Shared note fingerprint mismatch")
+            if previous and row["cursor"] == previous[0]["cursor"] and digest == previous[0]["confirm"]:
+                return records + previous
             note = {k: row["note"][k] for k in ("summary", "evidence", "lessons")}
             records.append(dict(row, note=note, confirm=digest))
         if len(rows) < 25:
@@ -115,16 +149,19 @@ def sync_tag(note):
     if not match or len(note["lessons"]) != 1:
         return None
     state, origin, version = match.groups()
-    # Original verified and retired notes are revisions 0 and 1.
     revision = int(version) if version else int(state == "retired")
     if bool(revision % 2) != (state == "retired"):
         raise ValueError("Invalid lesson revision")
     return origin, revision
 
 
-def split_notes(project):
+def split_notes(project, snapshot=None):
+    """Reuse the verified tail of this project's append-only history within one publication."""
     feedback, curated = {}, []
-    for row in notes(project):
+    rows = notes(project, snapshot) if snapshot else notes(project)
+    if snapshot is not None and not snapshot:
+        snapshot.extend(rows)
+    for row in rows:
         note = row["note"]
         tag = sync_tag(note)
         if not tag:
@@ -223,7 +260,6 @@ def change_status(db, namespace, number, retired):
         if states.get(key, (0, False))[0] != revision:
             raise ValueError("Cloud lesson changed. Sync before editing.")
         if legacy_restore:
-            # The previous client retired locally. The first explicit restore is even.
             publish(project, dict(summary=f"infertrim/state/{key}/2",
                                   evidence="false", lessons=[]))
             set_revision(db, number, 2)
@@ -245,35 +281,41 @@ def cache_note(db, namespace, row):
     return count
 
 
+def publish_queued(project, queued):
+    snapshot = [] if queued else None
+    remote, curated = split_notes(project, snapshot)
+    submitted, duplicates = set(), {}
+    if not queued:
+        return remote, curated, submitted, duplicates
+    attempted = False
+    known = {n["lessons"][0] for _, n in remote.values()}
+    for origin, text, evidence in queued:
+        if origin not in remote and text not in known:
+            attempted = True
+            result = publish(project, feedback_note(origin, 0, text, evidence))
+            if result is None:
+                duplicates[origin] = None
+            elif result:
+                submitted.add(origin)
+                known.add(text)
+    if attempted:
+        remote, curated = split_notes(project, snapshot)
+    owners = {n["lessons"][0]: key for key, (_, n) in remote.items()}
+    for origin, text, _ in queued:
+        if origin not in remote and text in owners:
+            duplicates[origin] = owners[text]
+        elif origin not in duplicates and (origin not in remote or remote[origin][1]["lessons"] != [text]):
+            raise ValueError("D1 did not confirm the candidate")
+    return remote, curated, submitted, duplicates
+
+
 def sync_lessons(db, project):
     """Only explicit, verified candidates can publish. Cached rows never upload."""
     namespace = "cloud:" + project
     version = db.execute("PRAGMA data_version").fetchone()
-    remote, curated = split_notes(project)
     queued = db.execute("""SELECT origin,lesson,verification FROM candidates
         WHERE project=? AND verification IS NOT NULL""", (namespace,)).fetchall()
-    submitted, duplicates = set(), {}
-    if queued:
-        # A task ID identifies the source. Another device can learn the same rule
-        # from a different task while offline. Include retired rules in this lookup.
-        known = {n["lessons"][0] for _, n in remote.values()}
-        for origin, text, evidence in queued:
-            if origin not in remote and text not in known:
-                result = publish(project, feedback_note(origin, 0, text, evidence))
-                if result is None:
-                    duplicates[origin] = None  # Worker confirmed an exact duplicate outside this project.
-                elif result:
-                    submitted.add(origin)
-                    known.add(text)
-        remote, curated = split_notes(project)
-        owners = {n["lessons"][0]: key for key, (_, n) in remote.items()}
-        for origin, text, _ in queued:
-            if origin not in remote and text in owners:
-                duplicates[origin] = owners[text]
-            elif origin in duplicates:
-                continue
-            elif origin not in remote or remote[origin][1]["lessons"] != [text]:
-                raise ValueError("D1 did not confirm the candidate")
+    remote, curated, submitted, duplicates = publish_queued(project, queued)
 
     import review_memory
     states = decisions(curated)
@@ -288,8 +330,9 @@ def sync_lessons(db, project):
     with db:
         if db.execute("PRAGMA data_version").fetchone() != version:
             raise OSError("Local history changed during refresh. Retry sync.")
+        candidates = db.execute("SELECT origin FROM candidates WHERE project=?", (namespace,)).fetchall()
         db.executemany("DELETE FROM candidates WHERE project=? AND origin=?",
-                       [(namespace, origin) for origin in duplicates])
+                       [(namespace, origin) for origin, in candidates if origin in remote or origin in duplicates])
         if collection:
             review_memory.index_collection(db, namespace, *collection)
         elif pins == []:
@@ -299,35 +342,42 @@ def sync_lessons(db, project):
         for number, origin, text in db.execute("""SELECT id,origin,text FROM project_lessons
                 WHERE project=? AND basis IN ('collection','reviewed_note')""", (namespace,)):
             key = "lesson-" + engine.fingerprint([origin, text])
-            # Enabling a source is not a decision to restore its retired lessons.
             if key in states:
                 set_revision(db, number, states[key][0])
-        local = {origin: (number, text) for number, origin, text in db.execute("""
-            SELECT id,origin,text FROM lessons WHERE project=? AND basis IN ('feedback','synced','deleted')""",
-            (namespace,))}
-        for origin, (number, text) in local.items():
-            if text is not None and origin not in remote:
-                db.execute("UPDATE lessons SET retired=coalesce(retired,CURRENT_TIMESTAMP) WHERE id=?", (number,))
-        for origin, (revision, note) in remote.items():
-            db.execute("DELETE FROM candidates WHERE project=? AND origin=?", (namespace, origin))
-            text, evidence = note["lessons"][0], note["evidence"]
-            if origin in local:
-                number, saved = local[origin]
-                if saved is None:
-                    continue
-                db.execute("UPDATE lessons SET text=?,evidence=? WHERE id=? AND (text,evidence)!=(?,?)",
-                           (text, evidence, number, text, evidence))
-            else:
-                added = db.execute("""INSERT INTO lessons(project,shared,origin,text,basis,evidence)
-                    SELECT ?,0,?,?,?,? WHERE NOT EXISTS
-                    (SELECT 1 FROM lessons WHERE project=? AND basis!='collection' AND text=?)""",
-                    (namespace, origin, text, "feedback" if origin in submitted else "synced",
-                     evidence, namespace, text))
-                if not added.rowcount:
-                    continue
-                number = added.lastrowid
-            set_revision(db, number, revision)
+        reconcile_feedback(db, namespace, remote, submitted)
     return duplicates
+
+
+def reconcile_feedback(db, namespace, remote, submitted):
+    local = {}
+    for origin, number, text, proof, retired, version, replacement in db.execute("""
+            SELECT origin,id,text,evidence,retired IS NOT NULL,revision,replacement FROM lessons
+            LEFT JOIN lesson_versions ON lesson_id=id LEFT JOIN replacements ON original=id
+            WHERE project=? AND basis IN ('feedback','synced','deleted')""", (namespace,)):
+        if origin in remote:
+            local[origin] = number, text, proof, retired, version, replacement
+        elif text is not None and not retired:
+            db.execute("UPDATE lessons SET retired=CURRENT_TIMESTAMP WHERE id=?", (number,))
+    for origin, (revision, note) in remote.items():
+        text, evidence = note["lessons"][0], note["evidence"]
+        if origin in local:
+            number, saved, proof, retired, version, replacement = local[origin]
+            if saved is None:
+                continue
+            if (saved, proof) != (text, evidence):
+                db.execute("UPDATE lessons SET text=?,evidence=? WHERE id=?", (text, evidence, number))
+            if version == revision and retired == revision % 2 and (retired or replacement is None):
+                continue
+        else:
+            added = db.execute("""INSERT INTO lessons(project,shared,origin,text,basis,evidence)
+                SELECT ?,0,?,?,?,? WHERE NOT EXISTS
+                (SELECT 1 FROM lessons WHERE project=? AND basis!='collection' AND text=?)""",
+                (namespace, origin, text, "feedback" if origin in submitted else "synced",
+                 evidence, namespace, text))
+            if not added.rowcount:
+                continue
+            number = added.lastrowid
+        set_revision(db, number, revision)
 
 
 def set_revision(db, number, revision):

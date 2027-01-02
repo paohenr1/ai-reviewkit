@@ -61,8 +61,8 @@ each project's first upload per lesson origin, excluding restores, curated
 collections and local copies. Upload time may differ from learning time.
 Keep this view restricted to the operator.
 
-For local usage, run [local_activity.sql](../local_activity.sql) read-only
-against each device's existing history database. Inclusions count lessons
+For local usage, run `infertrim activity-summary` (0.7.0 or later) on each device. It reads the existing
+history database without modifying it. Inclusions count lessons
 sent with work. Recall and explicit ratings are separate. Missing devices
 have unknown local totals. Neither query can count unobserved opportunities.
 
@@ -101,6 +101,21 @@ Keep `CLOUDFLARE_API_TOKEN` as an environment secret scoped to editing the
 and binding values in logs. If the bindings differ, reconcile them before retrying the job.
 Apply any required D1 migrations separately before merging dependent code.
 
+### Upgrade an existing lesson bank
+
+1. Before merging the Worker update, reapply [schema.sql](schema.sql) to
+   the bound database. This adds one version row and three triggers to
+   track inserts, updates and deletions in `review_notes`. Existing notes,
+   approvals and grants stay in place. The previous Worker can keep running.
+2. Check that `SELECT count(*) FROM bank_version` returns 1 and that
+   `SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='review_notes'`
+   includes `bank_insert`, `bank_update` and `bank_delete`.
+3. Deploy the Worker. With an enrolled device, request `bank?state=1` twice,
+   sending the first response's `ETag` as `If-None-Match` on the second
+   request. An unchanged bank returns HTTP 304 with an empty body.
+4. Update the clients. Older clients continue to receive full responses.
+   Updated clients also work with the previous Worker using full downloads.
+
 ## Monthly reset
 
 Set the Worker text variable `BUDGET_RESET_UTC` to the renewal day and time.
@@ -125,6 +140,19 @@ The authenticated project's `GET /projects/PROJECT/bank` returns only active
 verified text across the database. With `?state=1`, an explicit
 restore adds `restored: true` so old caches can distinguish it from initial
 approval. The latest explicit decision governs identical text.
+
+Each client process keeps one bank response in memory. It can reuse that
+response only after the Worker checks both grants and confirms the version
+for the same device and project. If confirmation fails, recall omits cloud
+guidance. Each lookup still makes a network request.
+
+During publication, the client first reads the project's note history.
+After an upload it reads newest pages until the previous head's cursor and
+fingerprint match. This includes intervening retirements and restorations.
+If the head is missing, the client reads the full history. This optimization
+assumes append-only notes during publication. Use lifecycle decisions for
+changes and pause writers before direct database maintenance.
+
 The Worker serializes exact initial feedback duplicates across bank projects.
 An enrolled device receives a confirmation for its own submission hash when
 another source already owns the text. No foreign evidence is returned. Project grants still control

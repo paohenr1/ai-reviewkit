@@ -141,16 +141,17 @@ with tempfile.TemporaryDirectory() as tmp:
     dev = next(row for row in cli("report") if row["role"] == "develop")
     assert dev["completed"] == 1 and dev["findings"] == 0 and dev["spent_usd"] == .003
     note = folder / "note.json"
-    lesson = "Check the calculation on a second input."
+    fields = dict(when="testing a calculation", action="use a second input", prevents="constant results", exception=None)
+    lesson = "When testing a calculation, use a second input to prevent constant results."
     note.write_text(json.dumps(dict(summary="Arithmetic check",
-                                    evidence="Example 1", lessons=[lesson])))
+                                    evidence="The second input exposed a constant output.", lessons=[fields])))
     before = cli("budget")
     device("A")
     saved = cli("publish-note", str(note))
     assert cli("publish-note", str(note)) == saved
     device("B")
     entry, = cli("notes")
-    assert entry["id"] == saved["id"] and entry["note"] == json.loads(note.read_text())
+    assert entry["id"] == saved["id"] and entry["note"] == dict(json.loads(note.read_text()), lessons=[lesson])
     assert cli("notes", project="two") == [] and cli("budget") == before
     assert cli("lessons") == []
     assert cloud.request("two", "bank") == []
@@ -161,6 +162,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert cli(*args) == {"imported":1} and cli(*args) == {"imported":0}
     assert cli("lessons", project="two") == []
     assert cloud.request("two", "bank") == [dict(text=lesson)]
+    def bank_text():
+        with closing(review.db_open()) as db:
+            assert cloud.load_bank(db, "two")
+            return review.project_lessons(db, "cloud:two")
+    assert bank_text() == [lesson]
+    assert bank_text() == [lesson]
     check = cli("code", "example.py", "--task", "Verify the calculation on a second input")
     assert lesson in json.dumps(cli("payload", check["id"]))
     assert os.environ["TEST_ORIGIN"].startswith("http://127.0.0.1:")
@@ -206,11 +213,11 @@ with tempfile.TemporaryDirectory() as tmp:
     after = prompt()
     assert lesson in after and case["check"] not in after
     cli("retire", str(cli("lessons")[0]["number"]))
+    assert bank_text() == []
     assert cli(*args) == {"imported":0}
     assert cli("lessons")[0]["retired"]
-    # A different task on B reaches verification while disconnected.
     with closing(review.db_open()) as db:
-        review.propose(db, "cloud:one", "Check unit rounding", "b"*16)
+        review._queue_candidate(db, "cloud:one", "Check unit rounding", "b"*16)
         with patch.object(cloud, "request", side_effect=OSError("offline")):
             queued = review.feedback(db, "cloud:one", "b"*16, "verified", "Second rounding test passed", publish=True)
         assert queued["status"] == "pending"
@@ -267,7 +274,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert reconcile("B")["retired"] and reconcile("A")["retired"]
     device("B")
     with closing(review.db_open()) as db:
-        key = review.propose(db, "cloud:two", "Check unit rounding")["id"]
+        key = review._queue_candidate(db, "cloud:two", "Check unit rounding")["id"]
         duplicate = review.feedback(db, "cloud:two", key, "verified", "Decimal fixture passed.", publish=True)
         assert duplicate == dict(status="duplicate", sync="complete")
         assert not review.memory_activity(db, "cloud:two")["pending"]

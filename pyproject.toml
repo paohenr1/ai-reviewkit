@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "infertrim"
-version = "0.5.0"
+version = "0.7.0"
 description = "MCP server for coding agents. Estimate costs, route tasks to models and reuse verified lessons."
 requires-python = ">=3.10"
 license = "MIT"
@@ -63,7 +63,7 @@ infertrim-mcp = "infertrim.launch:mcp"
 only-include = [
     "launch.py", "review.py", "review_mcp.py", "review_hooks.py",
     "review_memory.py", "infertrim_router.py", "engine.py", "cloud.py",
-    "memory_preview.py", "memory_semantic.py", "setup_codex.py",
+    "memory_preview.py", "memory_semantic.py", "setup_codex.py", "obsidian.py",
 ]
 
 [tool.hatch.build.targets.wheel.sources]

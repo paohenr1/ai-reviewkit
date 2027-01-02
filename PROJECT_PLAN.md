@@ -6,6 +6,20 @@ Reduce the premium agent capacity and API spend needed to finish equivalent
 work at acceptable quality. Report these outcomes separately. A subscription
 token saved is only a financial saving when it changes the developer's bill.
 
+## Shared setup in 0.7.0
+
+Windows and Python setup enable D1 lesson sync when cloud and memory are
+selected together. Existing connections require an explicit update. Verify
+recall on both devices after rollout. Use `infertrim activity-summary` to
+inspect local counts across projects without modifying history.
+
+## Structured lessons in 0.6.0
+
+New lessons require a trigger, action and failure prevented. Preserve
+applicable exceptions and verify the rule separately. Update callers
+of `learn`, `lesson` and `publish-note` together. Existing storage stays
+text-based. Evaluate retrieval on unseen tasks before changing the default.
+
 ## Local delegation in 0.5.0
 
 File estimates run offline. Codex registrations can be updated in place.
@@ -115,7 +129,7 @@ an installed runtime between computers remain outside this build.
 | --- | --- |
 | Router | Explicit model estimates run offline. Jev requires opt-in. |
 | Agent interface | MCP exposes `delegate`, `inspect`, `route`, `feedback`, `history`, `learn` and `recall`. Historical preparation stays in the CLI. |
-| Spending | Cloud projects share one D1 monthly budget and optional task cap. MCP startup and CLI cloud runs retry settlement from confirmed usage. Holds aged 24 hours appear separately and still count against the budget. Local MCP connections allow previews only for OpenAI work. TypeSafe usage is separate. |
+| Spending | Cloud projects share one D1 monthly budget and optional task cap. MCP startup and CLI cloud runs retry settlement from confirmed usage. Holds aged 24 hours appear separately and still count against the budget. Local MCP delegation requires `--local` and an explicit budget. TypeSafe usage is separate. |
 | Memory | Local SQLite by default when enabled. Unverified candidates expire after seven days. With D1 sync enabled, verified candidates remain queued until confirmed. |
 | Memory reporting | Activity reports and Markdown exports include retired lessons. Optional project notes and read-only D1 catalogs support Obsidian. Inclusion counts measure exposure only. |
 | Lesson lifecycle | D1 records project collection selections, note approvals and individual retirement or restore decisions. Local numbers, replacement links and recall ratings stay on each device. Approving a source preserves legacy retirements until an explicit restore. |

@@ -20,7 +20,8 @@ async function setup(t) {
   const runtime = new Miniflare({ workers: [{ config }], cf: false, telemetry: { enabled: false } });
   t.after(() => runtime.dispose());
   const DB = await runtime.getD1Database("DB");
-  const schema = readFileSync("schema.sql","utf8").replace(/^--.*$/gm,"").split(";").filter(x=>x.trim());
+  const schema = readFileSync("schema.sql","utf8").replace(/^--.*$/gm,"")
+    .split(/;(?=\s*(?:CREATE|INSERT|$))/).filter(x=>x.trim());
   await DB.batch(schema.map(x=>DB.prepare(x)));
   return {runtime, DB};
 }
@@ -66,6 +67,45 @@ test("the shared budget rolls over at renewal, including across New Year", async
   env.BUDGET_RESET_UTC = "31T00:00:00Z";
   assert.equal((await reserve("d".repeat(16))).status,503);
   assert.equal((await call("budget")).status,503);
+});
+
+test("conditional bank reads follow all note changes and recheck both grants", async t => {
+  const {runtime,DB}=await setup(t);
+  const hash=s=>createHash("sha256").update(s).digest("hex");
+  const token=randomBytes(32).toString("hex");
+  const key=hash(token);
+  const sql=(s,...args)=>DB.prepare(s).bind(...args).run();
+  await sql("INSERT INTO grants VALUES (?, 'one')",key);
+  await sql("INSERT INTO bank_readers VALUES (?)",key);
+  const read=(tag="",suffix="?state=1")=>runtime.dispatchFetch("https://local.test/projects/one/bank"+suffix,
+    {headers:{Authorization:"Bearer "+token,"If-None-Match":tag}});
+  const initial=await read();
+  assert.deepEqual(await initial.json(),[]);
+  const empty=initial.headers.get("ETag");
+  assert.ok(empty);
+  const unchanged=await read(empty);
+  assert.equal(unchanged.status,304);
+  assert.equal(await unchanged.text(),"");
+  assert.equal((await read(empty,"")).status,200);
+  const note=text=>JSON.stringify({evidence:"Observed",lessons:[text],summary:"infertrim/verified/"+hash(text).slice(0,16)});
+  const first=note("First"),second=note("Second"),edited=note("Edited");
+  for (const body of [first,second])
+    await sql("INSERT INTO review_notes(project,id,body) VALUES ('two',?,?)",hash(body).slice(0,16),body);
+  const added=await read(empty);
+  assert.deepEqual(await added.json(),[{text:"Second"},{text:"First"}]);
+  await sql("UPDATE review_notes SET id=?,body=? WHERE body=?",hash(edited).slice(0,16),edited,first);
+  const updated=await read(added.headers.get("ETag"));
+  assert.deepEqual(await updated.json(),[{text:"Second"},{text:"Edited"}]);
+  await sql("DELETE FROM review_notes WHERE body=?",edited);
+  const deleted=await read(updated.headers.get("ETag"));
+  assert.deepEqual(await deleted.json(),[{text:"Second"}]);
+  const tag=deleted.headers.get("ETag");
+  assert.equal((await read(tag)).status,304);
+  await sql("DELETE FROM bank_readers");
+  assert.equal((await read(tag)).status,403);
+  await sql("INSERT INTO bank_readers VALUES (?)",key);
+  await sql("DELETE FROM grants");
+  assert.equal((await read(tag)).status,403);
 });
 
 test("two devices share holds across projects and honor revocation", async t => {

@@ -97,8 +97,15 @@ delegation, paid routing and local lessons. TypeSafe receives the task
 and can charge for routing even if the OpenAI reservation fails.
 An explicit model bypasses Jev. Without Jev or a model, Sol is the default.
 Use `--cloud` instead of `--local` for an existing [D1 budget](worker/README.md).
+Starting in 0.7.0, **combining cloud and memory during setup shares verified lessons** across
+projects on that deployment. Selected text can reach other projects’ models.
+Use `--memory` alone for local memory or `--cloud` alone for shared spending.
+`infertrim setup --jev-lessons` enables memory and sends selected lessons to TypeSafe for paid routing.
 
 ### Keys and reports
+
+`infertrim activity-summary` (0.7.0 or later) reads seven days of local lesson counts by project.
+It requires an existing history database and makes no changes or network requests.
 
 `infertrim key openai` and `infertrim key typesafe` replace the respective
 plaintext file in your private InferTrim home (`~/.infertrim` by default,
@@ -155,9 +162,13 @@ Set-Location infertrim
 ./install.ps1
 ```
 
-The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `infertrim`. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. To use your own project instead, run `./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks` from the InferTrim checkout. Choose your own directory and project ID. Local reminders work without an API key.
+The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `infertrim` by default. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. To use your own project instead, run `./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks` from the InferTrim checkout. Choose your own directory and project ID. Local reminders work without an API key.
 
 Use `./install.ps1 -SkipCodex` for tests without registration. To register a shared project, first follow the [shared ledger setup](worker/README.md), then run `./install.ps1 -ProjectId sample -Cloud` with your authorized project name. Cloud connections use the D1 budget automatically. Use the same project ID across devices for the same project. Choose a distinct ID for each different project.
+Adding `-Memory`, `-Hooks` or `-JevLessons` to `-Cloud` also enables shared lessons.
+Existing connections keep their names. To change options, run the checkout’s
+`.venv/Scripts/python.exe -B review.py --project PATH setup --project-id ID --update`
+with all desired setup flags.
 
 ### Keep computers in sync
 
@@ -396,6 +407,10 @@ an old lesson supplies no new evidence.
 Start the project MCP with `--memory`. A lesson can come from a verified fix,
 a correction or a design decision even if you never delegated the work.
 
+Describe the trigger in words someone facing the same problem might use.
+Include an exception only if the source establishes it. A model proposal
+stays out of recall until independently verified.
+
 When the agent has already checked the cause and outcome, it can save both
 in one call. The optional hook suggests this after a failed test command
 passes on a later attempt. The agent decides whether the observation supports
@@ -403,7 +418,12 @@ a rule. A passing command alone cannot establish the cause.
 
 ```python
 learn(
-    lesson="For collector reuse, invalidate on source changes because unrelated edits leave the cached result valid.",
+    lesson={
+        "when": "reusing collector output",
+        "action": "invalidate the cache on source changes",
+        "prevents": "reuse of stale results",
+        "exception": "unrelated edits leave the result valid"
+    },
     verification="An unrelated edit preserved the cache. A changed source triggered a new read."
 )
 ```
@@ -418,17 +438,16 @@ matches. Hooks and recall search one pool of verified lessons and include
 matching regression checks from the current project.
 Recall tries topic words first, then local MiniLM if available. The query stays local.
 
-Save a rule when it changes a future decision. Name the trigger, action
-and known reason. Keep exceptions that affect the decision. For example,
-if a worker kept stale settings after a configuration change, check the
-running worker's effective settings before declaring success. A single
-incident gives too little evidence to require a restart after every edit.
+InferTrim 0.6.0 replaces the free-form `learn` string in 0.5.0
+with an object. Supply distinct phrases for `when`, `action` and `prevents`.
+Omit `exception` in MCP or set it to null when no exception applies.
+InferTrim joins the phrases into a single sentence and appends any exception.
+Update clients that call `learn` directly. Existing saved lessons remain readable.
 
-Keep the example that proved the rule in the verification field. For instance,
-if an upload consumed temporary credentials and a retry switched accounts,
-the reusable rule is “When an operation consumes temporary credentials,
-require fresh credentials on retry to prevent an account switch.” Keep
-platform details only if the behavior depends on them.
+With learning enabled, a delegated model can return one rule or null.
+An invalid lesson is discarded independently of the task result.
+Resumed older requests keep their original response schema. Free-form
+suggestions from those requests do not become new candidates.
 
 Describe the observed result in the verification field. InferTrim rejects a verbatim restatement
 as verification and treats a copied collection check as a duplicate.
@@ -678,11 +697,21 @@ usage avoided or establish whether a lesson caused a better result.
 
 InferTrim stores history in `~/.infertrim/history.sqlite3`. Set `INFERTRIM_HOME` to choose another directory. Projects are grouped by resolved directory path. Keep the database private. It can include filenames, questions, decisions, and source excerpts.
 
-After a completed review, save a rule you have verified with `python review.py lesson ID "Rule" --basis test --evidence "Test and observed result"`. Choose `test`, `independent`, or `user` according to how you checked the rule. InferTrim records your evidence without running the test.
+After a completed review, supply the action, trigger and failure prevented.
+
+```sh
+infertrim lesson ID "sum before rounding" --when "combining fractional cents" --prevents "rounding drift" --basis test --evidence "Two half-cent rows produced one cent."
+```
+
+Use `--exception` for a necessary qualification. Choose `test`, `independent`, or `user` according to how you checked the rule. InferTrim records your evidence without running the test.
 
 Ordinary memory-enabled MCP requests, CLI reviews, hooks and explicit recall include up
 to three matches. The first two matching archive checks take priority, then
-relevant guidance fills the remaining slots. A third check can appear when
+relevant guidance fills the remaining slots. For new memory-enabled MCP
+requests, hooks and recall, a matching opening condition (for example, “When importing invoices”)
+adds 25% to the score within the top three keyword matches. It cannot admit a rule below the cutoff or
+remove a rule from the shortlist. Semantic fallback keeps its original order.
+A third check can appear when
 no guidance matches. File context can affect check ranking during delegation.
 All roles can retrieve relevant guidance from the same pool. Identical
 text appears once. The opt-in Jev selector has its own ranking policy.
@@ -1148,8 +1177,15 @@ Start MCP with `--cloud --project-id sample` to use the matching shared project.
 
 ### Share verified lessons across projects
 
-Use `--cloud --memory --sync-lessons` with the same authorized project ID on
-each device. A device with bank access reads active verified lessons and
+Use the same authorized project ID on both devices.
+
+- **PyPI 0.7.0 or later.** In the project folder, run `infertrim setup --project-id sample --cloud --memory`. Replace `sample` with the authorized project ID. For an existing connection, add `--update` and repeat all flags you want to keep.
+- **Source checkout.** Run `python review.py --project PATH setup --project-id sample --cloud --memory` from the checkout. Replace `PATH` and `sample` with your project folder and ID. To update a registration, add `--update` and repeat all flags you want to keep.
+- **PyPI 0.6.0 or manual MCP configuration.** Include `--cloud --memory --sync-lessons` in the server arguments. The 0.6.0 Python setup command omits `--sync-lessons`.
+
+Restart the client and check that `recall` reports `scope=bank`.
+
+A device with bank access reads active verified lessons and
 approved notes across all projects automatically. Recall and delegation
 match the task locally by relevance. The bank request sends no
 task or files. Only verified lesson text and restore status travel across projects. Write
@@ -1197,7 +1233,12 @@ Importing a note approves it for the cloud project. Other authorized devices cac
 
 Apply the updated Worker schema and deploy the matching Worker first. Notes are separate from paid reviews, budgets and review exports. Run these commands independently of answer generation. Manual notes upload only on explicit publication.
 
-Create a UTF-8 JSON file with exactly three fields. Use a short `summary`, an `evidence` reference and a `lessons` array of up to ten verified statements. Limit each text field to 1,200 characters. Anyone with access to the shared project can read these fields. Exclude transcripts, credentials and private paths.
+Create a UTF-8 JSON file with a `summary` of up to 1,200 characters,
+`evidence` of up to 600 characters and a `lessons` array of one to ten
+verified rules. Each rule uses the same fields as `learn`. Include
+`"exception": null` when none applies. The CLI sends the assembled text
+to D1. Anyone with project access can read these fields. Exclude transcripts,
+credentials and private paths.
 
 ```sh
 python review.py --cloud sample publish-note note.json

@@ -6,7 +6,7 @@ from typing import NamedTuple
 from collections.abc import Callable
 import urllib.request
 
-UNIT = 100_000_000  # Integer accounting units per USD.
+UNIT = 100_000_000
 
 
 class Capability(NamedTuple):
@@ -29,7 +29,6 @@ class Model(NamedTuple):
         return self.input_cents_per_million * (inputs + 5 * outputs) * (2 if long_context or inputs > 272000 else 1)
 
 
-# Standard rates and benchmark sources are documented in RESEARCH.md.
 CATALOG_VERSION = "2026-12-28"
 MODELS = {
     "luna": Model("gpt-6-luna", 10, 16384, 10,
@@ -69,6 +68,14 @@ class ModelUnavailable(ValueError):
     """No enabled model satisfies the automatic route."""
 
 
+def stronger_model(choice, allowed_models):
+    aliases = tuple(MODELS)
+    for alias in aliases[aliases.index(choice) + 1:]:
+        if alias in allowed_models:
+            return alias
+    raise ModelUnavailable(f"Jev routing requires {choice} or stronger. No eligible model enabled.")
+
+
 def review_route(decision: dict, review_type: str | None = None,
                  policy: ScopePolicy = DEFAULT_POLICY, *, action=None, history=(), allowed_models=None) -> dict:
     """Keep the original recommendation and apply mandatory review and history floors."""
@@ -104,15 +111,8 @@ def review_route(decision: dict, review_type: str | None = None,
         result["effective_scope"] = choice
         choice = getattr(policy, choice)
     if allowed_models is not None and choice not in allowed_models:
-        # MODELS is ordered from the smallest to the strongest model.
-        aliases = tuple(MODELS)
-        for alias in aliases[aliases.index(choice) + 1:]:
-            if alias in allowed_models:
-                result["availability_upgrade_from"] = choice
-                choice = alias
-                break
-        else:
-            raise ModelUnavailable(f"Jev routing requires {choice} or stronger. No eligible model enabled.")
+        result["availability_upgrade_from"] = choice
+        choice = stronger_model(choice, allowed_models)
     return dict(result, reviewer=choice)
 
 
@@ -121,7 +121,6 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-# https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost
 JEV_INPUT_USD = Decimal("0.042") / 1_000_000
 JEV_MODEL = "jev-1.14.0"
 SCOPE = {

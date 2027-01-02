@@ -11,6 +11,7 @@ from decimal import Decimal
 import uuid
 
 import cloud
+import obsidian
 import review_memory
 import engine as e
 import infertrim_router as router
@@ -33,11 +34,12 @@ def cli():
     estimate_cmd.add_argument("--action", choices=router.ACTIONS, default="investigate")
     setup = sub.add_parser("setup", allow_abbrev=False, help="Connect this project to Codex (offline by default)")
     setup.add_argument("--project-id")
-    setup.add_argument("--memory", action="store_true", help="Enable local lesson memory")
+    setup.add_argument("--memory", action="store_true", help="Enable lessons. With --cloud, sync verified guidance through D1")
     mode = setup.add_mutually_exclusive_group()
     mode.add_argument("--local", action="store_true", help="Allow paid delegation against the local MCP budget")
     mode.add_argument("--cloud", dest="use_d1", action="store_true", help="Allow paid delegation with the configured D1 budget")
     setup.add_argument("--allow-jev", action="store_true", help="Enable separately billed TypeSafe routing")
+    setup.add_argument("--jev-lessons", action="store_true", help="Enable memory and paid Jev routing with selected lessons")
     setup.add_argument("--update", action="store_true", help="Replace this setup registration with the supplied options")
     sub.add_parser("usage", help="Seven days of development delegation costs and estimated savings versus Sol")
     sub.add_parser("key", help="Save or replace a provider key in your private InferTrim folder").add_argument(
@@ -88,6 +90,7 @@ def cli():
     s.add_argument("id")
     s.add_argument("--confirm", required=True, help="Full fingerprint from notes")
     sub.add_parser("lessons")
+    sub.add_parser("activity-summary", help="Read seven days of local counts for all projects")
     s = sub.add_parser("activity", help="Show project memory and seven days of local activity")
     s.add_argument("--markdown", action="store_true", help="Print a Markdown snapshot for a private notebook")
     s.add_argument("--include-d1", action="store_true", help="Read all authorized D1 sources for this cloud project")
@@ -103,7 +106,10 @@ def cli():
             s.add_argument("status", choices=["accepted", "disputed", "deferred"])
             s.add_argument("reason")
         if name == "lesson":
-            s.add_argument("text")
+            s.add_argument("action")
+            s.add_argument("--when", required=True)
+            s.add_argument("--prevents", required=True)
+            s.add_argument("--exception")
             s.add_argument("--basis", choices=["test", "independent", "user"], required=True)
             s.add_argument("--evidence", required=True)
             s.add_argument("--shared", action="store_true")
@@ -197,7 +203,7 @@ def db_open(home=None, *, maintain=True):
           project TEXT PRIMARY KEY, pin TEXT NOT NULL, body TEXT NOT NULL, checksum TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS candidates(
           project TEXT, origin TEXT PRIMARY KEY, lesson TEXT,
-          expires TEXT DEFAULT (datetime('now','+7 days')));
+          expires TEXT DEFAULT (datetime('now','+7 days')), verification TEXT);
         CREATE TABLE IF NOT EXISTS lessons(
           id INTEGER PRIMARY KEY, project TEXT, shared INTEGER, origin TEXT,
           text TEXT, basis TEXT, evidence TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP, retired TEXT);
@@ -221,33 +227,30 @@ def db_open(home=None, *, maintain=True):
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS recall_results(
           project TEXT, lookup TEXT, lesson_id INTEGER, outcome TEXT,
-          created TEXT DEFAULT CURRENT_TIMESTAMP, max_lesson_id INTEGER, session_hash TEXT,
+          created TEXT DEFAULT CURRENT_TIMESTAMP, max_lesson_id INTEGER, session_hash TEXT, pool_digest TEXT,
           PRIMARY KEY(project,lookup,lesson_id));
         DELETE FROM recall_results WHERE created < datetime('now','-7 days');
         DELETE FROM memory_events WHERE created < datetime('now','-7 days');
     """)
     with db:
-        for table in ("lessons", "candidates", "recall_results"):
-            if db.execute(f"SELECT 1 FROM pragma_table_info('{table}') WHERE name='domain'").fetchone():
+        for table, additions in {
+            "lessons": {},
+            "candidates": {"verification": "TEXT"},
+            "recall_results": {"max_lesson_id": "INTEGER", "session_hash": "TEXT", "pool_digest": "TEXT"},
+            "recall_seen": {"project": "TEXT NOT NULL DEFAULT ''"},
+        }.items():
+            columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+            if table != "recall_seen" and "domain" in columns:
                 db.execute(f"ALTER TABLE {table} DROP COLUMN domain")
-        # Seed only once. An existing empty table can mean an explicit opt-out.
+            for name, definition in additions.items():
+                if name not in columns:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retention'").fetchone():
             db.execute("""CREATE TABLE retention(
                 id INTEGER PRIMARY KEY CHECK(id=1), days INTEGER NOT NULL CHECK(days>=7), last_run TEXT)""")
             db.execute("INSERT INTO retention(id,days) VALUES(1,7)")
-        if not db.execute("SELECT 1 FROM pragma_table_info('candidates') WHERE name='verification'").fetchone():
-            db.execute("ALTER TABLE candidates ADD COLUMN verification TEXT")
-        if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='max_lesson_id'").fetchone():
-            db.execute("ALTER TABLE recall_results ADD COLUMN max_lesson_id INTEGER")
-        if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='session_hash'").fetchone():
-            db.execute("ALTER TABLE recall_results ADD COLUMN session_hash TEXT")
-        if not db.execute("SELECT 1 FROM pragma_table_info('recall_results') WHERE name='pool_digest'").fetchone():
-            db.execute("ALTER TABLE recall_results ADD COLUMN pool_digest TEXT")
-        if not db.execute("SELECT 1 FROM pragma_table_info('recall_seen') WHERE name='project'").fetchone():
-            db.execute("ALTER TABLE recall_seen ADD COLUMN project TEXT NOT NULL DEFAULT ''")
     db.execute("DELETE FROM recall_seen WHERE created < datetime('now','-7 days')")
     review_memory.migrate_inline(db)
-    # Old note imports were globally visible outside their project's sync lifecycle.
     db.execute("UPDATE lessons SET shared=0 WHERE basis='reviewed_note' AND shared=1")
     db.execute("UPDATE candidates SET expires=datetime('now','+7 days') WHERE expires>datetime('now','+7 days')")
     db.execute("DELETE FROM candidates WHERE expires<=CURRENT_TIMESTAMP AND verification IS NULL")
@@ -263,7 +266,6 @@ def decision(finding, status, reason, at):
 def decision_history(r):
     if "decision_history" in r:
         return r["decision_history"]
-    # Older records kept only the final status and the last human explanation.
     events = []
     for number, item in r.pop("responses", {}).items():
         if item["status"] == "resolved":
@@ -304,6 +306,8 @@ def check_observation(db, project, lesson, evidence):
     def normalized(value):
         return " ".join(value.split()).casefold().rstrip(".!?")
 
+    if len(evidence) > 600 or private_note(evidence):
+        raise ValueError("Supply a short verification summary without private data")
     observed = normalized(evidence)
     prior = db.execute("""SELECT text FROM lessons WHERE text IS NOT NULL
                           AND (project=? OR (shared=1 AND retired IS NULL))
@@ -321,7 +325,6 @@ def existing_rule(db, project, text):
                           AND id>=4503599627370496""", (project, text)).fetchone()[0]
     if banked:
         return dict(status="duplicate", lesson=banked)
-    # Forgotten pre-upgrade rules retain only the original hash.
     origins = [e.fingerprint(["ordinary", project, label, text])[:16] for label in ("engineering", "finance")]
     saved = db.execute("""SELECT id,retired,basis FROM lessons
         WHERE project=? AND (text=? OR (basis='deleted' AND origin IN (?,?,?)))
@@ -332,10 +335,7 @@ def existing_rule(db, project, text):
     return None
 
 
-def propose(db, project, text, origin=None):
-    text = " ".join(text.split())
-    if not text or len(text) > 600 or private_note(text):
-        raise ValueError("Supply a short lesson without private data")
+def _queue_candidate(db, project, text, origin=None):
     existing = existing_rule(db, project, text)
     if existing:
         return existing
@@ -350,16 +350,56 @@ def propose(db, project, text, origin=None):
     return dict(status="proposed", id=key)
 
 
+def lesson_text(fields):
+    if not isinstance(fields, dict) or fields.keys() != e.LESSON["properties"].keys():
+        raise ValueError("Supply when, action, prevents and exception (null if absent)")
+    parts = {}
+    for key, value in fields.items():
+        if key == "exception" and value is None:
+            continue
+        part = " ".join(value.split()).rstrip("., ") if isinstance(value, str) else ""
+        if not any(c.isalnum() for c in part):
+            raise ValueError(f"Supply a nonempty {key} for the lesson")
+        parts[key] = part
+    if len({part.casefold() for part in parts.values()}) != len(parts):
+        raise ValueError("Give distinct lesson fields")
+    text = f"When {parts['when']}, {parts['action']} to prevent {parts['prevents']}."
+    if "exception" in parts:
+        text += f" Exception: {parts['exception']}."
+    if len(text) > 600 or private_note(text):
+        raise ValueError("Supply a lesson of at most 600 characters without private data")
+    return text
+
+
 def learn(db, project, lesson, verification, *, publish=False):
     """Save an observed rule and its proof together, or leave an unverified proposal."""
+    text = lesson_text(lesson)
     db.execute("BEGIN IMMEDIATE")
+    return _learn_text(db, project, text, verification, publish)
+
+
+def _learn_text(db, project, text, verification, publish):
     with db:
-        result = propose(db, project, lesson)
-        if verification is None or "id" not in result:
-            return result
-        origin = result["id"]
-        result = _apply_feedback(db, project, origin, "verified", verification, publish)
-    return dict(finish_feedback(db, project, origin, result), id=origin)
+        result = _queue_candidate(db, project, text)
+        origin = result.get("id") if verification is not None else None
+        if origin:
+            result = _apply_feedback(db, project, origin, "verified", verification, publish)
+    if origin:
+        return dict(finish_feedback(db, project, origin, result), id=origin)
+    if result["status"] == "proposed":
+        result["related"] = recall(db, project, text, track=False)
+    return result
+
+
+def record_outcome(db, project, id, outcome):
+    saved = db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[0].delegation.outcome',?)
+        WHERE project=? AND id=? AND json_type(body,'$.rounds[0].delegation')='object'
+        AND json_extract(body,'$.rounds[0].status')='complete'
+        AND coalesce(json_extract(body,'$.rounds[0].delegation.outcome'),?)=?""",
+        (outcome, project, id, outcome, outcome))
+    if not saved.rowcount:
+        raise ValueError("No completed delegation in this project or outcome already recorded")
+    return dict(status=outcome)
 
 
 def feedback(db, project, origin, outcome, verification, *, publish=False):
@@ -401,8 +441,6 @@ def _apply_feedback(db, project, origin, outcome, verification, publish):
         return dict(status="no_candidate")
     result = dict(status="discarded")
     if outcome == "verified":
-        if not verification.strip() or len(verification) > 600 or private_note(verification):
-            raise ValueError("Supply a short verification summary without private data")
         lesson, queued = row
         check_observation(db, project, lesson, verification)
         existing = existing_rule(db, project, lesson)
@@ -422,23 +460,49 @@ def _apply_feedback(db, project, origin, outcome, verification, publish):
     return result
 
 
+def weekly_activity(db, since, project=None):
+    rows = db.execute("""
+        SELECT project, kind, lesson_id, count(*) FROM memory_events
+        WHERE created>=?1 AND (?2 IS NULL OR project=?2) GROUP BY 1,2,3
+        UNION ALL
+        SELECT project, coalesce(outcome,'unrated'), lesson_id, count(*) FROM recall_results
+        WHERE created>=?1 AND lesson_id>0 AND (?2 IS NULL OR project=?2) GROUP BY 1,2,3
+        ORDER BY 1""", (since, project))
+    projects = {project: empty_week()} if project is not None else {}
+    events = {"proposed": "proposed", "rejected": "rejected", "recall": "recalls", "included": "inclusions"}
+    for name, kind, number, count in rows:
+        if name not in projects:
+            projects[name] = empty_week()
+        week, uses, ratings = projects[name]
+        week[events.get(kind, kind)] += count
+        if kind == "included":
+            uses[number] = count
+        elif kind not in events:
+            ratings.setdefault(number, {})[kind] = count
+    return projects
+
+
+def empty_week():
+    return dict(proposed=0, rejected=0, recalls=0, inclusions=0, useful=0, ignored=0, missed=0, unrated=0), {}, {}
+
+
+def activity_summary():
+    path = (review_home() / "history.sqlite3").resolve().as_uri()
+    db = sqlite3.connect(path + "?mode=ro", uri=True)
+    try:
+        since, = db.execute("SELECT datetime('now','-7 days')").fetchone()
+        return [dict(project=name, **week) for name, (week, _, _) in weekly_activity(db, since).items()]
+    finally:
+        db.close()
+
+
 def memory_activity(db, project):
     _, cases, _ = review_memory.guidance(db, project)
     components = {case["number"]: case["component"] for case in cases}
     now, since = db.execute("SELECT CURRENT_TIMESTAMP, datetime('now','-7 days')").fetchone()
-    proposed, rejected, recalls = db.execute("""SELECT count(*) FILTER(WHERE kind='proposed'),
-        count(*) FILTER(WHERE kind='rejected'), count(*) FILTER(WHERE kind='recall') FROM memory_events
-        WHERE project=? AND created>=?""", (project, since)).fetchone()
-    uses = dict(db.execute("""SELECT lesson_id,count(*) FROM memory_events
-        WHERE project=? AND created>=? AND kind='included' GROUP BY lesson_id""", (project, since)))
+    week, uses, ratings = weekly_activity(db, since, project)[project]
     verified, retired = db.execute("""SELECT count(*) FILTER(WHERE basis='feedback' AND created>=?),
         count(*) FILTER(WHERE retired>=?) FROM lessons WHERE project=?""", (since, since, project)).fetchone()
-    totals = dict(useful=0, ignored=0, missed=0, unrated=0)
-    ratings = {}
-    for number, outcome, count in db.execute("""SELECT lesson_id,coalesce(outcome,'unrated'),count(*)
-            FROM recall_results WHERE project=? AND created>=? AND lesson_id>0 GROUP BY 1,2""", (project, since)):
-        ratings.setdefault(number, {})[outcome] = count
-        totals[outcome] += count
     active, inactive = [], []
     for num, text, basis, origin, evidence, created, stamp, replacement in db.execute("""
             SELECT id,text,basis,origin,evidence,created,retired,replacement FROM project_lessons
@@ -456,7 +520,6 @@ def memory_activity(db, project):
            FROM candidates WHERE project=? AND (expires>? OR verification IS NOT NULL) ORDER BY expires""",
         (project, now))]
     if db.execute("SELECT 1 FROM sqlite_temp_master WHERE name='bank'").fetchone():
-        # A bank lookup uses a stable number, while edits still use the source's local number.
         indexed = {item["text"]: item for item in active if item["kind"] == "guidance"}
         visible = set()
         for number, text in db.execute("""SELECT id,text FROM available_lessons
@@ -484,116 +547,10 @@ def memory_activity(db, project):
                  "SELECT event,last_utc,status,lessons FROM hook_status WHERE project=?", (project,))}
     return dict(project=project, as_of_utc=now, active=active, retired=inactive, pending=pending, hooks=hooks,
                 completed_by_role=completed,
-                week=dict(proposed=proposed, verified=verified, rejected=rejected, recalls=recalls,
-                          retired=retired, inclusions=sum(uses.values()), useful_learned_rules=useful_rules, **totals),
-                note="Local recall feedback over seven days. " + ", ".join(f"{n} {k}" for k,n in totals.items())
+                week=dict(week, verified=verified, retired=retired, useful_learned_rules=useful_rules),
+                note="Local recall feedback over seven days. " + ", ".join(
+                    f"{week[k]} {k}" for k in ("useful", "ignored", "missed", "unrated"))
                 + f". Distinct learned rules rated useful: {useful_rules}. Unrated means no feedback. Counts start at upgrade.")
-
-
-def activity_markdown(report, wording=None):
-    def plain(value):
-        # Render model and user text literally, including Obsidian links and embeds.
-        return "".join(c if c.isalnum() or c in " .,:;()-_/'" else f"&#{ord(c)};" for c in " ".join((value or "").split()))
-
-    wording = wording or {}
-    project = report["project"].removeprefix("cloud:").removeprefix("mcp:")
-    title = " ".join(w.capitalize() for w in project.split("-")).replace("Marketdata", "Market Data").replace("Infertrim", "InferTrim")
-    lines = [f"# {plain(title)}", ""]
-    stamp = f"Updated {report['as_of_utc']} UTC"
-    if "catalog" in report:
-        groups = {}
-        for item in report["catalog"]:
-            groups.setdefault(item["status"], []).append(item)
-        lines.extend([f"{len(report['catalog'])} checks · {stamp}", ""])
-        refs = ["> [!info]- Sources and original wording"]
-        for state, items in sorted(groups.items()):
-            label = plain(state.capitalize())
-            lines.extend([f"## {label} ({len(items)})", ""])
-            for n, item in enumerate(sorted(items, key=lambda x: x["title"].casefold()), 1):
-                text = item["text"]
-                name = plain(item["title"])
-                lines.extend([f"{n}. **{name}**  ", f"    {plain(wording.get(text, text))}", ""])
-                refs.append(f"> - **{label} {n}** · {name} · {plain(item['origin'])}")
-                if text in wording:
-                    refs.append(f">   - {plain(text)}")
-        return "\n".join(lines + refs)
-
-    lines.extend([stamp, ""])
-    groups = {"guidance": [], "check": []}
-    for item in report["active"]:
-        groups[item["kind"]].append(item)
-    for kind, items in groups.items():
-        check = kind == "check"
-        label = "Regression checks" if check else "Project guidance"
-        if not check and any("bank_number" in item for item in items):
-            label = "Shared guidance"
-        lines.append(f"## {label} ({len(items)})")
-        for index, item in enumerate(items, 1):
-            text = item["text"]
-            if item["basis"] == "bank":
-                lines.extend(["", f"{index}. {plain(wording.get(text, text))}"])
-                if item["ratings"]:
-                    lines.append("    " + ", ".join(f"{n} {k}" for k,n in item["ratings"].items()))
-                continue
-            name = f"{plain(item['component'])} · {plain(item['title'])} · " if check else ""
-            lines.extend(["", f"**{name}Lesson {item['number']}**", "", plain(wording.get(text, text)), "",
-                          "> [!example]- Source" if check else "> [!example]- Evidence and source"])
-            if text in wording:
-                lines.extend([f"> **Original wording** · {plain(text)}", ">"])
-            if item.get("ratings"):
-                lines.append("> Recall feedback · " + ", ".join(f"{n} {k}" for k,n in item["ratings"].items()))
-            if not check:
-                lines.extend([f"> {plain(item['evidence'])}", ">"])
-            lines.extend([f"> {item['created']} UTC · {plain(item['basis'])} · {plain(item['origin'])}",
-                          f"> Included in {item['inclusions']} completed requests in the last seven days."])
-        lines.append("")
-    for key, label in (("pending", "Unverified candidates"), ("retired", "Retired lessons")):
-        if report[key]:
-            lines.extend(["", f"## {label} ({len(report[key])})", ""])
-        for item in report[key]:
-            if key == "pending":
-                state = f"expires {item['expires']} UTC" if item["expires"] else "waiting for D1"
-                lines.append(f"- {plain(item['text'])} ({state})")
-            else:
-                successor = f" → lesson {item['replacement']}" if item["replacement"] else ""
-                lines.append(f"- Lesson {item['number']}{successor} · {plain(item['text'])}")
-    lines.extend(["", "> [!info]- Activity over the last seven days", ">",
-                  "> | Activity | Count |", "> | --- | ---: |"])
-    for role, count in report.get("completed_by_role", {}).items():
-        lines.append(f"> | Completed {plain(role)} | {count} |")
-    for key, value in report["week"].items():
-        lines.append(f"> | {key.replace('_', ' ').capitalize()} | {value} |")
-    lines.extend([">", "> " + report["note"]])
-    return "\n".join(lines)
-
-
-def write_snapshot(report, vault):
-    project = report["project"]
-    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", project).strip("-")[:64]
-    kind = "catalog" if "catalog" in report else "memory"
-    vault.mkdir(parents=True, exist_ok=True)
-    target = vault / f"InferTrim-{slug}-{kind}.md"
-    prefix = f"<!-- InferTrim {e.fingerprint(project)} "
-    if target.exists():
-        previous = target.read_text(encoding="utf8")
-        if previous.startswith(prefix):
-            marker, _, saved = previous.partition("\n")
-        else:
-            saved, _, marker = previous.removesuffix("\n").rpartition("\n")
-        if marker != prefix + e.fingerprint(saved) + " -->":
-            raise ValueError("Snapshot was edited. Move the existing note before refreshing.")
-    edits = vault / ".infertrim-wording.json"
-    wording = json.loads(edits.read_text(encoding="utf8")) if edits.exists() else {}
-    if not isinstance(wording, dict) or not all(isinstance(v, str) and v.strip() for v in wording.values()):
-        raise ValueError("Expected a mapping of original text to display text")
-    body = activity_markdown(report, wording) + "\n"
-    temporary = target.with_suffix(f".{uuid.uuid4().hex}.tmp")
-    try:
-        temporary.write_text(body + "\n" + prefix + e.fingerprint(body) + " -->\n", encoding="utf8", newline="\n")
-        temporary.replace(target)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return str(target)
 
 
 class LessonRoutingError(Exception):
@@ -622,7 +579,7 @@ def first_notice(db, project, session, value):
     return True
 
 
-def relevant(task, pool, ranker=None, *, useful=()):
+def relevant(task, pool, ranker=None, *, useful=(), prefer_trigger=True):
     def words(text):
         return {word[:-1] if len(word) > 4 and word.endswith("s") and not word.endswith("ss")
                 else word for word in review_memory.terms(text)}
@@ -636,10 +593,21 @@ def relevant(task, pool, ranker=None, *, useful=()):
         matches = len(query & terms)
         return matches / (len(query) * len(terms)) ** .5 if matches >= 2 else 0
 
-    ranked = sorted(((overlap(text), text in useful, text) for text in pool), reverse=True)
-    chosen = [text for score, _, text in ranked if score >= .20][:3]
-    if chosen:
-        return chosen
+    def priority(match):
+        score, _, text = match
+        lead, comma, _ = text.partition(",")
+        if comma and "." not in lead and lead.startswith(("When ", "Before ", "For ", "If ")):
+            trigger = words(lead) - {"when", "before", "for", "if"}
+            if trigger & query:
+                return score * 1.25
+        return score
+
+    ranked = [(score, text in useful, text) for text in pool if (score := overlap(text)) >= .20]
+    if ranked:
+        closest = sorted(ranked, reverse=True)[:3]
+        if prefer_trigger and len(closest) > 1:
+            closest.sort(key=priority, reverse=True)
+        return [text for _, _, text in closest]
     if ranker is None:
         from memory_semantic import LessonRanker
         ranker = LessonRanker()
@@ -660,7 +628,9 @@ def recall(db, project, task, ranker=None, session=None, *, track=True, receipt=
         return []
     db.execute("BEGIN IMMEDIATE")
     with db:
-        active = lesson_ids(db, project)
+        active = dict(db.execute("""SELECT text,max(id) FROM available_lessons
+            WHERE project=? AND retired IS NULL AND text IN (SELECT value FROM json_each(?))
+            GROUP BY text""", (project, e.encode([text for text in chosen if text in ids]))))
         if checks:
             _, cases, _ = review_memory.guidance(db, project)
             current = {case["number"] for case in cases}
@@ -722,13 +692,9 @@ def combine_lessons(checks, guidance):
     return list(dict.fromkeys([*ranked[:2], *guidance, *ranked[2:]]))[:3]
 
 
-def source_digest(payload, sources):
-    answer = json.loads(payload["input"][-1]["content"]).get("answer")
-    return e.fingerprint([sources, answer])
-
-
-def matching_review(db, project, root, spec, checks):
-    rows = db.execute("SELECT body FROM reviews WHERE project=? ORDER BY rowid DESC", (project,))
+def matching_review(db, project, inputs, spec, checks):
+    rows = db.execute("""SELECT body FROM reviews
+        WHERE project=? AND json_extract(body,'$.spec.task')=? ORDER BY rowid DESC""", (project, spec["task"]))
     for body, in rows:
         old = json.loads(body)
         if old.get("compacted") or len(old["rounds"]) != 1 or old["rounds"][0]["status"] != "complete":
@@ -745,7 +711,7 @@ def matching_review(db, project, root, spec, checks):
         if saved.get("routing", {}).get("retrieval") == "unavailable":
             continue
         context, _ = active_lessons(db, project, saved, checks)
-        payload, _, _ = e.prepare(root, saved, context)
+        payload, _ = e.prepare(inputs, saved, context)
         item = old["rounds"][0]
         if item["digest"] == e.fingerprint(payload):
             pending = db.execute("SELECT lesson FROM candidates WHERE project=? AND origin=?",
@@ -776,7 +742,8 @@ def active_lessons(db, project, spec, checks):
     for num, text in rows:
         ids.setdefault(text, num)
     pool = sorted(text for text in ids if text.strip() and len(text) <= 600 and not e.sensitive(text))
-    texts = combine_lessons(checks, relevant(spec["task"][:4000], pool))
+    guidance = relevant(spec["task"][:4000], pool, prefer_trigger=spec.get("lesson_prompt") == e.LESSON_VERSION)
+    texts = combine_lessons(checks, guidance)
     ids.update(checks)
     return texts, [ids[text] for text in texts if ids[text] is not None]
 
@@ -864,7 +831,6 @@ def cleanup(db, project, days, *, apply=False):
 
 
 def mark_settled(db, project, record):
-    # Patch only the acknowledged round. Feedback may have arrived during the network call.
     current = record["rounds"][-1]
     status = "complete" if current["status"] == "complete" else "incomplete"
     db.execute("""UPDATE reviews SET body=json_set(body,'$.rounds[#-1].settled',1,'$.rounds[#-1].status',?)
@@ -905,7 +871,6 @@ def recover_round(db, project, row):
 
 
 def recover_settlements(db, project):
-    # Older reviews lack local acknowledgements even when D1 received the charge.
     pending = {(key, n) for key, n in db.execute("""
         SELECT id,json_array_length(body,'$.rounds') FROM reviews
         WHERE project=? AND json_extract(body,'$.rounds[#-1].status') IN ('complete','needs_reconciliation')
@@ -945,32 +910,38 @@ def configure_retention(db, a):
     return dict(automatic=True, days=a.days, scope="local database")
 
 
-def cloud_command(db, project, shared, a):
+def cloud_notes(db, project, shared, a):
     if a.cmd == "publish-note":
         note = json.loads(a.path.read_text(encoding="utf-8-sig"))
         if not isinstance(note, dict) or set(note) != {"summary","evidence","lessons"}:
             raise ValueError("Expected a curated note with summary, evidence and lessons")
-        if not isinstance(note["lessons"], list) or not all(isinstance(v, str) and v.strip() and len(v) <= 1200
-                for v in [note["summary"],note["evidence"],*note["lessons"]]):
+        if not isinstance(note["lessons"], list) or not 1 <= len(note["lessons"]) <= 10 or not all(
+                isinstance(v, str) and v.strip() and len(v) <= 1200 and not private_note(v)
+                for v in [note["summary"],note["evidence"]]):
             raise ValueError("Invalid note text")
+        note["lessons"] = [lesson_text(fields) for fields in note["lessons"]]
         for lesson in note["lessons"]:
             check_observation(db, project, lesson, note["evidence"])
         return cloud.request(shared, "notes/" + e.fingerprint(note)[:16], note)
-    if a.cmd in ("notes", "import-note"):
-        notes = cloud.notes(shared)
-        if a.cmd == "notes":
-            return notes
-        item = next((row for row in notes if row["id"] == a.id and row["confirm"] == a.confirm), None)
-        if not item:
-            raise ValueError("Inspect notes and confirm the full fingerprint")
-        note = item["note"]
-        if cloud.sync_tag(note) or not note["lessons"]:
-            raise ValueError("Use lesson sync for internal records")
-        cloud.record(shared, "note-" + a.id, a.confirm, cloud.decisions(notes))
-        db.execute("BEGIN IMMEDIATE")
-        count = cloud.cache_note(db, project, item)
-        db.commit()
-        return dict(imported=count)
+    notes = cloud.notes(shared)
+    if a.cmd == "notes":
+        return notes
+    item = next((row for row in notes if row["id"] == a.id and row["confirm"] == a.confirm), None)
+    if not item:
+        raise ValueError("Inspect notes and confirm the full fingerprint")
+    note = item["note"]
+    if cloud.sync_tag(note) or not note["lessons"]:
+        raise ValueError("Use lesson sync for internal records")
+    cloud.record(shared, "note-" + a.id, a.confirm, cloud.decisions(notes))
+    db.execute("BEGIN IMMEDIATE")
+    count = cloud.cache_note(db, project, item)
+    db.commit()
+    return dict(imported=count)
+
+
+def cloud_command(db, project, shared, a):
+    if a.cmd in ("notes", "publish-note", "import-note"):
+        return cloud_notes(db, project, shared, a)
     if a.cmd in ("history", "budget", "report"):
         return cloud.request(shared, a.cmd)
     if a.cmd == "export":
@@ -999,22 +970,19 @@ def save_review(db, project, r):
 
 
 def record_lesson(db, project, shared, a, r):
-    if r["rounds"][-1]["status"] != "complete" or not a.evidence.strip() or not a.text.strip():
+    if r["rounds"][-1]["status"] != "complete":
         raise ValueError("Record verification evidence for a completed review")
-    if project.casefold() in a.text.casefold() or "sk-proj-" in a.text:
+    text = lesson_text({key: vars(a)[key] for key in e.LESSON["properties"]})
+    if project.casefold() in text.casefold() or "sk-proj-" in text:
         raise ValueError("Remove private details")
     if shared:
         if a.shared:
             raise ValueError("Cloud lessons belong to one project. Omit --shared.")
-        candidate = propose(db, project, a.text)
-        if "id" not in candidate:
-            return candidate
-        db.commit()
-        return feedback(db, project, candidate["id"], "verified", a.evidence, publish=True)
-    check_observation(db, project, a.text, a.evidence)
+        return _learn_text(db, project, text, a.evidence, publish=True)
+    check_observation(db, project, text, a.evidence)
     number = db.execute("""INSERT INTO lessons(project,shared,origin,text,basis,evidence)
                          VALUES(?,?,?,?,?,?)""",
-                        (project,a.shared,r["id"],a.text,a.basis,a.evidence)).lastrowid
+                        (project,a.shared,r["id"],text,a.basis,a.evidence)).lastrowid
     db.commit()
     return {"lesson": number, "shared": a.shared, "basis": a.basis}
 
@@ -1040,15 +1008,14 @@ def review_spec(a):
     spec["blind"] = getattr(a, "blind", False)
     if hasattr(a, "learning"):
         spec["learning"] = a.learning and not spec["blind"]
-        # Reconstruct pre-upgrade payloads unchanged when resuming paid requests.
         if spec["learning"]:
-            spec["lesson_prompt"] = "decision-v2"
+            spec["lesson_prompt"] = e.LESSON_VERSION
     return spec, review_type
 
 
-def save_preview(db, project, root, r, checks, lessons, prior=None):
+def save_preview(db, project, inputs, r, checks, lessons, prior=None):
     spec = r["spec"]
-    payload, _, reserve = e.prepare(root, spec, lessons, prior)
+    payload, reserve = e.prepare(inputs, spec, lessons, prior)
     digest = e.fingerprint(payload)
     r["rounds"].append(dict(status="pending", digest=digest, reserve=reserve))
     save_review(db, project, r)
@@ -1064,18 +1031,60 @@ def current_checks(db, project, spec):
     return checks
 
 
+def route_preview(db, project, a, r, review_type, allowed, pool):
+    spec = r["spec"]
+    action = spec.get("action")
+    candidates = []
+    if pool is not None:
+        db.commit()
+        candidates, method = a.lesson_ranker.shortlist(a.task, pool, spec["lesson_pool"])
+        db.execute("BEGIN IMMEDIATE")
+        if project_lessons(db, project) != pool:
+            raise LessonRoutingError("Project lessons changed during selection.")
+    try:
+        jev_key = e.typesafe_key()
+    except (OSError, ValueError) as exc:
+        if pool is not None:
+            raise LessonRoutingError("TypeSafe is unavailable. Continue locally.") from exc
+        raise
+    r["routing_attempt"] = dict(status="routing_in_flight", at=datetime.now(timezone.utc).isoformat())
+    save_review(db, project, r)
+    try:
+        decision_data = router.classify(a.task, api_key=jev_key, action=action, lessons=candidates)
+        if pool is not None:
+            index = decision_data.get("lesson_index")
+            decision_data.update(retrieval=method, candidates=len(candidates))
+            if index is not None:
+                spec["selected_lesson"] = e.fingerprint(candidates[index])
+        memory = spec["memory"] or {}
+        risks = () if memory.get("method") == "semantic" else memory.get("categories", ())
+        route = router.review_route(decision_data, review_type, action=action, history=risks,
+                                    allowed_models=allowed)
+    except router.ModelUnavailable as exc:
+        r["spec"] = dict(role=a.cmd, action=action, model=None, routing=decision_data)
+        r["routing_attempt"].update(status="routing_blocked", error=str(exc))
+        save_review(db, project, r)
+        raise
+    except Exception as exc:
+        r["routing_attempt"].update(status="routing_uncertain", error=type(exc).__name__)
+        save_review(db, project, r)
+        if pool is not None:
+            raise LessonRoutingError("Classification failed. Check TypeSafe usage before retrying.") from exc
+        raise
+    spec["routing"] = route
+    spec["model"] = route["reviewer"]
+    r["routing_attempt"]["status"] = "routed"
+    save_review(db, project, r)
+
+
 def create_preview(db, project, root, a):
     spec, review_type = review_spec(a)
     spec["memory"], checks = review_memory.select(db, project, spec)
-    combined = (getattr(a, "lesson_ranker", None) is not None and a.cmd == "develop"
-                and a.approve_jev and spec.get("learning"))
-    candidates = []
-    if combined:
+    pool = None
+    if (getattr(a, "lesson_ranker", None) is not None and a.cmd == "develop"
+            and a.approve_jev and spec.get("learning")):
         pool = project_lessons(db, project)
         spec["lesson_pool"] = e.fingerprint(pool)
-        lessons = list(checks)
-    else:
-        lessons, _ = active_lessons(db, project, spec, checks)
     fresh = spec["blind"] or getattr(a, "fresh", False)
     if a.approve_jev:
         if a.cmd == "finance" and not review_type:
@@ -1086,64 +1095,27 @@ def create_preview(db, project, root, a):
         allowed = jev_models()
         if allowed is not None:
             rules.append(allowed)
-        if combined:
+        if pool is not None:
             rules.extend(["minilm-top3-v1", router.LESSON_MATCH, spec["lesson_pool"]])
         spec["policy"] = e.fingerprint(rules)
+    inputs = e.read_inputs(root, spec)
     if not fresh:
-        match = matching_review(db, project, root, spec, checks)
+        match = matching_review(db, project, inputs, spec, checks)
         if match:
             db.commit()
             return match
+    lessons = list(checks) if pool is not None else active_lessons(db, project, spec, checks)[0]
     r = dict(id=uuid.uuid4().hex[:16], spec=spec, rounds=[], decision_history=[],
              fresh=fresh)
     if a.approve_jev:
-        e.prepare(root, spec, lessons)
-        if combined:
-            db.commit()
-            candidates, method = a.lesson_ranker.shortlist(a.task, pool, spec["lesson_pool"])
-            db.execute("BEGIN IMMEDIATE")
-            if project_lessons(db, project) != pool:
-                raise LessonRoutingError("Project lessons changed during selection.")
-        try:
-            jev_key = e.typesafe_key()
-        except (OSError, ValueError) as exc:
-            if combined:
-                raise LessonRoutingError("TypeSafe is unavailable. Continue locally.") from exc
-            raise
-        r["routing_attempt"] = dict(status="routing_in_flight", at=datetime.now(timezone.utc).isoformat())
-        save_review(db, project, r)  # Commit the attempt before releasing the DB lock for the network call.
-        try:
-            options = {"lessons": candidates} if candidates else {}
-            decision_data = router.classify(a.task, api_key=jev_key, action=action, **options)
-            if combined:
-                index = decision_data.get("lesson_index")
-                decision_data.update(retrieval=method, candidates=len(candidates))
-                if index is not None:
-                    spec["selected_lesson"] = e.fingerprint(candidates[index])
-            memory = spec["memory"] or {}
-            risks = () if memory.get("method") == "semantic" else memory.get("categories", ())
-            route = router.review_route(decision_data, review_type, action=action, history=risks,
-                                        allowed_models=allowed)
-        except router.ModelUnavailable as exc:
-            r["spec"] = dict(role=a.cmd, action=action, model=None, routing=decision_data)
-            r["routing_attempt"].update(status="routing_blocked", error=str(exc))
-            save_review(db, project, r)
-            raise
-        except Exception as exc:
-            r["routing_attempt"].update(status="routing_uncertain", error=type(exc).__name__)
-            save_review(db, project, r)
-            if combined:
-                raise LessonRoutingError("Classification failed. Check TypeSafe usage before retrying.") from exc
-            raise
-        spec["routing"] = route
-        spec["model"] = route["reviewer"]
-        r["routing_attempt"]["status"] = "routed"
-        save_review(db, project, r)
+        e.prepare(inputs, spec, lessons)
+        route_preview(db, project, a, r, review_type, allowed, pool)
         db.execute("BEGIN IMMEDIATE")
+        inputs = e.read_inputs(root, spec)
         checks = current_checks(db, project, spec)
         lessons, _ = active_lessons(db, project, spec, checks)
     spec["max_output_tokens"] = router.MODELS[spec["model"]].max_output_tokens
-    return save_preview(db, project, root, r, checks, lessons)
+    return save_preview(db, project, inputs, r, checks, lessons)
 
 
 class LocalLimit(ValueError):
@@ -1185,6 +1157,21 @@ def budget_report(db, monthly=None, task=None):
                 remaining_usd=max(0, cap - spent - held) / UNIT)
 
 
+def local_history(db, project, a):
+    if a.cmd == "history":
+        return [dict(summary(json.loads(body)), created=stamp) for body, stamp in db.execute(
+            "SELECT body,created FROM reviews WHERE project=? ORDER BY rowid DESC", (project,))]
+    if a.cmd == "lessons":
+        review_memory.guidance(db, project)
+        return [dict(number=num, shared=bool(shared), text=text, basis=basis,
+                     created=created, retired=retired) for num, shared, text, basis, created, retired
+                in db.execute("SELECT id,shared,text,basis,created,retired FROM project_lessons "
+                              "WHERE project=? OR (shared=1 AND retired IS NULL) ORDER BY id DESC", (project,))]
+    result = review_memory.change_lesson(db, project, a)
+    db.commit()
+    return result
+
+
 def operate(db, root, a, transport=None, *, project=None):
     project = project or str(root)
     shared = getattr(a, "cloud", None)
@@ -1203,12 +1190,16 @@ def operate(db, root, a, transport=None, *, project=None):
         return cleanup(db, project, a.days, apply=a.apply)
     if a.cmd == "memory":
         return review_memory.activation(db, project, a)
-    if a.cmd == "activity" and getattr(a, "include_d1", False):
-        if not shared:
+    if a.cmd == "activity":
+        include = getattr(a, "include_d1", False)
+        if include and not shared:
             raise ValueError("Use --cloud PROJECT to read D1")
-        catalog = cloud.catalog(shared)
+        catalog = cloud.catalog(shared) if include else None
         db.execute("BEGIN IMMEDIATE")
-        return dict(memory_activity(db, project), catalog=catalog)
+        report = memory_activity(db, project)
+        if include:
+            report["catalog"] = catalog
+        return report
     if a.cmd == "budget":
         if not shared:
             return budget_report(db, a.monthly_usd, a.task_usd)
@@ -1220,23 +1211,8 @@ def operate(db, root, a, transport=None, *, project=None):
     if shared and a.cmd in (*cloud_only, "history", "show", "respond", "outcomes"):
         return cloud_command(db, project, shared, a)
     db.execute("BEGIN IMMEDIATE")
-
-    if a.cmd == "activity":
-        return memory_activity(db, project)
-    if a.cmd == "history":
-        return [dict(summary(json.loads(body)), created=stamp) for body, stamp in db.execute(
-            "SELECT body,created FROM reviews WHERE project=? ORDER BY rowid DESC", (project,))]
-    if a.cmd == "lessons":
-        review_memory.guidance(db, project)
-        return [dict(number=num, shared=bool(shared), text=text, basis=basis,
-                     created=created, retired=retired) for num, shared, text, basis, created, retired
-                in db.execute("SELECT id,shared,text,basis,created,retired FROM project_lessons "
-                              "WHERE project=? OR (shared=1 AND retired IS NULL) ORDER BY id DESC", (project,))]
-    if a.cmd in ("retire", "restore", "supersede", "forget"):
-        result = review_memory.change_lesson(db, project, a)
-        db.commit()
-        return result
-
+    if a.cmd in ("history", "lessons", "retire", "restore", "supersede", "forget"):
+        return local_history(db, project, a)
     if a.cmd in e.ROLES:
         return create_preview(db, project, root, a)
     return saved_review(db, project, root, a, transport)
@@ -1273,15 +1249,21 @@ def saved_review(db, project, root, a, transport):
         return record_lesson(db, project, shared, a, r)
     if a.cmd not in ("respond", "verify"):
         return execute_review(db, project, root, a, r, transport)
+    return review_decisions(db, project, root, r, a)
+
+
+def review_decisions(db, project, root, r, a):
+    spec, events = r["spec"], r["decision_history"]
     responses = latest(events, include_resolution=False)
-    # Changes are allowed until verification is submitted. Only save a replacement
-    # after validation, so a failed change leaves the previous preview intact.
     if len(r["rounds"]) == 2 and r["rounds"][1]["status"] == "pending":
         r["rounds"].pop()
-    if a.cmd == "respond":
-        if len(r["rounds"]) != 1 or r["rounds"][0]["status"] != "complete":
+    if len(r["rounds"]) != 1 or r["rounds"][0]["status"] != "complete":
+        if a.cmd == "respond":
             raise ValueError("Responses belong to the completed first round")
-        if not 1 <= a.number <= len(r["rounds"][0]["result"]["findings"]) or not a.reason.strip():
+        raise ValueError("Only one verification round is permitted")
+    count = len(r["rounds"][0]["result"]["findings"])
+    if a.cmd == "respond":
+        if not 1 <= a.number <= count or not a.reason.strip():
             raise ValueError("Provide a valid finding and reason")
         if responses.get(str(a.number)) != dict(status=a.status, reason=a.reason):
             events.append(decision(a.number, a.status, a.reason, datetime.now(timezone.utc).isoformat()))
@@ -1289,9 +1271,6 @@ def saved_review(db, project, root, a, transport):
         else:
             db.commit()
         return latest(events)
-    if len(r["rounds"]) != 1 or r["rounds"][0]["status"] != "complete":
-        raise ValueError("Only one verification round is permitted")
-    count = len(r["rounds"][0]["result"]["findings"])
     if not count or len(responses) != count:
         raise ValueError("Respond to all initial findings before verification")
     if any(x["status"] == "disputed" for x in responses.values()):
@@ -1300,7 +1279,7 @@ def saved_review(db, project, root, a, transport):
         raise ValueError("No accepted fixes to verify")
     checks = current_checks(db, project, spec)
     lessons, _ = active_lessons(db, project, spec, checks)
-    return save_preview(db, project, root, r, checks, lessons, verification_input(r, responses))
+    return save_preview(db, project, e.read_inputs(root, spec), r, checks, lessons, verification_input(r, responses))
 
 
 def verification_input(r, responses):
@@ -1313,12 +1292,17 @@ def reserve_request(db, project, a, r, payload, lesson_count):
     spec = r["spec"]
     shared = getattr(a, "cloud", None)
     reserve = current["reserve"]
-    request_digest = e.fingerprint({k: v for k, v in payload.items() if k != "background"})
+    request_digest = current["digest"]
+    if "background" in payload:
+        request_digest = e.fingerprint({k: v for k, v in payload.items() if k != "background"})
     current["request_digest"] = request_digest
-    for previous_id, body in db.execute("SELECT id,body FROM reviews WHERE project=? AND id<>?", (project, r["id"])):
-        if any(old.get("request_digest", old["digest"]) == request_digest and old["status"] in ("in_flight", "needs_reconciliation")
-               for old in json.loads(body)["rounds"]):
-            raise ValueError("Reconcile identical unresolved request " + previous_id)
+    unresolved = db.execute("""SELECT reviews.id FROM reviews, json_each(body, '$.rounds') AS round
+        WHERE project=? AND reviews.id<>?
+        AND json_extract(round.value,'$.status') IN ('in_flight','needs_reconciliation')
+        AND coalesce(json_extract(round.value,'$.request_digest'),json_extract(round.value,'$.digest'))=?
+        LIMIT 1""", (project, r["id"], request_digest)).fetchone()
+    if unresolved:
+        raise ValueError("Reconcile identical unresolved request " + unresolved[0])
     if getattr(a, "delegation", False) and not shared:
         monthly, task, spent, held = local_budget(db)
         if task and reserve > task:
@@ -1340,6 +1324,16 @@ def reserve_request(db, project, a, r, payload, lesson_count):
     save_review(db, project, r)
 
 
+def suggest_lesson(db, project, record, fields):
+    if fields is None or len(record["rounds"]) != 1:
+        return None
+    try:
+        text = lesson_text(fields)
+    except ValueError:
+        return None
+    return text if _queue_candidate(db, project, text, record["id"])["status"] == "proposed" else None
+
+
 def complete_round(db, project, r, response, sources, lesson_ids, responses):
     current = r["rounds"][-1]
     spec = r["spec"]
@@ -1350,16 +1344,10 @@ def complete_round(db, project, r, response, sources, lesson_ids, responses):
     if cost > current["reserve"]:
         raise ValueError("Reconcile charge above reservation")
     accepted = {int(k) for k, v in responses.items() if v["status"] == "accepted"}
-    result = e.parse(response, sources, accepted, spec.get("action"), learning=spec.get("learning"))
+    result, lesson = e.parse(response, sources, accepted, spec.get("action"), learning=spec.get("learning"))
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
-    candidate = None
-    if "learning" in spec:
-        text = result.pop("lesson", None)
-        if (spec["learning"] and isinstance(text, str) and text.strip() and len(text) <= 600
-                and not private_note(text) and len(r["rounds"]) == 1
-                and propose(db, project, text, r["id"])["status"] == "proposed"):
-            candidate = text.strip()
+    candidate = suggest_lesson(db, project, r, lesson)
     for n in dict.fromkeys(result.get("verified", [])):
         r["decision_history"].append(decision(n, "resolved", responses[str(n)]["reason"],
                                datetime.now(timezone.utc).isoformat()))
@@ -1371,52 +1359,78 @@ def complete_round(db, project, r, response, sources, lesson_ids, responses):
     return result, candidate
 
 
+def validate_preview(r, payload, reserve, command):
+    current = r["rounds"][-1]
+    if current["digest"] != e.fingerprint(payload) or current["reserve"] != reserve:
+        if len(r["rounds"]) == 2 and current["status"] == "pending":
+            raise ValueError("Inputs or rates changed. Run verify again and inspect the new preview.")
+        if command == "resume":
+            raise ValueError("Restore the original inputs and rates to resume. Do not submit a new request.")
+        raise ValueError("Inputs or rates changed. Prepare a fresh review.")
+
+
+def validate_approval(a, r):
+    current = r["rounds"][-1]
+    if current["status"] != "pending" or a.confirm != current["digest"]:
+        raise ValueError("Only an unchanged, pending request with matching confirmation can run")
+    if not a.approve_usd.is_finite() or a.approve_usd <= 0:
+        raise ValueError("Invalid approval")
+    limit = int(a.approve_usd * UNIT)
+    if limit != r.setdefault("limit", limit) or sum(x.get("cost", 0) for x in r["rounds"]) + current["reserve"] > limit:
+        raise ValueError("Exceeds or changes the approved total for this review")
+
+
+def poll_review(db, project, r, key):
+    current = r["rounds"][-1]
+    response, error = e.poll(current["response_id"], key)
+    db.execute("BEGIN IMMEDIATE")
+    saved = json.loads(db.execute("SELECT body FROM reviews WHERE id=?", (r["id"],)).fetchone()[0])
+    last = saved["rounds"][-1]
+    if last["status"] != "in_flight" or last["digest"] != current["digest"]:
+        db.commit()
+        return None, dict(summary(saved), result=last.get("result"))
+    current.pop("error", None)
+    if response is None:
+        if error:
+            current["error"] = error
+        if error in ("HTTP 404", "HTTP 410"):
+            current["status"] = "needs_reconciliation"
+        save_review(db, project, r)
+        return None, summary(r) if current["status"] == "needs_reconciliation" else dict(summary(r), resume=r["id"])
+    return response, None
+
+
 def execute_review(db, project, root, a, r, transport):
     shared = getattr(a, "cloud", None)
     spec = r["spec"]
     events = r["decision_history"]
     responses = latest(events, include_resolution=False)
-    prior = verification_input(r, responses) if len(r["rounds"]) == 2 else None
+    inputs = e.read_inputs(root, spec)
     current = r["rounds"][-1]
     saved_input = current.get("resume_input") if a.cmd == "resume" else None
     if saved_input:
-        # Poll the existing job even when guidance has changed. Never reselect or resubmit.
-        payload, sources, _ = e.prepare(root, spec, [], prior)
-        if source_digest(payload, sources) != saved_input["sources"]:
+        if e.fingerprint(inputs) != saved_input["sources"]:
             raise ValueError("Restore the original sources to resume. Do not submit a new request.")
         lesson_ids = saved_input["lesson_ids"]
-        digest, reserve = current["digest"], current["reserve"]
     else:
         checks = current_checks(db, project, spec)
         if a.cmd == "resume" and "lesson_pool" in spec:
-            # Older submissions still have to match the exact original payload below.
             spec = dict(spec, lesson_pool=e.fingerprint(project_lessons(db, project)))
         lessons, lesson_ids = active_lessons(db, project, spec, checks)
-        payload, sources, reserve = e.prepare(root, spec, lessons, prior)
-        digest = e.fingerprint(payload)
-    if current["digest"] != digest or current["reserve"] != reserve:
-        if len(r["rounds"]) == 2 and current["status"] == "pending":
-            raise ValueError("Inputs or rates changed. Run verify again and inspect the new preview.")
-        if a.cmd == "resume":
-            raise ValueError("Restore the original inputs and rates to resume. Do not submit a new request.")
-        raise ValueError("Inputs or rates changed. Prepare a fresh review.")
-    if a.cmd == "payload":
-        return payload
+        prior = verification_input(r, responses) if len(r["rounds"]) == 2 else None
+        payload, reserve = e.prepare(inputs, spec, lessons, prior)
+        validate_preview(r, payload, reserve, a.cmd)
+        if a.cmd == "payload":
+            return payload
     if a.cmd == "resume":
         if current["status"] != "in_flight" or not current.get("response_id"):
             raise ValueError("No pending response ID to retrieve. Check usage before resubmitting.")
         key = e.reviewer_key()
         db.commit()
     else:
-        if current["status"] != "pending" or a.confirm != digest:
-            raise ValueError("Only an unchanged, pending request with matching confirmation can run")
-        if not a.approve_usd.is_finite() or a.approve_usd <= 0:
-            raise ValueError("Invalid approval")
-        limit = int(a.approve_usd * UNIT)
-        if limit != r.setdefault("limit", limit) or sum(x.get("cost", 0) for x in r["rounds"]) + reserve > limit:
-            raise ValueError("Exceeds or changes the approved total for this review")
+        validate_approval(a, r)
         if len(r["rounds"]) == 1 and not r.get("fresh"):
-            match = matching_review(db, project, root, spec, checks)
+            match = matching_review(db, project, inputs, spec, checks)
             if match:
                 db.commit()
                 return match
@@ -1429,29 +1443,17 @@ def execute_review(db, project, root, a, r, transport):
                 if not spec.get("background") or not response.get("id"):
                     raise ValueError("Missing background response ID")
                 current["response_id"] = response["id"]
-                current["resume_input"] = dict(sources=source_digest(payload, sources), lesson_ids=lesson_ids)
+                current["resume_input"] = dict(sources=e.fingerprint(inputs), lesson_ids=lesson_ids)
                 save_review(db, project, r)
         if current.get("response_id"):
-            response, error = e.poll(current["response_id"], key)
-            db.execute("BEGIN IMMEDIATE")
-            saved = json.loads(db.execute("SELECT body FROM reviews WHERE id=?", (r["id"],)).fetchone()[0])
-            last = saved["rounds"][-1]
-            if last["status"] != "in_flight" or last["digest"] != digest:
-                db.commit()
-                return dict(summary(saved), result=last.get("result"))
-            current.pop("error", None)
-            if response is None:
-                if error:
-                    current["error"] = error
-                if error in ("HTTP 404", "HTTP 410"):
-                    current["status"] = "needs_reconciliation"
-                save_review(db, project, r)
-                return summary(r) if current["status"] == "needs_reconciliation" else dict(summary(r), resume=r["id"])
-        result, candidate = complete_round(db, project, r, response, sources, lesson_ids, responses)
+            response, pending = poll_review(db, project, r, key)
+            if pending is not None:
+                return pending
+        result, candidate = complete_round(db, project, r, response, inputs.sources, lesson_ids, responses)
     except Exception as exc:
         current.update(status="needs_reconciliation", error=type(exc).__name__)
         save_review(db, project, r)
-        if shared and current.get("response_id") and 0 < current.get("cost", 0) <= reserve:
+        if shared and current.get("response_id") and 0 < current.get("cost", 0) <= current["reserve"]:
             try:
                 settle_review(db, shared, r)
             except (OSError, ValueError) as err:
@@ -1488,7 +1490,7 @@ def estimate(root, task, files, output_tokens=1000, action="investigate"):
         raise ValueError("Use paths relative to the project")
     spec = dict(role="develop", files=files, task=task, action=action, model=router.DEFAULT_MODEL,
                 max_output_tokens=output_tokens, background=True, learning=False)
-    payload, _, _ = e.prepare(root, spec, [])
+    payload, _ = e.prepare(e.read_inputs(root, spec), spec, [])
     inputs = (len(e.encode(payload).encode()) + 3) // 4
     return dict(input_tokens=inputs, output_tokens=output_tokens,
                 assumptions="Approximate uncached development prompt at 4 UTF-8 bytes per token. "
@@ -1511,6 +1513,9 @@ def route_task(task, model, action, review_type, approve_jev, input_tokens, outp
 
 def main():
     a = cli()
+    if a.cmd == "activity-summary":
+        print(json.dumps(activity_summary(), indent=2))
+        return
     if a.cmd == "key":
         e.store_key(a.provider)
         return
@@ -1519,7 +1524,7 @@ def main():
         if a.cloud or a.mcp_project:
             raise ValueError("Use infertrim setup --project-id NAME and add --cloud only for D1")
         connect(a.project.resolve(strict=True), a.project_id, a.memory, local=a.local,
-                cloud=a.use_d1, allow_jev=a.allow_jev, update=a.update)
+                cloud=a.use_d1, allow_jev=a.allow_jev, jev_lessons=a.jev_lessons, update=a.update)
         return
     if a.cmd == "estimate":
         print(json.dumps(estimate(a.project.resolve(strict=True), a.task, a.files, a.output_tokens, a.action), indent=2))
@@ -1544,11 +1549,11 @@ def main():
             recover_settlements(db, a.cloud)
         result = operate(db, a.project.resolve(strict=True), a)
         if a.cmd == "activity" and a.vault:
-            print(json.dumps({"snapshot": write_snapshot(result, a.vault)}))
+            print(json.dumps({"snapshot": obsidian.write_snapshot(result, a.vault)}))
             return
         if a.cmd == "activity" and a.markdown:
             sys.stdout.reconfigure(encoding="utf-8")
-            print(activity_markdown(result))
+            print(obsidian.activity_markdown(result))
         else:
             print(json.dumps(result, ensure_ascii=not sys.stdout.isatty(), indent=2))
     finally:
