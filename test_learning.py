@@ -569,6 +569,29 @@ class Learning(unittest.TestCase):
         self.assertEqual(review_hooks._project(roots, local / "src"), (local, binding))
         self.assertEqual(review_hooks._project(roots, linked.resolve() / "other"), (None, None))
 
+    def test_hook_status_keeps_only_the_latest_outcome_per_project_and_event(self):
+        roots = {self.root.resolve(): ("example", self.project, self.root, True)}
+        event = dict(cwd=str(self.root), session_id="private-session", hook_event_name="UserPromptSubmit",
+                     prompt="Check collector cache invalidation")
+
+        def status():
+            return review.memory_activity(self.db, self.project)["hooks"]
+
+        with patch.object(cloud, "request", return_value=[dict(text=self.lesson)]):
+            self.assertIn(self.lesson, str(review_hooks.dispatch(roots, event)))
+            self.assertEqual(status()["UserPromptSubmit"]["lessons"], 1)
+            self.assertEqual(review_hooks.dispatch(roots, event), {})
+        row = status()["UserPromptSubmit"]
+        self.assertEqual(row, dict(last_utc=row["last_utc"], status="ok", lessons=0))
+        with patch.object(cloud, "request", side_effect=OSError("private error")):
+            review_hooks.dispatch(roots, event)
+        self.assertEqual(status()["UserPromptSubmit"]["status"], "offline")
+        self.assertEqual(review_hooks.dispatch(roots, dict(event, prompt=None)), {})
+        self.assertEqual(status()["UserPromptSubmit"]["status"], "error")
+        review_hooks.dispatch(roots, dict(event, hook_event_name="Stop"))
+        self.assertEqual(set(status()), {"UserPromptSubmit", "Stop"})
+        self.assertEqual(review.memory_activity(self.db, "cloud:other")["hooks"], {})
+
     def test_independent_review_reminder(self):
         app = self.root / "app"
         app.mkdir()
@@ -596,6 +619,7 @@ class Learning(unittest.TestCase):
         reminder = send()["hookSpecificOutput"]
         self.assertEqual(reminder["hookEventName"], "PostToolUse")
         self.assertIn("independent review", reminder["additionalContext"])
+        self.assertEqual(review.memory_activity(self.db, self.project)["hooks"]["PostToolUse"]["status"], "ok")
         self.assertEqual(send(), {})
         git("restore", "--staged", "private.py")
         self.assertEqual(send(session="docs"), {})

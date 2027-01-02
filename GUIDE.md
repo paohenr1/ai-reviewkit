@@ -508,6 +508,14 @@ Linked Git worktrees share the registration for the same project subdirectory.
 Review reminders inspect the active worktree's changes. A cloud registration
 uses the local cache of the corresponding project.
 
+Check `hooks` in `history(view="memory")` or the JSON from
+`python review.py --cloud billing activity` with your project ID. Each hook
+keeps only its latest local UTC time, status and number of lessons returned.
+`ok` includes silent runs. `offline` means shared guidance was unavailable.
+`error` means the handler failed. A missing entry means no event was recorded
+for that project. Manual hook calls count too. Events that never reach the
+listener or cannot open the local database leave no record.
+
 The reminder hooks are user-wide. Codex sends prompts, matching tool inputs and
 results, and final messages to the local listener, including in unregistered
 folders. It checks the working directory before opening project memory.

@@ -215,6 +215,9 @@ def db_open(home=None, *, maintain=True):
           token TEXT PRIMARY KEY, project TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
         CREATE TABLE IF NOT EXISTS memory_events(
           project TEXT, kind TEXT, lesson_id INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS hook_status(
+          project TEXT, event TEXT, last_utc TEXT DEFAULT CURRENT_TIMESTAMP, status TEXT, lessons INTEGER,
+          PRIMARY KEY(project,event));
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS recall_results(
           project TEXT, lookup TEXT, lesson_id INTEGER, outcome TEXT,
@@ -476,7 +479,10 @@ def memory_activity(db, project):
         count(DISTINCT coalesce(json_extract(body,'$.rounds[0].response_id'), id))
         FROM reviews WHERE project=? AND json_extract(body,'$.rounds[0].status')='complete'
         AND datetime(json_extract(body,'$.rounds[0].started'))>=? GROUP BY 1""", (project, since)))
-    return dict(project=project, as_of_utc=now, active=active, retired=inactive, pending=pending,
+    hooks = {event: dict(last_utc=stamp, status=status, lessons=count)
+             for event, stamp, status, count in db.execute(
+                 "SELECT event,last_utc,status,lessons FROM hook_status WHERE project=?", (project,))}
+    return dict(project=project, as_of_utc=now, active=active, retired=inactive, pending=pending, hooks=hooks,
                 completed_by_role=completed,
                 week=dict(proposed=proposed, verified=verified, rejected=rejected, recalls=recalls,
                           retired=retired, inclusions=sum(uses.values()), useful_learned_rules=useful_rules, **totals),
