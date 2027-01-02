@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "infertrim"
-version = "0.7.0"
+version = "0.8.0"
 description = "MCP server for coding agents. Estimate costs, route tasks to models and reuse verified lessons."
 requires-python = ">=3.10"
 license = "MIT"
