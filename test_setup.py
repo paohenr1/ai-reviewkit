@@ -59,6 +59,25 @@ class SetupTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             setup_codex.connect(self.root, None, False, local=True, cloud=True)
 
+    def test_cloud_memory_sync_requires_both_options(self):
+        for memory, cloud in ((True, False), (False, True), (True, True)):
+            setup_codex.connect(self.root, "infertrim", memory, cloud=cloud, update=bool(self.servers))
+            args = self.servers["infertrim"]["transport"]["args"]
+            self.assertEqual("--sync-lessons" in args, memory and cloud)
+
+    def test_windows_registration_keeps_name_and_requires_explicit_sync_update(self):
+        setup_codex.connect(self.root, "demo", True, cloud=True)
+        server = self.servers.pop("infertrim-demo")
+        server["name"] = "demo"
+        self.servers["demo"] = server
+        server["transport"]["args"].remove("--sync-lessons")
+        with self.assertRaisesRegex(ValueError, "--update"):
+            setup_codex.connect(self.root, "demo", True, cloud=True)
+        setup_codex.connect(self.root, "demo", False, cloud=True, jev_lessons=True, update=True)
+        self.assertEqual(list(self.servers), ["demo"])
+        args = self.servers["demo"]["transport"]["args"]
+        self.assertTrue({"--memory", "--sync-lessons", "--allow-jev", "--jev-lessons"} <= set(args))
+
     def test_update_preserves_custom_registration(self):
         setup_codex.connect(self.root, None, False)
         server = self.servers["infertrim-sample-app"]
@@ -66,6 +85,12 @@ class SetupTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Preserving custom"):
             setup_codex.connect(self.root, None, True, update=True)
         self.assertEqual(self.servers["infertrim-sample-app"], server)
+
+    def test_default_name_cannot_replace_an_unrelated_server(self):
+        self.servers["infertrim"] = dict(name="infertrim", transport=dict(command="other"))
+        with self.assertRaisesRegex(ValueError, "another registration"):
+            setup_codex.connect(self.root, "infertrim", False, update=True)
+        self.assertEqual(self.servers["infertrim"]["transport"]["command"], "other")
 
     def test_reject_unsafe_project(self):
         for root, project in ((Path.home(), "demo"), (self.root, "../other")):

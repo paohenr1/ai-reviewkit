@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Python = 'python',
-    [ValidatePattern('^[a-z0-9-]{1,64}$')][string]$ProjectId = 'infertrim',
+    [string]$ProjectId = 'infertrim',
     [string]$ProjectRoot = $PSScriptRoot,
     [switch]$Hooks,
     [switch]$Cloud,
@@ -42,28 +42,12 @@ try {
     }
     if ($SkipCodex) { return }
 
-    $servers = & codex mcp list --json
-    if ($LASTEXITCODE) { throw 'Could not read Codex settings.' }
-    $existing = $servers | ConvertFrom-Json | Where-Object { $_.name -eq $ProjectId }
-    $server = Join-Path $PSScriptRoot 'review_mcp.py'
-    if ($existing) {
-        if ($existing.transport.args -notcontains $server -or $existing.transport.args -notcontains $ProjectRoot) {
-            throw "The name $ProjectId is already in use. Choose a different -ProjectId."
-        }
-        if ($existing.transport.args -contains '--allow-development' -or ($Memory -and $existing.transport.args -notcontains '--memory') -or $JevLessons -or ($Cloud -and $existing.transport.args -notcontains '--cloud')) {
-            throw "Existing connection unchanged. Update the registered server arguments directly."
-        }
-        Write-Output "Kept the existing $ProjectId connection and its settings."
-    } else {
-        $options = @('-B', $server, '--root', $ProjectRoot, '--project-id', $ProjectId)
-        if ($Cloud) { $options += '--cloud' }
-        if ($Cloud -and ($Memory -or $JevLessons)) { $options += '--sync-lessons' }
-        if ($Memory -or $JevLessons) { $options += '--memory' }
-        if ($JevLessons) { $options += @('--allow-jev', '--jev-lessons') }
-        & codex mcp add $ProjectId -- $runtime @options
-        if ($LASTEXITCODE) { throw 'Codex registration failed.' }
-        Write-Output "Registered $ProjectId. Start a new Codex session to load it."
-    }
+    $options = @('--project', $ProjectRoot, 'setup', '--project-id', $ProjectId)
+    if ($Cloud) { $options += '--cloud' }
+    if ($Memory) { $options += '--memory' }
+    if ($JevLessons) { $options += '--jev-lessons' }
+    & $runtime -B review.py @options
+    if ($LASTEXITCODE) { throw 'Codex registration failed.' }
     if ($Hooks) {
         & $runtime -B review_hooks.py --install
         if ($LASTEXITCODE) { throw 'Hook installation failed.' }

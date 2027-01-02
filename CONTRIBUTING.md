@@ -38,7 +38,7 @@ local history. Pulling code does not refresh a running MCP process.
    `git pull --ff-only origin main`. Reload affected services only when
    their code or settings changed. Verify the running project's identity.
 
-For optional cloud sync, use the same project ID for each checkout of a project and `--cloud --memory --sync-lessons`.
+For [shared lessons](GUIDE.md#share-verified-lessons-across-projects), use the same project ID on each device.
 The Worker enforces one D1 budget for all cloud connections. Enroll each device once in D1. Keep device tokens private.
 After upgrading, use `history(view="sync")` to retry verified uploads.
 Check `history(view="budget")` and verify that `recall` reports `scope=bank`
@@ -103,6 +103,7 @@ After changing the MCP version in `pyproject.toml`, regenerate the Windows pins 
 ## Where to make a change
 
 - [review.py](review.py) dispatches commands in `operate`. Start with `create_preview` for routing, `reserve_request` for holds and `complete_round` for usage and lesson capture.
+- [obsidian.py](obsidian.py) formats activity reports and protects edited vault notes.
 - [review_memory.py](review_memory.py) handles local case imports and collection checks. [memory_preview.py](memory_preview.py) previews documents using the cases already loaded by the caller.
 - [infertrim_router.py](infertrim_router.py) owns model selection, Jev requests and token rates. Keep rates aligned with [worker/worker.ts](worker/worker.ts). Run the [Worker tests](worker/README.md#test-locally) to check every model against the Python catalog and verify that a pricing mismatch leaves the budget unchanged.
   When changing a model or score, verify the exact model ID and evaluation settings against the [published comparisons](RESEARCH.md#published-model-comparisons). Update the table, capability entry and `CATALOG_VERSION` together.

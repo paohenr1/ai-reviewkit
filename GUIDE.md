@@ -97,8 +97,15 @@ delegation, paid routing and local lessons. TypeSafe receives the task
 and can charge for routing even if the OpenAI reservation fails.
 An explicit model bypasses Jev. Without Jev or a model, Sol is the default.
 Use `--cloud` instead of `--local` for an existing [D1 budget](worker/README.md).
+In the source checkout, **combining cloud and memory during setup shares verified lessons** across
+projects on that deployment. Selected text can reach other projects’ models.
+Use `--memory` alone for local memory or `--cloud` alone for shared spending.
+The checkout’s `setup --jev-lessons` enables memory and sends selected lessons to TypeSafe for paid routing.
 
 ### Keys and reports
+
+From the checkout, `python review.py activity-summary` reads seven days of local lesson counts by project.
+It requires an existing history database and makes no changes or network requests.
 
 `infertrim key openai` and `infertrim key typesafe` replace the respective
 plaintext file in your private InferTrim home (`~/.infertrim` by default,
@@ -155,9 +162,13 @@ Set-Location infertrim
 ./install.ps1
 ```
 
-The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `infertrim`. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. To use your own project instead, run `./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks` from the InferTrim checkout. Choose your own directory and project ID. Local reminders work without an API key.
+The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `infertrim` by default. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. To use your own project instead, run `./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks` from the InferTrim checkout. Choose your own directory and project ID. Local reminders work without an API key.
 
 Use `./install.ps1 -SkipCodex` for tests without registration. To register a shared project, first follow the [shared ledger setup](worker/README.md), then run `./install.ps1 -ProjectId sample -Cloud` with your authorized project name. Cloud connections use the D1 budget automatically. Use the same project ID across devices for the same project. Choose a distinct ID for each different project.
+Adding `-Memory`, `-Hooks` or `-JevLessons` to `-Cloud` also enables shared lessons.
+Existing connections keep their names. To change options, run the checkout’s
+`.venv/Scripts/python.exe -B review.py --project PATH setup --project-id ID --update`
+with all desired setup flags.
 
 ### Keep computers in sync
 
@@ -1150,8 +1161,14 @@ Start MCP with `--cloud --project-id sample` to use the matching shared project.
 
 ### Share verified lessons across projects
 
-Use `--cloud --memory --sync-lessons` with the same authorized project ID on
-each device. A device with bank access reads active verified lessons and
+Use the same authorized project ID on both devices.
+
+- **Source checkout.** Run `python review.py --project PATH setup --project-id sample --cloud --memory` from the checkout. Replace `PATH` and `sample` with your project folder and ID. To update a registration, add `--update` and repeat all flags you want to keep.
+- **PyPI 0.6.0 or manual MCP configuration.** Include `--cloud --memory --sync-lessons` in the server arguments. The 0.6.0 Python setup command omits `--sync-lessons`.
+
+Restart the client and check that `recall` reports `scope=bank`.
+
+A device with bank access reads active verified lessons and
 approved notes across all projects automatically. Recall and delegation
 match the task locally by relevance. The bank request sends no
 task or files. Only verified lesson text and restore status travel across projects. Write

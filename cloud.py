@@ -85,6 +85,12 @@ def bank_number(text):
     return 2**52 + int(engine.fingerprint(text)[:13], 16)
 
 
+def lesson_scope(db, namespace, sync, *, refresh=False):
+    if not sync or not namespace.startswith("cloud:"):
+        return "local"
+    return "bank" if load_bank(db, namespace.removeprefix("cloud:"), refresh=refresh) else "offline"
+
+
 def load_bank(db, project, *, refresh=False):
     """One connection, one snapshot. Offline, omit guidance whose state cannot be checked."""
     if db.execute("SELECT 1 FROM sqlite_temp_master WHERE name='bank'").fetchone():
