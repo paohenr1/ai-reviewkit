@@ -241,7 +241,7 @@ class Learning(unittest.TestCase):
         origins = [review._queue_candidate(self.db, self.project, f"Check input {n}.")["id"]
                    for n in range(4)]
         self.db.execute("UPDATE candidates SET expires=datetime('now','+1 day')")
-        event = dict(session_id="s", hook_event_name="PostToolUse", tool_name="mcp__example__history")
+        event = dict(session_id="s", hook_event_name="PostToolUse", tool_name="mcp__infertrim__history")
         for expected in (origins[:3], origins[3:], []):
             response = review_hooks.handle(self.db, self.project, event)
             context = response.get("hookSpecificOutput", {}).get("additionalContext", "")
@@ -667,7 +667,7 @@ class Learning(unittest.TestCase):
         origin = self.propose()["id"]
         def send(kind, **fields):
             return str(review_hooks.handle(self.db, self.project, dict(session_id="s", hook_event_name=kind, **fields)))
-        args = dict(tool_name="mcp__example__delegate")
+        args = dict(tool_name="mcp__infertrim__delegate")
         self.assertIn(origin, send("PostToolUse", **args))
         self.assertNotIn(origin, send("PostToolUse", **args))
         self.verify()
@@ -691,7 +691,7 @@ class Learning(unittest.TestCase):
         self.assertEqual(review.memory_activity(self.db, self.project)["week"]["recalls"], 1)
         self.assertNotIn("private-code", " ".join(self.db.iterdump()))
 
-    def test_linked_worktree_uses_only_the_registered_subdirectory(self):
+    def test_linked_worktree_uses_trusted_subdirectory(self):
         repo, linked = self.root / "repo", self.root / "linked"
         subprocess.run(["git", "init", str(repo)], capture_output=True, check=True)
         subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
@@ -700,14 +700,16 @@ class Learning(unittest.TestCase):
                        capture_output=True, check=True)
         for root in (repo, linked):
             (root / "app").mkdir()
-        binding = ("example", self.project, self.root, False)
-        roots = {(repo / "app").resolve(): binding}
-        local = (linked / "app").resolve()
-        self.assertEqual(review_hooks._project(roots, local / "src"), (local, binding))
-        self.assertEqual(review_hooks._project(roots, linked.resolve() / "other"), (None, None))
+        from setup_codex import workspace
+        (self.root / "config.toml").write_text(f"[projects.'{(repo / 'app').resolve()}']\ntrust_level='trusted'\n")
+        expected = workspace(repo / "app", self.root)[1]
+        self.assertEqual(workspace(linked / "app", self.root), ((linked / "app").resolve(), expected))
+        with self.assertRaises(ValueError):
+            workspace(linked, self.root)
 
     def test_hook_status_keeps_only_the_latest_outcome_per_project_and_event(self):
-        roots = {self.root.resolve(): ("example", self.project, self.root, True)}
+        self.enterContext(patch.object(review_hooks, "_project", return_value=(
+            self.root.resolve(), ("infertrim", self.project, self.root, True))))
         event = dict(cwd=str(self.root), session_id="private-session", hook_event_name="UserPromptSubmit",
                      prompt="Check collector cache invalidation")
 
@@ -715,31 +717,32 @@ class Learning(unittest.TestCase):
             return review.memory_activity(self.db, self.project)["hooks"]
 
         with patch.object(cloud, "request", return_value=[dict(text=self.lesson)]):
-            self.assertIn(self.lesson, str(review_hooks.dispatch(roots, event)))
+            self.assertIn(self.lesson, str(review_hooks.dispatch(event)))
             self.assertEqual(status()["UserPromptSubmit"]["lessons"], 1)
-            self.assertEqual(review_hooks.dispatch(roots, event), {})
+            self.assertEqual(review_hooks.dispatch(event), {})
         row = status()["UserPromptSubmit"]
         self.assertEqual(row, dict(last_utc=row["last_utc"], status="ok", lessons=0))
         with patch.object(cloud, "request", side_effect=OSError("private error")):
-            review_hooks.dispatch(roots, event)
+            review_hooks.dispatch(event)
         self.assertEqual(status()["UserPromptSubmit"]["status"], "offline")
-        self.assertEqual(review_hooks.dispatch(roots, dict(event, prompt=None)), {})
+        self.assertEqual(review_hooks.dispatch(dict(event, prompt=None)), {})
         self.assertEqual(status()["UserPromptSubmit"]["status"], "error")
-        review_hooks.dispatch(roots, dict(event, hook_event_name="Stop"))
+        review_hooks.dispatch(dict(event, hook_event_name="Stop"))
         self.assertEqual(set(status()), {"UserPromptSubmit", "Stop"})
         self.assertEqual(review.memory_activity(self.db, "cloud:other")["hooks"], {})
 
     def test_independent_review_reminder(self):
         app = self.root / "app"
         app.mkdir()
-        roots = {app.resolve(): ("example", self.project, self.root, False)}
+        self.enterContext(patch.object(review_hooks, "_project", return_value=(
+            app.resolve(), ("infertrim", self.project, self.root, False))))
 
         def git(*args):
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
                             *args], cwd=app, capture_output=True, check=True)
 
         def send(tool="Bash", response="12 passed in 0.23s", session="one", command="pytest"):
-            return review_hooks.dispatch(roots, dict(cwd=str(app), session_id=session, hook_event_name="PostToolUse",
+            return review_hooks.dispatch(dict(cwd=str(app), session_id=session, hook_event_name="PostToolUse",
                                          tool_name=tool, tool_input={"command": command}, tool_response=response))
 
         git("init")
@@ -763,15 +766,15 @@ class Learning(unittest.TestCase):
         git("add", "private.py")
 
         done = {"structuredContent": {"role": "code", "status": "complete"}}
-        send("mcp__example__delegate", done, "reviewed")
+        send("mcp__infertrim__delegate", done, "reviewed")
         self.assertEqual(send(session="reviewed"), {})
-        review_hooks.dispatch(roots, dict(cwd=str(app), session_id="reviewed",
+        review_hooks.dispatch(dict(cwd=str(app), session_id="reviewed",
                                          hook_event_name="UserPromptSubmit", prompt="Go"))
         self.assertIn("independent review", str(send(session="reviewed")))
         send("mcp__unrelated__delegate", done, "other")
-        send("mcp__example__history", done, "other")
-        send("mcp__example__delegate", {"role": "develop", "status": "complete"}, "other")
-        send("mcp__example__delegate", {"status": "handoff"}, "other")
+        send("mcp__infertrim__history", done, "other")
+        send("mcp__infertrim__delegate", {"role": "develop", "status": "complete"}, "other")
+        send("mcp__infertrim__delegate", {"status": "handoff"}, "other")
         self.assertIn("independent review", str(send(session="other")))
         self.assertNotIn("private.py", " ".join(self.db.iterdump()))
 
@@ -840,20 +843,22 @@ class Learning(unittest.TestCase):
         other = self.root / "weather"
         other.mkdir()
         script = Path(review_hooks.__file__)
-        def registration(name, root, flags):
-            args = ["-B", str(script.with_name("review_mcp.py")), "--memory", "--project-id", name,
-                    "--root", str(root), *flags]
-            return f'[mcp_servers.{name}]\ncommand="python"\nargs={json.dumps(args)}\n'
         settings = self.root / "config.toml"
-        settings.write_text(registration("books", app, []), encoding="utf8")
+        settings.write_text(f"""[mcp_servers.infertrim]
+command="python"
+args=["--trusted","--memory","--cloud"]
+[projects.'{app.resolve()}']
+trust_level="trusted"
+[projects.'{other.resolve()}']
+trust_level="trusted"
+""", encoding="utf8")
+        (self.root / "infertrim-history.json").write_text(json.dumps({str(other.resolve()): "example",
+                                                                      str(app.resolve()): "books"}))
         path = self.root / "hooks.json"
         original = {"hooks": [{"type": "command", "command": "echo unrelated"}]}
         path.write_text(json.dumps({"hooks": {"Stop": [original]}}))
         env = dict(os.environ, CODEX_HOME=str(self.root), INFERTRIM_HOME=str(self.root))
-        scoped = other / ".codex"
-        scoped.mkdir()
-        (scoped / "config.toml").write_text(registration("example", other, ["--cloud"]), encoding="utf8")
-        cmd = [sys.executable, "-I", "-B", str(script), "--install", "--include-root", str(other)]
+        cmd = [sys.executable, "-I", "-B", str(script), "--install"]
         subprocess.check_output(cmd, env=env)
         before = settings.read_bytes(), path.read_bytes()
         subprocess.check_output(cmd, env=env)
@@ -862,7 +867,7 @@ class Learning(unittest.TestCase):
         self.assertEqual(hooks["Stop"][0], original)
         self.assertEqual(set(hooks), {"UserPromptSubmit", "Stop", "PostToolUse"})
         number = self.verify()["lesson"]
-        origin = review._queue_candidate(self.db, "mcp:books", "Check cache invalidation on changed prices.")["id"]
+        origin = review._queue_candidate(self.db, "cloud:books", "Check cache invalidation on changed prices.")["id"]
         server = tomllib.loads(settings.read_text(encoding="utf8"))["mcp_servers"]["infertrim-hooks"]
         nested = other / "separate"
         (nested / ".git").mkdir(parents=True)
@@ -882,13 +887,13 @@ class Learning(unittest.TestCase):
                     return json.loads(result.content[0].text)
                 for folder in (nested, self.root):
                     self.assertEqual(await send("UserPromptSubmit", folder, prompt="debug cache invalidation"), {})
-                for tool in ("example", "books"):
+                for tool in ("example", "infertrim"):
                     msg = await send("PostToolUse", app, tool_name=f"mcp__{tool}__delegate",
                                      tool_input={}, tool_response={})
-                    self.assertEqual(origin in str(msg), tool == "books")
-                    if tool == "books":
-                        self.assertIn("mcp__books__history", str(msg))
-                        self.assertIn("mcp__books__feedback", str(msg))
+                    self.assertEqual(origin in str(msg), tool == "infertrim")
+                    if tool == "infertrim":
+                        self.assertIn("mcp__infertrim__history", str(msg))
+                        self.assertIn("mcp__infertrim__feedback", str(msg))
                 self.assertEqual(await send("PostToolUse", app, tool_name="Bash",
                                             tool_input={"command": "pytest"}, tool_response="2 passed in 0.1s"), {})
                 self.assertEqual(await send("Stop", other, last_assistant_message="Root cause fixed"), {})
@@ -904,6 +909,3 @@ class Learning(unittest.TestCase):
                 self.assertEqual(review.memory_activity(self.db, self.project)["week"]["useful"], 1)
         asyncio.run(exercise())
         self.assertEqual(path.read_bytes(), before[1])
-        with settings.open("a", encoding="utf8") as f:
-            f.write(registration("conflict", app, []))
-        self.assertIsNone(review_hooks.projects(tomllib.loads(settings.read_text(encoding="utf8")))[app.resolve()])

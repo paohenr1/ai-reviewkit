@@ -1064,6 +1064,13 @@ class ReviewTest(unittest.TestCase):
                 review.e.charge("astra", response, cache=True)
 
     def test_private_paths(self):
+        nested = self.root / "nested"
+        nested.mkdir()
+        (nested / "file.py").write_text("value = 1")
+        self.command("code", "nested/file.py", "--task", "example")
+        (nested / ".git").mkdir()
+        with self.assertRaises(ValueError):
+            self.command("code", "nested/file.py", "--task", "example")
         (self.root / ".env").write_text("test")
         with self.assertRaises(ValueError):
             self.command("code", ".env", "--task","example")

@@ -10,31 +10,15 @@ InferTrim can remember a project decision, show it again when a similar question
 
 A proposed lesson stays out of recall until you supply supporting evidence. The caller is responsible for checking the evidence. The plugin does not independently verify a factual claim.
 
-## Choose one setup
+## Build the companion
 
-Use Codex CLI and Python 3.14 on Windows. Run the commands from this folder. Keep the marketplace folder in place while the plugin is installed.
-
-### Existing InferTrim users
-
-Keep existing connections, project permissions, spending limits and global hooks. This package adds two skills and registers no additional servers or hooks.
+Use the [one-time Codex setup](GUIDE.md) for the server and optional hooks.
+The companion adds two skills and shares that connection across trusted
+workspaces. Build it in a new directory and keep it in place while installed.
 
 ```powershell
 python -B build_plugin.py ./local-market
 ```
-
-If you already have a built marketplace, skip the build command. Continue with installation below.
-
-### Fresh computer
-
-Clone the repository into a permanent folder and open PowerShell there. Install the pinned dependencies in a virtual environment. This step needs access to the Python package index. Replace the example paths with existing project folders. Each ID must start with a lowercase letter and contain only lowercase letters, digits and hyphens (64 characters maximum). Include all projects in one build.
-
-```powershell
-python -m venv .venv
-./.venv/Scripts/python.exe -m pip install -r requirements.txt
-./.venv/Scripts/python.exe -B build_plugin.py ./local-market --project books C:/work/books --project weather C:/work/weather
-```
-
-This build registers one local server per project and one listener with three hooks. It needs no API key. Paid execution, cloud synchronization and paid routing are disabled. Keep the source folder and Python environment in place. The generated marketplace uses absolute paths specific to this machine. Do not distribute it.
 
 ## Install
 
@@ -43,7 +27,8 @@ codex plugin marketplace add ./local-market
 codex plugin add infertrim@infertrim-local
 ```
 
-Start a fresh Codex session. For fresh installations, review the three plugin entries in Settings > Hooks. Hooks receive events across the user account locally. The listener checks the registered folder before opening memory. Parent directories and nested repositories are outside the registration. Review the project and its files before allowing access. The server can read supported files within its root.
+Start a fresh Codex session. Review any new global hooks in Settings > Hooks.
+The listener checks workspace trust before opening memory.
 
 Try the get-started skill and ask for the memory report. The infertrim-delegate skill guides investigations, reviews and feedback. A free preview estimates a reservation. It does not return a paid model's opinion.
 
@@ -54,4 +39,4 @@ codex plugin remove infertrim@infertrim-local
 codex plugin marketplace remove infertrim-local
 ```
 
-This preserves the separate InferTrim ledger and any pre-existing servers. To update, rebuild in a new empty directory and install from that directory. Keep project IDs stable to retain project history. For a clean installation check run `python -B check_plugin.py` with the MCP dependencies installed. It uses a disposable Codex profile and may trigger the CLI's normal background service checks.
+This preserves the separate InferTrim ledger and any pre-existing servers. To update, rebuild in a new empty directory and install from that directory. For a clean installation check run `python -B check_plugin.py` with the MCP dependencies installed. It uses a disposable Codex profile and may trigger the CLI's normal background service checks.

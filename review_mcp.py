@@ -281,8 +281,9 @@ class InferTrimServer(FastMCP):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(prog="infertrim mcp", description=__doc__, allow_abbrev=False)
-    parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--project-id", required=True)
+    parser.add_argument("--trusted", action="store_true", help="Use the trusted Codex launch directory")
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--project-id")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--local", action="store_true", help="Allow paid delegation under the local MCP budget")
     mode.add_argument("--cloud", action="store_true", help="Enable delegation under the D1 budget and share project history")
@@ -293,7 +294,15 @@ if __name__ == "__main__":
     parser.add_argument("--jev-lessons", action="store_true",
                         help="Route development through Jev and allow sending up to three project lessons to TypeSafe")
     args = parser.parse_args()
-    if not args.root.is_dir() or not args.project_id.strip():
+    if args.trusted:
+        from setup_codex import workspace
+        if args.root or args.project_id:
+            parser.error("Trusted mode derives the project automatically")
+        try:
+            args.root, args.project_id = workspace(Path.cwd())
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+    if not args.root or not args.root.is_dir() or not args.project_id or not args.project_id.strip():
         parser.error("Choose an existing project directory and a nonempty project ID")
     if args.memory and sys.platform == "win32":
         from memory_semantic import preload_before_stdio

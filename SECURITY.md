@@ -19,7 +19,7 @@ These commands store plaintext credentials under your InferTrim home. Protect
 that folder and exclude it from repositories and shared drives. See [key
 precedence](GUIDE.md#keys-and-reports). Restart existing clients after changing
 their configuration. Paid delegation grants an agent access to the configured
-budget and selected files inside the registered project.
+budget and selected files inside the trusted project.
 
 ## What leaves your device
 
@@ -31,11 +31,11 @@ budget and selected files inside the registered project.
 | OpenAI submission | Sends the selected context, task, instructions and any included lessons or checks. MCP development tasks default to background processing with temporary provider storage. Set `background=false` to opt out of background processing. |
 | TypeSafe routing | Sends your task and a routing question to TypeSafe. For development, the question includes the action and model rates. Optional lesson selection also sends candidate guidance. Avoid pasting sensitive code into the task. |
 | Shared Worker | Stores accounting records and project history in D1. Findings can quote source material. Lesson verification includes an evidence summary. Devices with bank access can retrieve verified guidance across projects. |
-| Codex hooks | A user-level listener receives events even outside registered projects. It checks the working directory locally before reading memory. Review the [hook scope](GUIDE.md#optional-codex-reminders) before enabling it. |
+| Codex hooks | A user-level listener receives events even outside trusted projects. It checks the working directory locally before reading memory. Review the [hook scope](GUIDE.md#optional-codex-reminders) before enabling it. |
 
 ## Keep project data private
 
-1. Register only trusted project roots. Inspect selected files for secrets and
+1. Review which folders you trust in Codex. Inspect selected files for secrets and
    personal information. Treat model output and recalled text as suggestions
    that need verification before use.
 2. Keep provider keys, device tokens, SQLite databases, generated plugin

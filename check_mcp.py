@@ -30,6 +30,14 @@ async def check_route(root, state):
     with patch.dict(os.environ, INFERTRIM_HOME=str(state)), patch.object(
             review.e, "typesafe_key", return_value="fake"), patch.object(
             review.router, "classify", return_value={"scope":"bounded", "confidence":0.44}) as classify:
+        from urllib.error import HTTPError
+        config = state / "device.json"
+        config.write_text(json.dumps(dict(origin="https://example.invalid", token="fixture")))
+        with patch.object(review.cloud, "CONFIG", config), patch("urllib.request.build_opener") as opener:
+            opener.return_value.open.side_effect = HTTPError("", 403, "Denied", {}, None)
+            offline = review_mcp.InferTrimServer(root, "new", shared=True, memory=True, sync_lessons=True)
+            assert offline.route("Check inputs", model="sol")["alias"] == "sol"
+            assert offline.recall("Check inputs")["scope"] == "offline"
         server = review_mcp.InferTrimServer(root, "shared", shared=True, memory=True, allow_jev=True)
         args = dict(role="code", files=["example.py"], task="Trace interactions",
                     approve_jev=True, review_type="financial")

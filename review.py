@@ -32,8 +32,7 @@ def cli():
     estimate_cmd.add_argument("files", nargs="+", help="Explicit project-relative files")
     estimate_cmd.add_argument("--output-tokens", type=int, default=1000, help="Assumed output (default 1000)")
     estimate_cmd.add_argument("--action", choices=router.ACTIONS, default="investigate")
-    setup = sub.add_parser("setup", allow_abbrev=False, help="Connect this project to Codex (offline by default)")
-    setup.add_argument("--project-id")
+    setup = sub.add_parser("setup", allow_abbrev=False, help="Connect trusted Codex workspaces (offline by default)")
     setup.add_argument("--memory", action="store_true", help="Enable lessons. With --cloud, sync verified guidance through D1")
     mode = setup.add_mutually_exclusive_group()
     mode.add_argument("--local", action="store_true", help="Allow paid delegation against the local MCP budget")
@@ -126,7 +125,7 @@ def cli():
 
   infertrim estimate "Check totals" app.py   Compare model costs offline
   infertrim route --task "Check totals"     Show the default or selected model
-  infertrim setup                           Connect Codex in this directory
+  infertrim setup                           Connect trusted Codex workspaces
   infertrim key openai                      Save a dedicated key
   infertrim budget                          Show local MCP limits and spending
   infertrim usage                           Compare development spending with Sol
@@ -1523,8 +1522,8 @@ def main():
     if a.cmd == "setup":
         from setup_codex import connect
         if a.cloud or a.mcp_project:
-            raise ValueError("Use infertrim setup --project-id NAME and add --cloud only for D1")
-        connect(a.project.resolve(strict=True), a.project_id, a.memory, local=a.local,
+            raise ValueError("Use infertrim setup and add --cloud only for D1")
+        connect(a.memory, local=a.local,
                 cloud=a.use_d1, allow_jev=a.allow_jev, jev_lessons=a.jev_lessons, update=a.update)
         return
     if a.cmd == "estimate":

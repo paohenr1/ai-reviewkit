@@ -8,6 +8,8 @@ import tempfile
 from unittest.mock import patch
 
 from build_plugin import build
+import review_hooks
+from setup_codex import connect
 
 
 def check(folder):
@@ -25,9 +27,16 @@ def check(folder):
     (books / "prices.py").write_text("cents = 125")
     other = folder / "weather"
     other.mkdir()
-    with patch.dict(os.environ, INFERTRIM_HOME=env["INFERTRIM_HOME"], CODEX_HOME=str(home)):
-        build(market, [("book-shop", books), ("weather", other)])
-    companion = build(folder / "companion", [])
+    (other / "forecast.py").write_text("rain = True")
+    config = home / "config.toml"
+    config.write_text("".join(f"[projects.{json.dumps(str(root))}]\ntrust_level='trusted'\n" for root in (books, other)))
+    with patch.dict(os.environ, CODEX_HOME=str(home)):
+        connect(True)
+        review_hooks.install(home, review_hooks.read_config(home))
+    with config.open("a") as f:
+        for name in ("infertrim", "infertrim-hooks"):
+            f.write(f"\n[mcp_servers.{name}.env]\nCODEX_HOME={json.dumps(str(home))}\nINFERTRIM_HOME={json.dumps(env['INFERTRIM_HOME'])}\n")
+    companion = build(market)
     assert not (companion / "mcp.json").exists() and not (companion / "hooks").exists()
 
     def plugin(*args):
@@ -57,9 +66,9 @@ def check(folder):
              capabilities=dict(experimentalApi=True))
         call("initialized")
         status = call("mcpServerStatus/list")
-        servers = {s["name"]:s["tools"] for s in status["data"] if s.get("pluginId")=="infertrim@infertrim-local"}
-        assert set(servers) == {"weather","book-shop","infertrim-hooks"}, list(servers)
-        assert set(servers["book-shop"]) == {"inspect","delegate","route","history","feedback","learn","recall"}
+        servers = {s["name"]:s["tools"] for s in status["data"]}
+        assert {"infertrim","infertrim-hooks"} <= set(servers), list(servers)
+        assert set(servers["infertrim"]) == {"inspect","delegate","route","history","feedback","learn","recall"}
         hooks = call("hooks/list")["data"][0]["hooks"]
         assert sorted(h["eventName"] for h in hooks if h.get("server")=="infertrim-hooks") == ["postToolUse","stop","userPromptSubmit"]
         skills = {s["name"] for s in call("skills/list")["data"][0]["skills"]}
@@ -72,28 +81,29 @@ def check(folder):
             return json.loads(result["content"][0]["text"])
         task = "Check invoice rounding for fractional cents"
         rule = "When rounding invoices, sum fractional cents first to prevent cumulative drift."
-        assert tool("book-shop","inspect",task=task,files=["prices.py"])["api_requests"] == 0
-        assert tool("book-shop","delegate",task=task,files=["prices.py"])["status"] == "handoff"
-        item = tool("book-shop","learn",lesson=dict(when="rounding invoices", action="sum fractional cents first",
+        assert tool("infertrim","inspect",task=task,files=["prices.py"])["api_requests"] == 0
+        assert tool("infertrim","delegate",task=task,files=["prices.py"])["status"] == "handoff"
+        item = tool("infertrim","learn",lesson=dict(when="rounding invoices", action="sum fractional cents first",
                                                   prevents="cumulative drift"))
-        assert not tool("book-shop","recall",task=task)["lessons"]
-        tool("book-shop","feedback",id=item["id"],outcome="verified",verification="Fixture: two half cents rounded together yield one cent.")
-        assert not tool("weather","recall",task=task)["lessons"]
+        assert not tool("infertrim","recall",task=task)["lessons"]
+        tool("infertrim","feedback",id=item["id"],outcome="verified",verification="Fixture: two half cents rounded together yield one cent.")
+        first = thread
+        thread = call("thread/start", cwd=str(other), ephemeral=True)["thread"]["id"]
+        call("mcpServerStatus/list", threadId=thread)
+        assert tool("infertrim","inspect",task=task,files=["forecast.py"])["api_requests"] == 0
+        assert not tool("infertrim","recall",task=task)["lessons"]
+        thread = first
         event = dict(cwd=str(books),hook_event_name="UserPromptSubmit",session_id="trial",prompt=task)
         msg = tool("infertrim-hooks","notice",event=event)
         assert rule in msg["hookSpecificOutput"]["additionalContext"]
-        hit = tool("book-shop","recall",task=task)
+        hit = tool("infertrim","recall",task=task)
         assert hit["lessons"] == [rule]
-        tool("book-shop","feedback",id=hit["lookup"],lesson_number=hit["lesson_numbers"][0],outcome="useful")
-        assert tool("book-shop","history",view="memory")["week"]["useful_learned_rules"] == 1
+        tool("infertrim","feedback",id=hit["lookup"],lesson_number=hit["lesson_numbers"][0],outcome="useful")
+        assert tool("infertrim","history",view="memory")["week"]["useful_learned_rules"] == 1
         print("Passed: discovery, free preview, spending disabled, verified learning, isolation, reminder and rating")
     finally:
         proc.stdin.close()
         proc.wait(timeout=15)
-    plugin("remove","infertrim@infertrim-local")
-    plugin("marketplace","remove","infertrim-local")
-    plugin("marketplace","add",str(companion.parent))
-    plugin("add","infertrim@infertrim-local")
     cached = list((home / "plugins/cache/infertrim-local/infertrim").glob("*/skills/*/SKILL.md"))
     assert len(cached) == 2
     assert not (cached[0].parents[2] / "mcp.json").exists()

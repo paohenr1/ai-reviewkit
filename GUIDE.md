@@ -28,16 +28,12 @@ InferTrim release from PyPI.
 uv run --no-project https://raw.githubusercontent.com/paohenr1/infertrim/main/install.py
 ```
 
-The installer adds two commands to your uv tools and registers a **global**
-Codex MCP server rooted at this folder. Other Codex sessions can access that
-server. Use a trusted project directory. Start a new session and ask Codex
-to use InferTrim's `route` tool to estimate a task. Delegation returns
-`handoff` until you configure a budget. Hooks, cloud sync, Jev and memory
-stay off. Append `--memory` during setup to enable local memory.
+The installer adds two commands to your uv tools and connects Codex once.
+The global `infertrim` server uses the current trusted workspace. Start a
+new session and ask for an offline estimate. Delegation returns `handoff`
+until you configure a budget. Append `--memory` to enable local memory.
 
-For a folder called `Sample App`, the server name is `infertrim-sample-app`.
-Check it with `codex mcp list`. Rerunning setup preserves an identical connection.
-Use `--project-id another-app` for a different folder with the same name.
+Check the connection with `codex mcp list`.
 To change an existing setup registration, use `infertrim setup --update`
 with all desired flags. Omitted flags turn off. Inspect custom registrations
 with `codex mcp get SERVER_NAME` before changing them manually.
@@ -51,12 +47,12 @@ uv tool install infertrim
 If the shell cannot find `infertrim`, run `uv tool update-shell` and reopen
 the terminal. Use `infertrim` in place of `python review.py` and
 `infertrim-mcp` in place of `python -B review_mcp.py`. Examples with
-relative paths require the checkout. To add another project, run
-`infertrim setup` in its folder. For hooks and cloud configuration,
+relative paths require the checkout. Open another trusted project in Codex
+to use the same connection. For hooks and cloud configuration,
 follow the checkout instructions below.
 
-See [upgrade instructions](#upgrade-shared-memory). To uninstall, remove each
-connection with `codex mcp remove SERVER_NAME`, then run
+See [upgrade instructions](#upgrade-shared-memory). To uninstall, remove the global
+connection with `codex mcp remove infertrim`, then run
 `uv tool uninstall infertrim`. Your local history stays on disk.
 
 ## Local delegation and spending
@@ -69,8 +65,8 @@ earlier version with uv, run `uv tool upgrade infertrim`.
 2. Set a local budget. For example, `infertrim budget --monthly-usd 10 --task-usd 2`
    allows up to $10 in estimated OpenAI charges per UTC calendar month, with
    a $2 reservation ceiling per delegation. Pick limits you can afford.
-3. In a trusted folder, run `infertrim setup --local`. For a project already
-   registered by setup, run `infertrim setup --update --local` instead.
+3. In a trusted folder, run `infertrim setup --local`. For an existing
+   connection, run `infertrim setup --update --local` instead.
    For another MCP client, add `--local` to its server arguments.
 4. Start a new session. Ask the agent to use InferTrim to inspect a task first.
    Review the selected files. A request to delegate can send them to OpenAI.
@@ -162,13 +158,10 @@ Set-Location infertrim
 ./install.ps1
 ```
 
-The installer creates a local Python environment, installs pinned dependencies, runs offline checks and registers a stdio server named `infertrim` by default. Start a new Codex session and look for the `delegate` tool. The server can read supported files in the checkout. Keep sensitive files outside that directory. To use your own project instead, run `./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks` from the InferTrim checkout. Choose your own directory and project ID. Local reminders work without an API key.
-
-Use `./install.ps1 -SkipCodex` for tests without registration. To register a shared project, first follow the [shared ledger setup](worker/README.md), then run `./install.ps1 -ProjectId sample -Cloud` with your authorized project name. Cloud connections use the D1 budget automatically. Use the same project ID across devices for the same project. Choose a distinct ID for each different project.
-Adding `-Memory`, `-Hooks` or `-JevLessons` to `-Cloud` also enables shared lessons.
-Existing connections keep their names. To change options, run the checkout’s
-`.venv/Scripts/python.exe -B review.py --project PATH setup --project-id ID --update`
-with all desired setup flags.
+The installer creates a local Python environment, installs pinned dependencies,
+runs offline checks and connects Codex. Use `./install.ps1 -Memory -Hooks` to
+enable local reminders or `-SkipCodex` for checks alone. For D1, follow the
+[shared ledger setup](worker/README.md) and add `-Cloud`. Start a fresh session.
 
 ### Keep computers in sync
 
@@ -492,10 +485,10 @@ Byte counts measure the change in stored JSON, not space returned to the OS.
 ### Optional Codex reminders
 
 Install the optional listener once per Codex user. For example, after the
-Windows installation, register a local project with memory enabled.
+Windows installation, enable memory and hooks together.
 
 ```powershell
-./install.ps1 -ProjectRoot C:\work\bookstore -ProjectId bookstore -Memory -Hooks
+./install.ps1 -Memory -Hooks
 ```
 
 For an existing connection, run the following with the Python environment
@@ -505,27 +498,20 @@ that has InferTrim installed.
 python -B review_hooks.py --install
 ```
 
-If a server is scoped to a checkout's `.codex/config.toml`, include that
-registration with `--include-root C:\work\bookstore` during hook installation.
-The listener reads only the matching root and also discovers user-level
-InferTrim registrations. Keep one listener. A user-level hook receives
-events from all workspaces and filters them locally before reading memory.
-
 Restart Codex and review the three user hooks under Settings > Hooks.
 [Codex requires trust](https://developers.openai.com/codex/hooks/) for each
 definition. Repeating setup preserves existing entries. If upgrading from
 project command hooks, remove just the old InferTrim entries once the new
 listener is verified. Disable individual hooks in Settings > Hooks to keep only the events you want.
 
-The listener reads enabled local InferTrim registrations in the user
-`config.toml` on startup. Each needs an absolute path to this checkout's
-`review_mcp.py`, an absolute `--root`, a unique `--project-id` and
-`--memory`. For a wrapper, pass `--adapter /absolute/path/to/launcher.py`
-at installation. Add another project with its own root and ID and restart
-Codex. The hook definitions stay the same. Ambiguous roots are skipped.
-Linked Git worktrees share the registration for the same project subdirectory.
-Review reminders inspect the active worktree's changes. A cloud registration
-uses the local cache of the corresponding project.
+The listener and server use the same Codex trust settings. The nearest
+trusted project defines the file root. An untrusted folder or a nested
+repository without its own trust blocks inheritance. Linked worktrees
+share the main checkout's history for the same relative folder and read
+files from the active checkout. New private history IDs use a hash of the
+canonical folder path. Moving the checkout can start a new history.
+For older histories, `infertrim-history.json` in the Codex home maps
+original absolute paths to their prior IDs. It grants no access.
 
 Check `hooks` in `history(view="memory")` or the JSON from
 `python review.py --cloud billing activity` with your project ID. Each hook
@@ -536,7 +522,7 @@ for that project. Manual hook calls count too. Events that never reach the
 listener or cannot open the local database leave no record.
 
 The reminder hooks are user-wide. Codex sends prompts, matching tool inputs and
-results, and final messages to the local listener, including in unregistered
+results, and final messages to the local listener, including in untrusted
 folders. It checks the working directory before opening project memory.
 No hook event is sent to a provider or stored as a transcript. The listener
 requires a connected MCP server. If unavailable, Codex can continue without
@@ -551,7 +537,7 @@ reminders.
   and pytest summaries. Ambiguous output is ignored. A reminder cannot
   create or verify a lesson.
 - After a recognized test pass, the agent gets one nonblocking reminder per
-  prompt to consider an independent InferTrim review if the registered Git
+  prompt to consider an independent InferTrim review if the trusted Git
   root has at least 20 changed lines or two changed files. The count uses
   staged and unstaged changes against HEAD, excluding binary files, Markdown,
   plain text, reStructuredText and common lockfiles. Stage new files to count
@@ -1177,11 +1163,10 @@ Start MCP with `--cloud --project-id sample` to use the matching shared project.
 
 ### Share verified lessons across projects
 
-Use the same authorized project ID on both devices.
-
-- **PyPI 0.7.0 or later.** In the project folder, run `infertrim setup --project-id sample --cloud --memory`. Replace `sample` with the authorized project ID. For an existing connection, add `--update` and repeat all flags you want to keep.
-- **Source checkout.** Run `python review.py --project PATH setup --project-id sample --cloud --memory` from the checkout. Replace `PATH` and `sample` with your project folder and ID. To update a registration, add `--update` and repeat all flags you want to keep.
-- **PyPI 0.6.0 or manual MCP configuration.** Include `--cloud --memory --sync-lessons` in the server arguments. The 0.6.0 Python setup command omits `--sync-lessons`.
+From the updated checkout, run `python review.py setup --cloud --memory`
+once per device after configuring the Worker. To change an existing connection,
+add `--update` and repeat the flags you want to keep. Devices with different
+checkout paths can share verified guidance while retaining separate histories.
 
 Restart the client and check that `recall` reports `scope=bank`.
 
