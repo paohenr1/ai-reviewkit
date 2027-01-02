@@ -160,7 +160,7 @@ class InferTrimServer(FastMCP):
         Select relative files. Default action investigate. Never writes edits. Can spend
         configured funds. On handoff continue locally without asking the user or retrying.
         Development defaults to temporary OpenAI background storage. Set background=false to opt out.
-        Source caching defaults on. Set cache=false to avoid cache write charges.
+        Prompt caching is automatic. Repeated sources can incur cache write charges.
         If resume is returned, use history(view="resume", id=resume) instead of resubmitting.
         Only use feedback for evidence already observed. Omit model for Jev when enabled or Sol otherwise."""
         if not (self.shared or self.local):

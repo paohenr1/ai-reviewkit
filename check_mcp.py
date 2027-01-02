@@ -153,7 +153,7 @@ async def check_jev_lessons(root, state):
             lesson, empty = schema["properties"]["lesson"]["anyOf"]
             assert set(lesson["required"]) == {"when", "action", "prevents", "exception"}
             assert empty == {"type": "null"}
-            assert json.loads(send.call_args.args[0]["input"][-1]["content"])["lessons"] == ["A"]
+            assert json.loads(send.call_args.args[0]["input"][1]["content"])["lessons"] == ["A"]
             assert (await server.call_tool("delegate",args))[1]["reused"]
             await server.call_tool("feedback", dict(id=result["id"], outcome="accepted"))
             report = (await server.call_tool("history", {"view":"usage"}))[1]
@@ -170,7 +170,7 @@ async def check_jev_lessons(root, state):
             result = (await server.call_tool("delegate",args))[1]
             assert result["routing"]["retrieval"] == "unavailable"
             assert json.loads(post.call_args.args[0].data)["state"] == "Fix the sum"
-            assert json.loads(send.call_args.args[0]["input"][-1]["content"])["lessons"] == []
+            assert json.loads(send.call_args.args[0]["input"][1]["content"])["lessons"] == []
             assert (await server.call_tool("delegate",args))[1]["status"] == "handoff"
             assert post.call_count == 3 and send.call_count == 2
             await server.call_tool("feedback", dict(id=result["id"], outcome="reworked"))
@@ -266,7 +266,7 @@ async def check_execution(root, state):
         with patch.object(review.cloud, "request", side_effect=AssertionError("Unexpected cloud call")), patch.object(
                 review.e, "send", return_value=malformed) as local_send:
             local_result = (await local.call_tool("delegate", args))[1]
-            assert local_result["cache"]
+            assert not local_result["cache"]
             assert local_result["spent_usd"] == .003
             assert local_result["candidate"] is None and local_result["result"]["edits"] == proposal["edits"]
             assert not (await local.call_tool("history", dict(view="memory")))[1]["pending"]
@@ -519,7 +519,7 @@ async def check(base):
         assert not preview.isError and preview.structuredContent["api_requests"] == 0
         request = await demo.call_tool("inspect", {"id": preview.structuredContent["id"]})
         inputs = request.structuredContent["input"]
-        assert "110 million" in json.loads(inputs[1]["content"][0]["text"])["sources"]["source-1"]
+        assert "110 million" in json.loads(inputs[1]["content"])["sources"]["source-1"]
         assert "20%" in json.loads(inputs[2]["content"])["answer"]["answer_text"]
     print("Passed: delegation, feedback, budget handoff, finance example, shared history, matching payload, changed input, project isolation, simulated Jev and CLI handoff")
 
