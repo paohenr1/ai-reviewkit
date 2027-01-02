@@ -57,16 +57,15 @@ class Learning(unittest.TestCase):
         self.db = review.db_open()
         self.addCleanup(self.db.close)
 
-    def test_device_summary_separates_projects_and_excludes_old_or_empty_recall(self):
+    def test_device_summary_combines_workspaces_and_excludes_old_or_empty_recall(self):
         self.db.executescript("""
             INSERT INTO memory_events(project,kind,lesson_id) VALUES ('a','included',1), ('b','recall',NULL);
             INSERT INTO memory_events(project,kind,created) VALUES ('a','recall',datetime('now','-8 days'));
             INSERT INTO recall_results(project,lookup,lesson_id,outcome)
                 VALUES ('a','x',1,'useful'),('b','y',0,NULL),('c','z',2,NULL);
         """)
-        rows = review.activity_summary()
-        self.assertEqual([(r["project"], r["inclusions"], r["recalls"], r["useful"], r["unrated"])
-                          for r in rows], [("a",1,0,1,0), ("b",0,1,0,0), ("c",0,0,0,1)])
+        self.assertEqual(review.activity_summary(), dict(proposed=0, rejected=0, recalls=1,
+                         inclusions=1, useful=1, ignored=0, missed=0, unrated=1))
 
     def test_upgrade_keeps_sources_retirements_and_queued_proof(self):
         self.db.executescript("""
@@ -852,8 +851,9 @@ trust_level="trusted"
 [projects.'{other.resolve()}']
 trust_level="trusted"
 """, encoding="utf8")
-        (self.root / "infertrim-history.json").write_text(json.dumps({str(other.resolve()): "example",
-                                                                      str(app.resolve()): "books"}))
+        from setup_codex import workspace
+        self.project = "cloud:" + workspace(other, self.root)[1]
+        books = "cloud:" + workspace(app, self.root)[1]
         path = self.root / "hooks.json"
         original = {"hooks": [{"type": "command", "command": "echo unrelated"}]}
         path.write_text(json.dumps({"hooks": {"Stop": [original]}}))
@@ -867,7 +867,7 @@ trust_level="trusted"
         self.assertEqual(hooks["Stop"][0], original)
         self.assertEqual(set(hooks), {"UserPromptSubmit", "Stop", "PostToolUse"})
         number = self.verify()["lesson"]
-        origin = review._queue_candidate(self.db, "cloud:books", "Check cache invalidation on changed prices.")["id"]
+        origin = review._queue_candidate(self.db, books, "Check cache invalidation on changed prices.")["id"]
         server = tomllib.loads(settings.read_text(encoding="utf8"))["mcp_servers"]["infertrim-hooks"]
         nested = other / "separate"
         (nested / ".git").mkdir(parents=True)

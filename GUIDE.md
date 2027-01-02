@@ -100,7 +100,7 @@ Use `--memory` alone for local memory or `--cloud` alone for shared spending.
 
 ### Keys and reports
 
-`infertrim activity-summary` (0.7.0 or later) reads seven days of local lesson counts by project.
+`infertrim activity-summary` combines seven days of lesson activity on this device.
 It requires an existing history database and makes no changes or network requests.
 
 `infertrim key openai` and `infertrim key typesafe` replace the respective
@@ -510,8 +510,8 @@ repository without its own trust blocks inheritance. Linked worktrees
 share the main checkout's history for the same relative folder and read
 files from the active checkout. New private history IDs use a hash of the
 canonical folder path. Moving the checkout can start a new history.
-For older histories, `infertrim-history.json` in the Codex home maps
-original absolute paths to their prior IDs. It grants no access.
+Trusted mode no longer reads manual history mappings. Older named histories
+stay separate. This does not change the shared lesson bank or spending limits.
 
 Check `hooks` in `history(view="memory")` or the JSON from
 `python review.py --cloud billing activity` with your project ID. Each hook
@@ -814,11 +814,14 @@ grants are required. Catalog entries describe the source, so an inactive or
 locally retired check can still appear there. Reading the catalog does not
 activate lessons. Refresh it on demand for each cloud project.
 
-To refresh the local project note automatically, set `INFERTRIM_VAULT` on
-the memory-enabled MCP server to a private folder. Start a new session.
+For automatic updates, set `INFERTRIM_VAULT` on the memory-enabled MCP server
+to a private folder. Start a new session. With shared memory, every workspace
+refreshes one **InferTrim Lessons.md** file containing only verified lesson text.
+Private evidence and pending items stay out of that note. If the bank is
+offline, the last snapshot stays intact. Local-only memory uses separate notes.
 Startup, completed requests, feedback and `history(view="memory")` refresh
-the note. This makes no additional model or cloud calls. After CLI changes,
-refresh with the activity command or the memory history view. A pre-existing
+the note. This makes no additional model calls. After CLI changes,
+refresh with the memory history view. A pre-existing
 or edited note blocks replacement. Move it aside to resume updates.
 Keep annotations in separate notes. Markdown is never read into model prompts.
 
