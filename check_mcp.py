@@ -488,7 +488,7 @@ async def check(base):
         assert luna.structuredContent["model"] == "luna" and luna.structuredContent["api_requests"] == 0
         assert (await first.call_tool("inspect", {**args, "approve_jev": True})).isError
         assert (await first.call_tool("delegate", {**args, "mode": "economy"})).isError
-        dev = dict(role="develop", task="Fix the sum", files=["example.py"], cache=True)
+        dev = dict(role="develop", task="Fix the sum", files=["example.py"])
         assert (await first.call_tool("inspect", dev)).structuredContent["action"] == "investigate"
         for action in ("investigate", "design", "implement"):
             draft = await first.call_tool("inspect", {**dev, "action": action})
@@ -496,10 +496,8 @@ async def check(base):
             request = await first.call_tool("inspect", {"id":draft.structuredContent["id"]})
             assert request.structuredContent["text"]["format"]["name"] == "proposal"
             assert json.loads(request.structuredContent["input"][-1]["content"])["action"] == action
-        cached = await first.call_tool("inspect", args)
-        assert not (await first.call_tool("inspect", {**args, "cache": False})).structuredContent["cache"]
-        body = await first.call_tool("inspect", {"id":cached.structuredContent["id"]})
-        assert body.structuredContent["input"][1]["content"][0]["prompt_cache_breakpoint"]["mode"] == "explicit"
+        for tool in (await first.list_tools()).tools:
+            assert "cache" not in tool.inputSchema["properties"]
     async with connect(b, "sample", state) as second:
         history = await second.call_tool("history", {})
         assert record["id"] in str(history.content)
@@ -523,7 +521,7 @@ async def check(base):
         inputs = request.structuredContent["input"]
         assert "110 million" in json.loads(inputs[1]["content"][0]["text"])["sources"]["source-1"]
         assert "20%" in json.loads(inputs[2]["content"])["answer"]["answer_text"]
-    print("Passed: delegation, feedback, budget handoff, finance example, shared history, matching payload, changed input, project isolation, cache prefix, simulated Jev and CLI handoff")
+    print("Passed: delegation, feedback, budget handoff, finance example, shared history, matching payload, changed input, project isolation, simulated Jev and CLI handoff")
 
 
 if __name__ == "__main__":

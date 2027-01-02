@@ -132,7 +132,7 @@ class InferTrimServer(FastMCP):
         self.check_jev(approve_jev)
         return review.route_task(task, model, action, review_type, approve_jev, input_tokens, output_tokens)
 
-    def prepare(self, task, files, role, action, answer, model, approve_jev, review_type, cache, fresh, blind, background):
+    def prepare(self, task, files, role, action, answer, model, approve_jev, review_type, fresh, blind, background):
         if not task.strip() or not files:
             raise ValueError("Supply a question and at least one source")
         if role == "develop" and action is None:
@@ -147,13 +147,13 @@ class InferTrimServer(FastMCP):
             raise ValueError("Choose a model from " + ", ".join(router.MODELS))
         self.check_jev(approve_jev)
         return self.execute(role, action=action, task=task, files=files, answer=answer, model=model,
-                       review_type=review_type, approve_jev=approve_jev, cache=cache,
+                       review_type=review_type, approve_jev=approve_jev,
                        background=role == "develop" if background is None else background,
                        fresh=fresh, blind=blind, learning=self.memory, lesson_ranker=self.ranker if self.jev_lessons else None)
 
     def delegate(self, task: str, files: list[str], role: Role = "develop", action: Action | None = None,
                  answer: str | None = None, model: str | None = None,
-                 review_type: ReviewType | None = None, cache: bool = True,
+                 review_type: ReviewType | None = None,
                  background: bool | None = None) -> dict[str, Any]:
         """Request analysis, design, proposed edits or an independent review.
         Use only when requested by the developer or covered by a standing instruction.
@@ -172,7 +172,7 @@ class InferTrimServer(FastMCP):
                     return dict(status="handoff", reason="No local funds available. Check infertrim budget")
         try:
             draft = self.prepare(task, files, role, action, answer, model, self.allow_jev and model is None,
-                            review_type, cache, False, False, background)
+                            review_type, False, False, background)
             if draft.get("reused"):
                 return draft
             approval = Decimal(str(draft["pending_reserve_usd"] if self.local else cloud.request(self.project, "budget")["limit_usd"]))
@@ -188,14 +188,14 @@ class InferTrimServer(FastMCP):
     def inspect(self, task: str = "", files: list[str] | None = None, role: Role = "develop",
                 action: Action | None = None, answer: str | None = None, model: str | None = None,
                 review_type: ReviewType | None = None,
-                approve_jev: bool = False, cache: bool = True, fresh: bool = False,
+                approve_jev: bool = False, fresh: bool = False,
                 blind: bool = False, background: bool | None = None, id: str | None = None) -> dict[str, Any]:
         """Preview a task without OpenAI execution, or pass just id to inspect its payload.
         Set approve_jev for paid routing or choose a model. Blind excludes memory and reuse."""
         if id:
             return self.execute("payload", id=id)
         return self.prepare(task, files, role, action, answer, model, approve_jev,
-                       review_type, cache, fresh, blind, background)
+                       review_type, fresh, blind, background)
 
     def learn(self, lesson: Lesson, verification: str | None = None) -> dict[str, Any]:
         if not self.memory:

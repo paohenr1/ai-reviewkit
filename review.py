@@ -62,8 +62,6 @@ def cli():
         s.add_argument("files", nargs="+", help="Explicit files relative to the project root")
         s.add_argument("--background", action=argparse.BooleanOptionalAction, default=role == "develop",
                        help="Allow temporary provider storage for resumable requests (default for develop)")
-        s.add_argument("--cache", action=argparse.BooleanOptionalAction, default=True,
-                       help="Cache the stable source prefix by default. Writes can cost extra.")
         s.add_argument("--blind", action="store_true", help="Omit historical context and bypass review reuse")
         s.add_argument("--fresh", action="store_true", help="Bypass completed first-round results")
         if role == "develop":
@@ -704,8 +702,6 @@ def matching_review(db, project, inputs, spec, checks):
             continue
         if saved.get("blind") or saved.get("memory") != spec.get("memory") or saved.get("learning") != spec.get("learning"):
             continue
-        if bool(saved.get("cache")) != spec["cache"]:
-            continue
         if "policy" not in spec and spec["model"] != saved["model"]:
             continue
         if saved.get("routing", {}).get("retrieval") == "unavailable":
@@ -807,7 +803,7 @@ def cleanup(db, project, days, *, apply=False):
             record = json.loads(body)
             item, = record["rounds"]
             if item["status"] == "pending":
-                if set(item) != {"status","digest","reserve"} or "routing_attempt" in record:
+                if set(item) - {"prefix", "request_digest"} != {"status","digest","reserve"} or "routing_attempt" in record:
                     continue
                 report["previews"] += 1
                 if apply:
@@ -1002,9 +998,6 @@ def review_spec(a):
             raise ValueError("Choose a development action")
         spec["action"] = a.action
     spec["background"] = getattr(a, "background", False)
-    spec["cache"] = getattr(a, "cache", True)
-    if spec["cache"]:
-        spec["source_prefix"] = True
     spec["blind"] = getattr(a, "blind", False)
     if hasattr(a, "learning"):
         spec["learning"] = a.learning and not spec["blind"]
@@ -1013,11 +1006,43 @@ def review_spec(a):
     return spec, review_type
 
 
+def cache_worthwhile(db, project, model, prefix):
+    rows = db.execute("""
+        SELECT json_extract(r.value,'$.prefix'), datetime(json_extract(r.value,'$.started')) >= datetime('now','-30 minutes'),
+               json_extract(r.value,'$.usage'), json_extract(r.value,'$.cost')
+        FROM reviews, json_each(body,'$.rounds') r
+        WHERE project=? AND json_extract(body,'$.spec.model')=?
+          AND json_extract(r.value,'$.status')='complete'
+          AND json_extract(r.value,'$.cache_accounted')=1
+          AND datetime(json_extract(r.value,'$.started')) >= datetime('now','-1 day')
+    """, (project, model))
+    repeated = False
+    savings = 0
+    for key, recent, raw, cost in rows:
+        usage = json.loads(raw)
+        if recent and key == prefix:
+            details = usage.get("input_tokens_details") or {}
+            if details.get("cached_tokens") or details.get("cache_write_tokens"):
+                return True
+            repeated = True
+        savings += router.MODELS[model].cost_units(usage["input_tokens"], usage["output_tokens"]) - cost
+    return repeated and savings >= 0
+
+
 def save_preview(db, project, inputs, r, checks, lessons, prior=None):
     spec = r["spec"]
+    spec["cache"] = spec["source_prefix"] = False
     payload, reserve = e.prepare(inputs, spec, lessons, prior)
+    pending = dict(status="pending")
+    if not spec.get("blind") and sum(map(len, inputs.sources.values())) >= 4096:
+        prefix = e.fingerprint([payload["model"], payload["input"][0], payload["text"], inputs.sources])
+        pending["prefix"] = prefix
+        if cache_worthwhile(db, project, spec["model"], prefix):
+            pending["request_digest"] = e.fingerprint({k: v for k, v in payload.items() if k != "background"})
+            spec["cache"] = spec["source_prefix"] = True
+            payload, reserve = e.prepare(inputs, spec, lessons, prior)
     digest = e.fingerprint(payload)
-    r["rounds"].append(dict(status="pending", digest=digest, reserve=reserve))
+    r["rounds"].append(dict(pending, digest=digest, reserve=reserve))
     save_review(db, project, r)
     return dict(summary(r), reservation_note="No OpenAI charge or hold yet. Submission checks this upper bound.",
                 checks=list(checks), files=spec["files"], answer=spec["answer"], lessons=len(lessons),
@@ -1292,9 +1317,7 @@ def reserve_request(db, project, a, r, payload, lesson_count):
     spec = r["spec"]
     shared = getattr(a, "cloud", None)
     reserve = current["reserve"]
-    request_digest = current["digest"]
-    if "background" in payload:
-        request_digest = e.fingerprint({k: v for k, v in payload.items() if k != "background"})
+    request_digest = current.get("request_digest") or e.fingerprint({k: v for k, v in payload.items() if k != "background"})
     current["request_digest"] = request_digest
     unresolved = db.execute("""SELECT reviews.id FROM reviews, json_each(body, '$.rounds') AS round
         WHERE project=? AND reviews.id<>?
