@@ -707,9 +707,9 @@ class Learning(unittest.TestCase):
         with self.assertRaises(ValueError):
             workspace(linked, self.root)
 
-    def test_hook_status_keeps_only_the_latest_outcome_per_project_and_event(self):
-        self.enterContext(patch.object(review_hooks, "_project", return_value=(
-            self.root.resolve(), ("infertrim", self.project, self.root, True))))
+    @patch.object(review_hooks, "_project")
+    def test_hook_status_keeps_only_the_latest_outcome_per_project_and_event(self, project):
+        project.return_value = self.root.resolve(), ("infertrim", self.project, self.root, True)
         event = dict(cwd=str(self.root), session_id="private-session", hook_event_name="UserPromptSubmit",
                      prompt="Check collector cache invalidation")
 
@@ -731,11 +731,11 @@ class Learning(unittest.TestCase):
         self.assertEqual(set(status()), {"UserPromptSubmit", "Stop"})
         self.assertEqual(review.memory_activity(self.db, "cloud:other")["hooks"], {})
 
-    def test_independent_review_reminder(self):
+    @patch.object(review_hooks, "_project")
+    def test_independent_review_reminder(self, project):
         app = self.root / "app"
         app.mkdir()
-        self.enterContext(patch.object(review_hooks, "_project", return_value=(
-            app.resolve(), ("infertrim", self.project, self.root, False))))
+        project.return_value = app.resolve(), ("infertrim", self.project, self.root, False)
 
         def git(*args):
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
