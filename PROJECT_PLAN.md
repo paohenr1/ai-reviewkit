@@ -6,12 +6,12 @@ Reduce the premium agent capacity and API spend needed to finish equivalent
 work at acceptable quality. Report these outcomes separately. A subscription
 token saved is only a financial saving when it changes the developer's bill.
 
-## Next client release
+## Shared setup in 0.7.0
 
-Verify that Windows and Python setup register the same lesson options.
-Cloud plus memory enables D1 sync. Check both devices after an explicit
-registration update. Confirm `activity-summary` works on an existing local
-history without changing it.
+Windows and Python setup enable D1 lesson sync when cloud and memory are
+selected together. Existing connections require an explicit update. Verify
+recall on both devices after rollout. Use `infertrim activity-summary` to
+inspect local counts across projects without modifying history.
 
 ## Structured lessons in 0.6.0
 

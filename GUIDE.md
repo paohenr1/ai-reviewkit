@@ -97,14 +97,14 @@ delegation, paid routing and local lessons. TypeSafe receives the task
 and can charge for routing even if the OpenAI reservation fails.
 An explicit model bypasses Jev. Without Jev or a model, Sol is the default.
 Use `--cloud` instead of `--local` for an existing [D1 budget](worker/README.md).
-In the source checkout, **combining cloud and memory during setup shares verified lessons** across
+Starting in 0.7.0, **combining cloud and memory during setup shares verified lessons** across
 projects on that deployment. Selected text can reach other projects’ models.
 Use `--memory` alone for local memory or `--cloud` alone for shared spending.
-The checkout’s `setup --jev-lessons` enables memory and sends selected lessons to TypeSafe for paid routing.
+`infertrim setup --jev-lessons` enables memory and sends selected lessons to TypeSafe for paid routing.
 
 ### Keys and reports
 
-From the checkout, `python review.py activity-summary` reads seven days of local lesson counts by project.
+`infertrim activity-summary` (0.7.0 or later) reads seven days of local lesson counts by project.
 It requires an existing history database and makes no changes or network requests.
 
 `infertrim key openai` and `infertrim key typesafe` replace the respective
@@ -1163,6 +1163,7 @@ Start MCP with `--cloud --project-id sample` to use the matching shared project.
 
 Use the same authorized project ID on both devices.
 
+- **PyPI 0.7.0 or later.** In the project folder, run `infertrim setup --project-id sample --cloud --memory`. Replace `sample` with the authorized project ID. For an existing connection, add `--update` and repeat all flags you want to keep.
 - **Source checkout.** Run `python review.py --project PATH setup --project-id sample --cloud --memory` from the checkout. Replace `PATH` and `sample` with your project folder and ID. To update a registration, add `--update` and repeat all flags you want to keep.
 - **PyPI 0.6.0 or manual MCP configuration.** Include `--cloud --memory --sync-lessons` in the server arguments. The 0.6.0 Python setup command omits `--sync-lessons`.
 

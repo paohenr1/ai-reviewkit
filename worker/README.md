@@ -61,7 +61,7 @@ each project's first upload per lesson origin, excluding restores, curated
 collections and local copies. Upload time may differ from learning time.
 Keep this view restricted to the operator.
 
-For local usage, run `python review.py activity-summary` from the checkout on each device. It reads the existing
+For local usage, run `infertrim activity-summary` (0.7.0 or later) on each device. It reads the existing
 history database without modifying it. Inclusions count lessons
 sent with work. Recall and explicit ratings are separate. Missing devices
 have unknown local totals. Neither query can count unobserved opportunities.
