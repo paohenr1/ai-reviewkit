@@ -63,7 +63,8 @@ def cli():
         s.add_argument("files", nargs="+", help="Explicit files relative to the project root")
         s.add_argument("--background", action=argparse.BooleanOptionalAction, default=role == "develop",
                        help="Allow temporary provider storage for resumable requests (default for develop)")
-        s.add_argument("--cache", action="store_true", help="Cache the stable source prefix for repeated questions")
+        s.add_argument("--cache", action=argparse.BooleanOptionalAction, default=True,
+                       help="Cache the stable source prefix by default. Writes can cost extra.")
         s.add_argument("--blind", action="store_true", help="Omit historical context and bypass review reuse")
         s.add_argument("--fresh", action="store_true", help="Bypass completed first-round results")
         if role == "develop":
@@ -1002,7 +1003,7 @@ def review_spec(a):
             raise ValueError("Choose a development action")
         spec["action"] = a.action
     spec["background"] = getattr(a, "background", False)
-    spec["cache"] = getattr(a, "cache", False)
+    spec["cache"] = getattr(a, "cache", True)
     if spec["cache"]:
         spec["source_prefix"] = True
     spec["blind"] = getattr(a, "blind", False)
