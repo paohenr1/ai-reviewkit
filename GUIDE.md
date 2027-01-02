@@ -407,6 +407,10 @@ an old lesson supplies no new evidence.
 Start the project MCP with `--memory`. A lesson can come from a verified fix,
 a correction or a design decision even if you never delegated the work.
 
+Describe the trigger in words someone facing the same problem might use.
+Include an exception only if the source establishes it. A model proposal
+stays out of recall until independently verified.
+
 When the agent has already checked the cause and outcome, it can save both
 in one call. The optional hook suggests this after a failed test command
 passes on a later attempt. The agent decides whether the observation supports
@@ -695,7 +699,11 @@ Use `--exception` for a necessary qualification. Choose `test`, `independent`, o
 
 Ordinary memory-enabled MCP requests, CLI reviews, hooks and explicit recall include up
 to three matches. The first two matching archive checks take priority, then
-relevant guidance fills the remaining slots. A third check can appear when
+relevant guidance fills the remaining slots. For new memory-enabled MCP
+requests, hooks and recall, a matching opening condition (for example, “When importing invoices”)
+adds 25% to the score within the top three keyword matches. It cannot admit a rule below the cutoff or
+remove a rule from the shortlist. Semantic fallback keeps its original order.
+A third check can appear when
 no guidance matches. File context can affect check ranking during delegation.
 All roles can retrieve relevant guidance from the same pool. Identical
 text appears once. The opt-in Jev selector has its own ranking policy.

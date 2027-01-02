@@ -63,7 +63,7 @@ class InferTrimServer(FastMCP):
         self.add_tool(self.learn, description=review.e.LESSON_STANDARD +
                       " Include verification only for an independent result already observed. "
                       "This publishes confirmed guidance when sync is on. "
-                      "Omit verification to propose locally. Skip guesses, private details and routine work.")
+                      "Omit verification to propose locally.")
         if shared or self.vault:
             self.startup()
 

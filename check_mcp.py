@@ -141,8 +141,10 @@ async def check_jev_lessons(root, state):
             body = json.loads(post.call_args.args[0].data)
             assert body["state"] == dict(task="Fix the sum",lesson_0="C",lesson_1="A",lesson_2="B")
             assert result["routing"]["lesson_index"] == 1
-            instructions = send.call_args.args[0]["input"][0]["content"]
-            assert "which failure it prevents" in instructions and "Keep necessary exceptions" in instructions
+            schema = send.call_args.args[0]["text"]["format"]["schema"]
+            lesson, empty = schema["properties"]["lesson"]["anyOf"]
+            assert set(lesson["required"]) == {"when", "action", "prevents", "exception"}
+            assert empty == {"type": "null"}
             assert json.loads(send.call_args.args[0]["input"][1]["content"])["lessons"] == ["A"]
             assert (await server.call_tool("delegate",args))[1]["reused"]
             await server.call_tool("feedback", dict(id=result["id"], outcome="accepted"))

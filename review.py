@@ -573,7 +573,7 @@ def first_notice(db, project, session, value):
     return True
 
 
-def relevant(task, pool, ranker=None, *, useful=()):
+def relevant(task, pool, ranker=None, *, useful=(), prefer_trigger=True):
     def words(text):
         return {word[:-1] if len(word) > 4 and word.endswith("s") and not word.endswith("ss")
                 else word for word in review_memory.terms(text)}
@@ -587,10 +587,21 @@ def relevant(task, pool, ranker=None, *, useful=()):
         matches = len(query & terms)
         return matches / (len(query) * len(terms)) ** .5 if matches >= 2 else 0
 
+    def priority(match):
+        score, _, text = match
+        lead, comma, _ = text.partition(",")
+        if comma and "." not in lead and lead.startswith(("When ", "Before ", "For ", "If ")):
+            trigger = words(lead) - {"when", "before", "for", "if"}
+            if trigger & query:
+                return score * 1.25
+        return score
+
     ranked = [(score, text in useful, text) for text in pool if (score := overlap(text)) >= .20]
-    chosen = [text for _, _, text in sorted(ranked, reverse=True)[:3]]
-    if chosen:
-        return chosen
+    if ranked:
+        closest = sorted(ranked, reverse=True)[:3]
+        if prefer_trigger and len(closest) > 1:
+            closest.sort(key=priority, reverse=True)
+        return [text for _, _, text in closest]
     if ranker is None:
         from memory_semantic import LessonRanker
         ranker = LessonRanker()
@@ -725,7 +736,8 @@ def active_lessons(db, project, spec, checks):
     for num, text in rows:
         ids.setdefault(text, num)
     pool = sorted(text for text in ids if text.strip() and len(text) <= 600 and not e.sensitive(text))
-    texts = combine_lessons(checks, relevant(spec["task"][:4000], pool))
+    guidance = relevant(spec["task"][:4000], pool, prefer_trigger=spec.get("lesson_prompt") == e.LESSON_VERSION)
+    texts = combine_lessons(checks, guidance)
     ids.update(checks)
     return texts, [ids[text] for text in texts if ids[text] is not None]
 

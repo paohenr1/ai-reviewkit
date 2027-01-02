@@ -30,6 +30,10 @@ class PromptContract(unittest.TestCase):
                 payload, _ = engine.prepare(engine.read_inputs(root, request), request, [])
                 return payload["input"][0]["content"]
 
+            self.assertIn("Prior lessons alone", prompt(lesson_prompt="structured-v3"))
+            current = prompt(lesson_prompt=engine.LESSON_VERSION)
+            self.assertIn("observable trigger", current)
+            self.assertLess(len(current), len(prompt(lesson_prompt="structured-v3")))
             self.assertIn("Suggest at most one reusable project rule", prompt())
             self.assertIn("Suggest at most one reusable project rule", prompt(role="code"))
             self.assertNotIn("Prior lessons alone", prompt())
@@ -772,6 +776,14 @@ class Learning(unittest.TestCase):
         self.assertFalse(self.db.execute("SELECT 1 FROM candidates").fetchall())
         self.assertNotIn("private-output", " ".join(self.db.iterdump()))
 
+    def test_trigger_breaks_close_matches_without_removing_other_guidance(self):
+        incidental = "When exporting receipts, check duplicate invoice numbers before import."
+        direct = "When importing duplicate invoice numbers, retain the original payment and flag conflicts."
+        pool = [incidental, direct]
+        task = "duplicate invoice numbers"
+        self.assertEqual(review.relevant(task, pool), [direct, incidental])
+        self.assertEqual(review.relevant("exporting receipts", pool), [incidental])
+
     def test_only_active_relevant_lessons_are_recalled(self):
         for n in range(5):
             self.lesson = f"Verify collector cache policy version {n} against changed inputs."
@@ -850,6 +862,9 @@ class Learning(unittest.TestCase):
                     msg = await send("PostToolUse", app, tool_name=f"mcp__{tool}__delegate",
                                      tool_input={}, tool_response={})
                     self.assertEqual(origin in str(msg), tool == "books")
+                    if tool == "books":
+                        self.assertIn("mcp__books__history", str(msg))
+                        self.assertIn("mcp__books__feedback", str(msg))
                 self.assertEqual(await send("PostToolUse", app, tool_name="Bash",
                                             tool_input={"command": "pytest"}, tool_response="2 passed in 0.1s"), {})
                 self.assertEqual(await send("Stop", other, last_assistant_message="Root cause fixed"), {})
