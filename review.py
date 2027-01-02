@@ -88,7 +88,7 @@ def cli():
     s.add_argument("id")
     s.add_argument("--confirm", required=True, help="Full fingerprint from notes")
     sub.add_parser("lessons")
-    sub.add_parser("activity-summary", help="Read seven days of local counts for all projects")
+    sub.add_parser("activity-summary", help="Read seven days of combined activity on this device")
     s = sub.add_parser("activity", help="Show project memory and seven days of local activity")
     s.add_argument("--markdown", action="store_true", help="Print a Markdown snapshot for a private notebook")
     s.add_argument("--include-d1", action="store_true", help="Read all authorized D1 sources for this cloud project")
@@ -183,7 +183,7 @@ def usage(db, project):
                        estimated_sol_usd=float(baseline) if comparable else None,
                        estimated_net_savings_usd=float(baseline - total) if comparable else None,
                        estimated_usd_per_accepted=float(total / accepted) if priced and accepted else None)
-    return dict(days=7, scope=project or "local_mcp", baseline="Sol at the same recorded token counts",
+    return dict(days=7, scope="workspace" if project else "local_mcp", baseline="Sol at the same recorded token counts",
                 development=development, groups=list(groups.values()))
 
 
@@ -460,28 +460,21 @@ def _apply_feedback(db, project, origin, outcome, verification, publish):
 
 def weekly_activity(db, since, project=None):
     rows = db.execute("""
-        SELECT project, kind, lesson_id, count(*) FROM memory_events
-        WHERE created>=?1 AND (?2 IS NULL OR project=?2) GROUP BY 1,2,3
+        SELECT kind, lesson_id, count(*) FROM memory_events
+        WHERE created>=?1 AND (?2 IS NULL OR project=?2) GROUP BY 1,2
         UNION ALL
-        SELECT project, coalesce(outcome,'unrated'), lesson_id, count(*) FROM recall_results
-        WHERE created>=?1 AND lesson_id>0 AND (?2 IS NULL OR project=?2) GROUP BY 1,2,3
-        ORDER BY 1""", (since, project))
-    projects = {project: empty_week()} if project is not None else {}
+        SELECT coalesce(outcome,'unrated'), lesson_id, count(*) FROM recall_results
+        WHERE created>=?1 AND lesson_id>0 AND (?2 IS NULL OR project=?2) GROUP BY 1,2""", (since, project))
+    week = dict(proposed=0, rejected=0, recalls=0, inclusions=0, useful=0, ignored=0, missed=0, unrated=0)
+    uses, ratings = {}, {}
     events = {"proposed": "proposed", "rejected": "rejected", "recall": "recalls", "included": "inclusions"}
-    for name, kind, number, count in rows:
-        if name not in projects:
-            projects[name] = empty_week()
-        week, uses, ratings = projects[name]
+    for kind, number, count in rows:
         week[events.get(kind, kind)] += count
         if kind == "included":
             uses[number] = count
         elif kind not in events:
             ratings.setdefault(number, {})[kind] = count
-    return projects
-
-
-def empty_week():
-    return dict(proposed=0, rejected=0, recalls=0, inclusions=0, useful=0, ignored=0, missed=0, unrated=0), {}, {}
+    return week, uses, ratings
 
 
 def activity_summary():
@@ -489,7 +482,7 @@ def activity_summary():
     db = sqlite3.connect(path + "?mode=ro", uri=True)
     try:
         since, = db.execute("SELECT datetime('now','-7 days')").fetchone()
-        return [dict(project=name, **week) for name, (week, _, _) in weekly_activity(db, since).items()]
+        return weekly_activity(db, since)[0]
     finally:
         db.close()
 
@@ -498,7 +491,7 @@ def memory_activity(db, project):
     _, cases, _ = review_memory.guidance(db, project)
     components = {case["number"]: case["component"] for case in cases}
     now, since = db.execute("SELECT CURRENT_TIMESTAMP, datetime('now','-7 days')").fetchone()
-    week, uses, ratings = weekly_activity(db, since, project)[project]
+    week, uses, ratings = weekly_activity(db, since, project)
     verified, retired = db.execute("""SELECT count(*) FILTER(WHERE basis='feedback' AND created>=?),
         count(*) FILTER(WHERE retired>=?) FROM lessons WHERE project=?""", (since, since, project)).fetchone()
     active, inactive = [], []

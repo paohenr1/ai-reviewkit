@@ -92,7 +92,10 @@ class InferTrimServer(FastMCP):
                 return
             if not db.in_transaction:
                 db.execute("BEGIN IMMEDIATE")
-            snapshot = result if "as_of_utc" in result else review.memory_activity(db, self.namespace)
+            if scope == "bank":
+                snapshot = dict(bank=[text for text, in db.execute("SELECT text FROM temp.bank ORDER BY text")])
+            else:
+                snapshot = result if "as_of_utc" in result else review.memory_activity(db, self.namespace)
             obsidian.write_snapshot(snapshot, self.vault)
             db.commit()
         except (OSError, ValueError, sqlite3.Error) as exc:
@@ -113,6 +116,8 @@ class InferTrimServer(FastMCP):
                 result["scope"] = scope
             if command == "activity" or (command in ("run", "resume") and result["status"] == "complete"):
                 self.refresh(db, result)
+            if command == "activity":
+                result.pop("project")
             return result
 
     def check_jev(self, requested):

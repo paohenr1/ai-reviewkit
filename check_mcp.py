@@ -370,7 +370,9 @@ async def check_sync(root, state):
         assert send.call_count == 2
         assert send.call_args_list[0].args[2] == dict(lessons=[text], evidence=proof["verification"],
                                               summary="infertrim/verified/" + proposal["id"])
-        assert text in (state / "vault" / "InferTrim-cloud-publish-memory.md").read_text(encoding="utf8")
+        note = state / "vault" / "InferTrim Lessons.md"
+        shared_note = note.read_text(encoding="utf8")
+        assert text in shared_note and proof["verification"] not in shared_note
         with patch("memory_semantic.embeddings", side_effect=FileNotFoundError):
             shared = (await server.call_tool("recall", dict(task="unit rounding")))[1]
             assert shared["scope"] == "bank" and shared["lessons"] == ["Check unit rounding."]
@@ -380,7 +382,11 @@ async def check_sync(root, state):
             assert report["week"]["useful_learned_rules"] == 1
             assert any(x["number"] == number and x["ratings"] == {"useful":1} for x in report["active"])
             assert (await server.call_tool("learn", dict(lesson=fields)))[1]["status"] == "duplicate"
-            assert "Check unit rounding." in (state / "vault" / "InferTrim-cloud-publish-memory.md").read_text(encoding="utf8")
+            assert "project" not in report and "Check unit rounding." in shared_note
+            review_mcp.InferTrimServer(root, "another", shared=True, memory=True, sync_lessons=True,
+                                       vault=note.parent)
+            assert note.read_text(encoding="utf8") == shared_note
+            assert not (note.parent / "InferTrim-cloud-another-memory.md").exists()
             args = dict(task="quarterly heading fiscal dates")
             found = (await server.call_tool("recall", args))[1]
             assert found["lessons"] == [text]
@@ -393,8 +399,7 @@ async def check_sync(root, state):
         result = (await server.call_tool("learn", observed))[1]
         assert result["sync"] == "complete" and result["status"] == "activated"
         assert remote[result["id"]][1]["evidence"] == observed["verification"]
-        assert "When switching database paths, reopen the connection to prevent stale reads." in (
-            state / "vault" / "InferTrim-cloud-publish-memory.md").read_text(encoding="utf8")
+        assert "When switching database paths, reopen the connection to prevent stale reads." in note.read_text(encoding="utf8")
         assert (await server.call_tool("learn", observed))[1]["status"] == "duplicate"
         assert len(remote) == 2
 

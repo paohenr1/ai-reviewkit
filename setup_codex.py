@@ -36,8 +36,6 @@ def workspace(path, home=None, config=None):
         if repo not in trees:
             raise ValueError("Unrecognized worktree.")
         main = trees[0]
-    aliases = home / "infertrim-history.json"
-    previous = {Path(k): v for k, v in json.loads(aliases.read_text(encoding="utf8")).items()} if aliases.exists() else {}
     for folder in (path, *path.parents):
         original = main / folder.relative_to(repo) if repo else folder
         level = trust.get(folder, trust.get(original))
@@ -45,7 +43,7 @@ def workspace(path, home=None, config=None):
             if level != "trusted" or folder in (folder.parent, Path.home().resolve()):
                 break
             key = os.path.normcase(str(original))
-            project = previous.get(original) or "ws-" + hashlib.sha256(key.encode()).hexdigest()[:24]
+            project = "ws-" + hashlib.sha256(key.encode()).hexdigest()[:24]
             return folder, project
     raise ValueError("Open this folder as a trusted Codex project first.")
 

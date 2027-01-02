@@ -6,12 +6,12 @@ Reduce the premium agent capacity and API spend needed to finish equivalent
 work at acceptable quality. Report these outcomes separately. A subscription
 token saved is only a financial saving when it changes the developer's bill.
 
-## Shared setup in 0.7.0
+## Unified setup
 
-Windows and Python setup enable D1 lesson sync when cloud and memory are
-selected together. Existing connections require an explicit update. Verify
-recall on both devices after rollout. Use `infertrim activity-summary` to
-inspect local counts across projects without modifying history.
+Register one server for trusted workspaces. Use one shared budget and lesson
+bank, with a single Obsidian note for verified lessons. Derive private work
+history from the workspace without maintaining a folder map. Verify recall
+on both devices after rollout. Use `infertrim activity-summary` for device totals.
 
 ## Structured lessons in 0.6.0
 
@@ -30,7 +30,7 @@ home. D1 remains authoritative for shared connections.
 
 Developers can use the router offline, preview selected files and connect a
 coding agent. The [uv installer](GUIDE.md#install-with-uv) connects one
-project to Codex without enabling paid services. The optional Worker coordinates shared spending and lessons.
+server to Codex without enabling paid services. The optional Worker coordinates shared spending and lessons.
 The local plugin requires a build on the target machine. See the
 [user guide](GUIDE.md) for supported workflows and [contributing guide](CONTRIBUTING.md)
 for tests and deployment.

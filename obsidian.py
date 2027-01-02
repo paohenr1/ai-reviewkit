@@ -69,7 +69,7 @@ def append_inactive(lines, report):
 def activity_markdown(report, wording=None):
     wording = wording or {}
     project = report["project"].removeprefix("cloud:").removeprefix("mcp:")
-    title = " ".join(w.capitalize() for w in project.split("-")).replace("Marketdata", "Market Data").replace("Infertrim", "InferTrim")
+    title = " ".join(w.capitalize() for w in project.split("-"))
     lines = [f"# {plain(title)}", ""]
     stamp = f"Updated {report['as_of_utc']} UTC"
     if "catalog" in report:
@@ -100,12 +100,17 @@ def activity_markdown(report, wording=None):
 
 
 def write_snapshot(report, vault):
-    project = report["project"]
-    slug = re.sub(r"[^A-Za-z0-9_-]+", "-", project).strip("-")[:64]
-    kind = "catalog" if "catalog" in report else "memory"
     vault.mkdir(parents=True, exist_ok=True)
-    target = vault / f"InferTrim-{slug}-{kind}.md"
+    if "bank" in report:
+        project = "shared-bank"
+        target = vault / "InferTrim Lessons.md"
+    else:
+        project = report["project"]
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "-", project).strip("-")[:64]
+        kind = "catalog" if "catalog" in report else "memory"
+        target = vault / f"InferTrim-{slug}-{kind}.md"
     prefix = f"<!-- InferTrim {e.fingerprint(project)} "
+    saved = None
     if target.exists():
         previous = target.read_text(encoding="utf8")
         if previous.startswith(prefix):
@@ -118,7 +123,13 @@ def write_snapshot(report, vault):
     wording = json.loads(edits.read_text(encoding="utf8")) if edits.exists() else {}
     if not isinstance(wording, dict) or not all(isinstance(v, str) and v.strip() for v in wording.values()):
         raise ValueError("Expected a mapping of original text to display text")
-    body = activity_markdown(report, wording) + "\n"
+    if "bank" in report:
+        items = [f"{i}. {plain(wording.get(text, text))}" for i, text in enumerate(report["bank"], 1)]
+        body = f"# Verified lessons ({len(items)})\n\n" + "\n\n".join(items) + "\n"
+    else:
+        body = activity_markdown(report, wording) + "\n"
+    if saved == body:
+        return str(target)
     temporary = target.with_suffix(f".{uuid.uuid4().hex}.tmp")
     try:
         temporary.write_text(body + "\n" + prefix + e.fingerprint(body) + " -->\n", encoding="utf8", newline="\n")
